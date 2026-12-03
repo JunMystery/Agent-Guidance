@@ -3,6 +3,7 @@ use rayon::prelude::*;
 pub use super::cross_encoder::cached_cross_encoder;
 
 const MAX_CROSS_ENCODER_CANDIDATES: usize = 10;
+const CROSS_ENCODER_BATCH_SIZE: usize = 8;
 
 pub struct LLMSelector;
 
@@ -54,24 +55,37 @@ impl LLMSelector {
         }
 
         let cross_encoder = super::cross_encoder::try_cached_cross_encoder();
-        let mut scored: Vec<(f32, SkillItem)> = crate::ml::inference_pool().install(|| {
-            bounded_candidates
-                .par_iter()
-                .filter_map(|(_score, skill)| {
-                    let text = skill.to_search_passage();
-                    cross_encoder.as_ref().and_then(|ce| {
-                        ce.score(task, &text).ok().map(|logit| {
+        let mut scored: Vec<(f32, SkillItem)> = if let Some(ce) = cross_encoder.as_ref() {
+            let passages: Vec<String> = bounded_candidates
+                .iter()
+                .map(|(_, skill)| skill.to_search_passage())
+                .collect();
+            crate::ml::inference_pool().install(|| {
+                let mut results = Vec::with_capacity(bounded_candidates.len());
+                for (cand_chunk, passage_chunk) in bounded_candidates
+                    .chunks(CROSS_ENCODER_BATCH_SIZE)
+                    .zip(passages.chunks(CROSS_ENCODER_BATCH_SIZE))
+                {
+                    let passage_refs: Vec<&str> =
+                        passage_chunk.iter().map(|s| s.as_str()).collect();
+                    if let Ok(logits) = ce.score_batch(task, &passage_refs) {
+                        for ((_, skill), logit) in cand_chunk.iter().zip(logits) {
                             let mut prob = 1.0 / (1.0 + (-logit).exp());
                             let name_lower = skill.name.to_lowercase();
-                            if task_lower.contains(&name_lower) && !super::is_generic_skill_stopword(&name_lower) {
+                            if task_lower.contains(&name_lower)
+                                && !super::is_generic_skill_stopword(&name_lower)
+                            {
                                 prob += 0.5;
                             }
-                            (prob, skill.clone())
-                        })
-                    })
-                })
-                .collect()
-        });
+                            results.push((prob, skill.clone()));
+                        }
+                    }
+                }
+                results
+            })
+        } else {
+            Vec::new()
+        };
         if !scored.is_empty() {
             tracing::info!(
                 "[ML Pipeline] Cross-Encoder reranked {} candidate skills successfully.",
@@ -173,9 +187,9 @@ impl LLMSelector {
                 }
 
                 // Strict relevance: genuine action/intent/name match (>= 0.70) OR high vector similarity (>= 0.80) with context match
-                if (has_action_or_intent_match || has_name_match) && (*base_score + bonus >= 0.70) {
-                    Some((*base_score + bonus, i))
-                } else if *base_score >= 0.80 && bonus > 0.0 {
+                if ((has_action_or_intent_match || has_name_match) && (*base_score + bonus >= 0.70))
+                    || (*base_score >= 0.80 && bonus > 0.0)
+                {
                     Some((*base_score + bonus, i))
                 } else {
                     None

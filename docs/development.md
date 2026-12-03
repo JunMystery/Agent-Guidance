@@ -48,6 +48,7 @@ cargo test --bin agent-guidance
 cargo test --tests
 cargo clippy --bin agent-guidance --tests
 node tests/tier5_adversarial_frontend_test.mjs
+node --test src/dashboard_src/tests/unit/fileGraphEngine.test.js src/dashboard_src/tests/unit/functionDrilldownLayout.test.js src/dashboard_src/tests/unit/symbolBundlingLayout.test.js
 npm test --prefix packaging/npm
 ```
 
@@ -97,13 +98,13 @@ Agent-Guidance/
 │   ├── config/              # TOML configuration store & hot-reload watcher
 │   ├── daemon/              # Detached singleton daemon (Named Pipe / Unix socket, 60s cooldown, tray)
 │   ├── catalog/             # Embedded 629-skill catalog, blueprints, language rules
-│   ├── context/             # AST engine, complexity/test-safety analyzers, SQLite GraphRAG, HNSW, LSP
+│   ├── context/             # AST engine, complexity/test-safety analyzers, SQLite GraphRAG, 2-phase vector cache & RRF, LSP
 │   ├── dashboard/           # Embedded HTTP usage dashboard & REST API
 │   ├── dashboard_src/       # Dashboard frontend SPA (HTML5, Vanilla ES Modules, CSS)
 │   ├── mcp/                 # MCP protocol engine (router/, tools/, state/, snapshots, db/, config/)
 │   ├── ml/                  # Candle BERT / ONNX embeddings (no ndarray), cross-encoder, remote worker
 │   └── optimizer/           # Token compressor, AST skeletonizer & zoom slicer
-├── Cargo.toml               # Rust package metadata (v2.0.3)
+├── Cargo.toml               # Rust package metadata (v2.0.5)
 ├── AGENTS.md                # Agent execution protocol (Codex / universal)
 ├── CLAUDE.md                # Agent execution protocol (Claude Code)
 ├── GEMINI.md                # Agent execution protocol (Gemini / Antigravity)
@@ -125,7 +126,7 @@ Agent-Guidance/
 | Embeddings | `src/ml/embeddings/` | Candle BERT / ONNX embedding engine (pure `candle`/`ort` tensors, `ndarray` removed) + local warmup cache (`~/.agent-guidance/passage_vectors.bin`) |
 | Reranker | `src/ml/cross_encoder.rs`, `src/ml/llm_selector.rs` | MiniLM cross-encoder reranker (512-token truncation, pair encoding) & candidate selector |
 | Remote ML Worker | `src/ml/worker/` | HTTP worker daemon (`vectors.bin`, `AGENT_GUIDANCE_API_KEY`, non-loopback key enforcement, 1 MB body cap) |
-| Context & GraphRAG | `src/context/` | Workspace scanner, AST complexity/test-safety checks, SQLite FTS5/GraphRAG indexer, HNSW, LSP |
+| Context & GraphRAG | `src/context/` | Workspace scanner, AST complexity/test-safety checks, SQLite FTS5/GraphRAG, 2-phase vector cache & RRF hybrid search, LSP |
 | Optimizer | `src/optimizer/` | Language-aware token compressor, AST skeletonizer, heuristic zoom slicer |
 
 ## Documentation & Skill Catalog Sync

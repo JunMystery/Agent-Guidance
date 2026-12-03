@@ -50,15 +50,14 @@ src/
 │   ├── scanner.rs     # Bounded workspace scanner (max_depth=3 default, .gitignore & exclusion filters)
 │   ├── exclusion.rs   # Centralized O(1) exclusion & filtering engine for cache, temp & build artifacts
 │   ├── watcher.rs     # Debounced background file watcher with exclusion filtering
-│   ├── db/            # SQLite code_graph.db (FTS5 symbols, call edges, AST metadata, schema migrations)
+│   ├── db/            # SQLite code_graph.db (FTS5, call edges, 2-phase min-heap vector search & flat f32 cache, schema migrations)
 │   ├── graph_rag/     # Hierarchical Leiden community clustering, RAG summarization & subgraph bundling
 │   ├── co_change/     # Evolutionary coupling graph, pairwise tracking & predictive forgotten file alerts
 │   ├── federation/    # Monorepo workspace auto-discovery (Cargo, npm/pnpm, Go) & cross-repo graph traversal
 │   ├── healing/       # Architecture Healing Sentinel (circular dependency DFS & dead/orphan symbol scanner)
 │   ├── distributed/   # Verified GraphRAG snapshot packaging (.agpack with SHA256 & quick_check)
-│   ├── search/        # Search precision engine (Dynamic IDF down-weighting & Intent Gating)
-│   ├── multi_project.rs# Multi-project cross-referencing and read-only secondary db inspection
-│   └── hnsw/          # High-performance in-memory vector index for symbol retrieval
+│   ├── search/        # Search precision engine (RRF hybrid FTS5/Vector fusion, Dynamic IDF & Intent Gating)
+│   └── multi_project.rs# Multi-project cross-referencing and read-only secondary db inspection
 ├── dashboard/         # Embedded Web Dashboard Server & REST API
 │   ├── stats.rs       # GET /api/stats with 2s TTL in-memory cache
 │   ├── stats_query.rs # Read-only SQLite queries (after one-time schema init, 5s busy_timeout) for 24h/7d/30d/all metrics
@@ -205,28 +204,24 @@ daemon start / connection opened
 | Cross-encoder | `cross-encoder/ms-marco-MiniLM-L-6-v2` | 80MB | ~70ms (background) |
 | Precomputed Cache | 629 skill passage vectors | — | ~0.1ms (instant) |
 
-### Cached Passage Embeddings (`PASSAGE_CACHE`)
+### Cached Passage Embeddings (`PASSAGE_CACHE` & `GPU_SKILL_MATRIX`)
 
 ```rust
-static PASSAGE_CACHE: OnceLock<RwLock<Vec<PassageCache>>> = OnceLock::new();
+pub static PASSAGE_CACHE: OnceLock<RwLock<Vec<PassageCache>>> = OnceLock::new();
 ```
 
-- Embedded and workspace-local skill passage vectors are cached by catalog fingerprint during `warmup_cache()` and persisted locally at `~/.agent-guidance/passage_vectors.bin` (kept separate from the remote ML worker's compiled `vectors.bin`)
+- Embedded and workspace-local skill passage vectors (`intfloat/multilingual-e5-small`) are cached up to `MAX_PASSAGE_CACHE_ENTRIES = 4` (retaining full catalogs `>= 128` skills), protecting `GPU_SKILL_MATRIX` from small candidate-slice overwrites, and persisted locally at `~/.agent-guidance/passage_vectors.bin`
 - Shared across all daemon connections via module-level `OnceLock`
-- Subsequent `task_pipeline` calls: 1 query embed plus cached vector scoring
-- Skill content truncated to 300 chars for embedding
+- Stage 1 (`hybrid_vector_search_with_context`) passes its computed `query_vec` and candidate vectors directly into Stage 1.5 GraphRAG gating with zero duplicate embedding
 
-### Hybrid Vector Search
+### Hybrid Vector Search & Batched Cross-Encoder
 
 ```
 task_pipeline(query)
-  ├─ embed query: "query: ..." → q_vec (384-dim)
-  ├─ for each skill: normalized dot product with cached_passage[i]
-  ├─ keyword boost:
-  │   ├─ name exact match:  +0.5
-  │   ├─ name contains:     +0.3
-  │   └─ word in name:      +0.1
-  └─ sort → top 8 → LLMSelector::rerank()
+  ├─ embed query once: "query: ..." → q_vec (384-dim)
+  ├─ score against GPU_SKILL_MATRIX / cached_passage[i] + lexical boosts
+  ├─ Stage 1.5 GraphRAG gate (reuses Stage 1 q_vec + candidate vectors)
+  └─ Stage 2 CrossEncoder::score_batch() on resolve_optimal_device() → LLMSelector::rerank()
 ```
 
 ### Cross-Encoder Reranker
@@ -234,14 +229,14 @@ task_pipeline(query)
 Second-stage re-ranking using a single-output regression cross-encoder (`src/ml/cross_encoder.rs`):
 
 ```rust
-struct CrossEncoder {
-    model: BertModel,      // MiniLM-L-6 backbone
-    classifier: Linear,    // [1, 384] single-output head (not 2-class)
+pub(crate) struct CrossEncoder {
+    model: BertModel,          // MiniLM-L-6 backbone on resolve_optimal_device()
+    classifier: Linear,        // [1, 384] single-output head (not 2-class)
 }
 ```
 
-- Input encoding: native tokenizer sentence-pair encoding `(query, candidate)` with `token_type_ids` and mandatory 512-token truncation (`max_length: 512`)
-- Scores: relevance logit from `narrow(1, 0, 1)` (single label); normalized via sigmoid before hybrid scoring in the remote ML worker
+- Input encoding: native tokenizer batched sentence-pair encoding (`score_batch`) with padding and mandatory 512-token truncation (`max_length: 512`)
+- Scores: relevance logits from `narrow(1, 0, 1)`; normalized via sigmoid alongside `SkillItem::to_search_passage()` in the Remote ML Worker
 - Fallback: keyword-frequency ranking if cross-encoder fails
 
 ### `--setup` Pre-download
@@ -322,9 +317,9 @@ task_pipeline(task, project_path, phase)
 project_context(search, query)
   ├─ Phase 1: Alias Cache (<1ms, instant symbol/path hit)
   ├─ Phase 2: Symbol FTS5 (<5ms, SQLite trigram & exact symbol index)
-  ├─ Phase 3: Symbol Vector Search (<50ms, in-memory HNSW cosine similarity)
+  ├─ Phase 3: Symbol Vector Search (<10ms, 2-phase bounded min-heap + flat f32 cache, RRF-fused with FTS5 for natural-language queries)
   ├─ Phase 4: Content Chunk FTS5 (<5ms, full-text snippet matches)
-  ├─ Phase 5: RAG Content Vectors (<100ms, chunk embeddings)
+  ├─ Phase 5: RAG Content Vectors (2-phase bounded min-heap over 1500-char chunks, model_version-isolated cache)
   └─ Phase 6: Linked Sibling Projects (cross-workspace dependencies)
 ```
 

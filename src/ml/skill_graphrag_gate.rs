@@ -1,19 +1,92 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::Path;
 use crate::catalog::store::SkillItem;
 use crate::context::db::{CodeGraphDb, cosine_similarity};
-use crate::ml::embeddings::cache::{embed_skills_cache, try_cached_model};
+use crate::ml::embeddings::cache::{
+    lookup_cached_skill_vectors_by_name, lookup_passage_vectors, try_cached_model,
+};
 
 const UNIVERSAL_KEYWORDS: &[&str] = &[
     "workflow", "guidance", "agent", "flow", "test", "review", "git", "cost", "media", "doc",
 ];
 
+fn resolve_candidate_skill_vectors(
+    candidates: &[(f32, SkillItem)],
+    precomputed_skill_vectors: Option<&HashMap<String, Vec<f32>>>,
+) -> Vec<Option<Vec<f32>>> {
+    let mut resolved: Vec<Option<Vec<f32>>> = candidates
+        .iter()
+        .map(|(_, skill)| {
+            precomputed_skill_vectors
+                .and_then(|map| map.get(&skill.name).cloned())
+        })
+        .collect();
+
+    if resolved.iter().all(Option::is_some) {
+        return resolved;
+    }
+
+    let missing_items: Vec<SkillItem> = candidates
+        .iter()
+        .zip(resolved.iter())
+        .filter_map(|((_, skill), vec_opt)| if vec_opt.is_none() { Some(skill.clone()) } else { None })
+        .collect();
+
+    if let Some(exact) = lookup_passage_vectors(&missing_items) {
+        let mut exact_iter = exact.iter();
+        for slot in &mut resolved {
+            if slot.is_none() {
+                *slot = exact_iter.next().cloned();
+            }
+        }
+        return resolved;
+    }
+
+    let cached_by_name = lookup_cached_skill_vectors_by_name(&missing_items);
+    for (i, (_, skill)) in candidates.iter().enumerate() {
+        if resolved[i].is_none() {
+            resolved[i] = cached_by_name.get(&skill.name).cloned();
+        }
+    }
+
+    // Only embed remaining missing skills on-the-fly for direct callers (not Stage 1.5),
+    // and never mutate PASSAGE_CACHE or overwrite GPU_SKILL_MATRIX for small slices.
+    if precomputed_skill_vectors.is_none()
+        && resolved.iter().any(Option::is_none)
+        && let Some(model) = try_cached_model()
+    {
+        for (i, (_, skill)) in candidates.iter().enumerate() {
+            if resolved[i].is_none() {
+                resolved[i] = model
+                    .embed_text(&skill.to_search_passage(), Some("passage"))
+                    .ok();
+            }
+        }
+    }
+
+    resolved
+}
+
 /// Stage 1.5 Context Gating: Refines Stage 1 skill candidates by Max-Pooling against
 /// Top-K symbol & chunk vectors from GraphRAG context.
+#[allow(dead_code)]
 pub fn apply_graphrag_context_gating(
     proj_path: &Path,
     query: &str,
     candidates: Vec<(f32, SkillItem)>,
     limit: usize,
+) -> Vec<(f32, SkillItem)> {
+    apply_graphrag_context_gating_with_vectors(proj_path, query, candidates, limit, None, None)
+}
+
+pub fn apply_graphrag_context_gating_with_vectors(
+    proj_path: &Path,
+    query: &str,
+    candidates: Vec<(f32, SkillItem)>,
+    limit: usize,
+    precomputed_query_vec: Option<&[f32]>,
+    precomputed_skill_vectors: Option<&HashMap<String, Vec<f32>>>,
 ) -> Vec<(f32, SkillItem)> {
     if candidates.is_empty() {
         return candidates;
@@ -34,15 +107,19 @@ pub fn apply_graphrag_context_gating(
         Err(_) => return candidates.into_iter().take(limit).collect(),
     };
 
-    // Graceful Bypass: if embedding model not warmed up, preserve candidates
-    let model = match try_cached_model() {
-        Some(m) => m,
-        None => return candidates.into_iter().take(limit).collect(),
-    };
-
-    let qv = match model.embed_text(query, Some("query")) {
-        Ok(v) => v,
-        Err(_) => return candidates.into_iter().take(limit).collect(),
+    let qv: Cow<'_, [f32]> = match precomputed_query_vec {
+        Some(vec) => Cow::Borrowed(vec),
+        None => {
+            // Graceful Bypass: if embedding model not warmed up, preserve candidates
+            let model = match try_cached_model() {
+                Some(m) => m,
+                None => return candidates.into_iter().take(limit).collect(),
+            };
+            match model.embed_text(query, Some("query")) {
+                Ok(v) => Cow::Owned(v),
+                Err(_) => return candidates.into_iter().take(limit).collect(),
+            }
+        }
     };
 
     // Retrieve Top-K context vectors from GraphRAG
@@ -51,15 +128,14 @@ pub fn apply_graphrag_context_gating(
         _ => return candidates.into_iter().take(limit).collect(),
     };
 
-    let skill_items: Vec<SkillItem> = candidates.iter().map(|(_, s)| s.clone()).collect();
-    let c_vecs = embed_skills_cache(&skill_items, &model);
-    if c_vecs.is_empty() {
+    let c_vecs = resolve_candidate_skill_vectors(&candidates, precomputed_skill_vectors);
+    if c_vecs.iter().all(Option::is_none) {
         return candidates.into_iter().take(limit).collect();
     }
 
     let mut scored_candidates: Vec<(f32, SkillItem)> = Vec::new();
     for (i, (base_score, skill)) in candidates.into_iter().enumerate() {
-        let skill_vec = match c_vecs.get(i) {
+        let skill_vec = match c_vecs.get(i).and_then(|v| v.as_ref()) {
             Some(v) => v,
             None => {
                 scored_candidates.push((base_score, skill));
@@ -141,5 +217,41 @@ mod tests {
         );
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].0, 0.9);
+    }
+
+    #[test]
+    fn test_resolve_candidate_skill_vectors_uses_precomputed_map_without_cache_mutation() {
+        let s1 = make_test_skill("alpha-skill", "Alpha content");
+        let s2 = make_test_skill("beta-skill", "Beta content");
+        let candidates = vec![(0.9, s1), (0.7, s2)];
+
+        let mut precomputed = HashMap::new();
+        precomputed.insert("alpha-skill".to_string(), vec![1.0, 0.0, 0.0]);
+        precomputed.insert("beta-skill".to_string(), vec![0.0, 1.0, 0.0]);
+
+        let resolved = resolve_candidate_skill_vectors(&candidates, Some(&precomputed));
+        assert_eq!(resolved.len(), 2);
+        assert_eq!(resolved[0].as_deref(), Some(&[1.0, 0.0, 0.0][..]));
+        assert_eq!(resolved[1].as_deref(), Some(&[0.0, 1.0, 0.0][..]));
+
+        let temp_missing = std::env::temp_dir().join(format!(
+            "ag_gate_missing_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let qv = vec![1.0, 0.0, 0.0];
+        let gated = apply_graphrag_context_gating_with_vectors(
+            &temp_missing,
+            "implement alpha feature",
+            candidates,
+            5,
+            Some(&qv),
+            Some(&precomputed),
+        );
+        assert_eq!(gated.len(), 2);
+        assert_eq!(gated[0].1.name, "alpha-skill");
     }
 }

@@ -9,7 +9,6 @@ pub mod mcp {
 
 #[path = "../src/context"]
 mod context {
-    pub mod hnsw;
     pub mod db;
     pub mod scanner;
     pub mod exclusion;

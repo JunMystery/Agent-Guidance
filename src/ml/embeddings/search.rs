@@ -1,15 +1,34 @@
+use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use crate::catalog::store::SkillItem;
 use super::cache::{embed_skills_cache, GPU_SKILL_MATRIX};
 use super::precomputed::catalog_fingerprint;
+
+pub struct HybridVectorSearchResult {
+    pub hits: Vec<(f32, SkillItem)>,
+    pub query_vec: Option<Vec<f32>>,
+    pub candidate_vectors: HashMap<String, Vec<f32>>,
+}
 
 pub fn hybrid_vector_search(
     query: &str,
     candidates: &[SkillItem],
     top_k: usize,
 ) -> Vec<(f32, SkillItem)> {
+    hybrid_vector_search_with_context(query, candidates, top_k).hits
+}
+
+pub fn hybrid_vector_search_with_context(
+    query: &str,
+    candidates: &[SkillItem],
+    top_k: usize,
+) -> HybridVectorSearchResult {
     if candidates.is_empty() {
-        return Vec::new();
+        return HybridVectorSearchResult {
+            hits: Vec::new(),
+            query_vec: None,
+            candidate_vectors: HashMap::new(),
+        };
     }
 
     crate::mcp::db::log_embed_query(query);
@@ -98,11 +117,20 @@ pub fn hybrid_vector_search(
             }
 
             scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-            return scored
-                .into_iter()
-                .take(top_k)
-                .map(|(s, i)| (s, candidates[i].clone()))
-                .collect();
+            let mut hits = Vec::with_capacity(top_k.min(scored.len()));
+            let mut candidate_vectors = HashMap::with_capacity(top_k.min(scored.len()));
+            for (s, i) in scored.into_iter().take(top_k) {
+                let item = candidates[i].clone();
+                if let Some(vec_i) = c_vecs.get(i) {
+                    candidate_vectors.insert(item.name.clone(), vec_i.clone());
+                }
+                hits.push((s, item));
+            }
+            return HybridVectorSearchResult {
+                hits,
+                query_vec: q_vec,
+                candidate_vectors,
+            };
         }
     }
 
@@ -174,11 +202,16 @@ pub fn hybrid_vector_search(
     }
 
     scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    scored
+    let hits = scored
         .into_iter()
         .take(top_k)
         .map(|(s, i)| (s, candidates[i].clone()))
-        .collect()
+        .collect();
+    HybridVectorSearchResult {
+        hits,
+        query_vec: q_vec,
+        candidate_vectors: HashMap::new(),
+    }
 }
 
 #[cfg(test)]

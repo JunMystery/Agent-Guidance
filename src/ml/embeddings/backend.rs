@@ -46,4 +46,11 @@ impl EmbeddingBackend {
             Self::CandleBert(_) => false,
         }
     }
+
+    pub fn model_id(&self) -> &str {
+        match self {
+            Self::OnnxInt8(onnx) => onnx.model_id(),
+            Self::CandleBert(bert) => bert.model_id(),
+        }
+    }
 }

@@ -26,6 +26,10 @@ export function renderGraphToolbar(container, options = {}) {
     onZoomFit = () => {},
     onTogglePulse = () => {},
     onToggleOrphans = () => {},
+    onToggleDimension = () => {},
+    viewMode = '3d',
+    pulseEnabled = true,
+    zoomScale = 0.82,
     onCopyDag = () => {}
   } = options;
 
@@ -41,8 +45,17 @@ export function renderGraphToolbar(container, options = {}) {
   if (isFilesMode) {
     const connectedCount = data.nodes ? data.nodes.filter(n => ((n.in_degree || 0) + (n.out_degree || 0)) > 0).length : 0;
     const hideOrph = options.hideOrphans !== false;
+    const is3d = viewMode !== '2d';
     modeSpecificControls = `
       <div style="display: flex; gap: 8px; align-items: center;">
+        <div style="display: inline-flex; gap: 2px; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: var(--border-radius-sm); padding: 2px;">
+          <button id="btn-view-3d" class="btn btn-sm ${is3d ? 'btn-primary' : 'btn-secondary'}" style="padding: 3px 9px; font-size: 11px; font-weight: 600;">
+            ${t('graph.view_3d')}
+          </button>
+          <button id="btn-view-2d" class="btn btn-sm ${!is3d ? 'btn-primary' : 'btn-secondary'}" style="padding: 3px 9px; font-size: 11px; font-weight: 600;">
+            ${t('graph.view_2d')}
+          </button>
+        </div>
         <button id="btn-toggle-file-orphans" class="btn btn-sm ${hideOrph ? 'btn-primary' : 'btn-secondary'}" style="padding: 4px 10px; font-size: 11px;">
           ${hideOrph ? `${t('graph.connected')} (${connectedCount})` : `${t('graph.all')} (${nodesCount})`}
         </button>
@@ -57,8 +70,17 @@ export function renderGraphToolbar(container, options = {}) {
       </div>
     `;
   } else if (isDrilldownMode) {
+    const is3d = viewMode === '3d';
     modeSpecificControls = `
       <div style="display: flex; gap: 8px; align-items: center;">
+        <div style="display: inline-flex; gap: 2px; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: var(--border-radius-sm); padding: 2px;">
+          <button id="btn-view-2d" class="btn btn-sm ${!is3d ? 'btn-primary' : 'btn-secondary'}" style="padding: 3px 9px; font-size: 11px; font-weight: 600;">
+            ${t('graph.view_2d')}
+          </button>
+          <button id="btn-view-3d" class="btn btn-sm ${is3d ? 'btn-primary' : 'btn-secondary'}" style="padding: 3px 9px; font-size: 11px; font-weight: 600;">
+            ${t('graph.view_3d')}
+          </button>
+        </div>
         <label style="font-size: 11px; color: var(--text-secondary); font-weight: 600;">${t('graph.file_label')}:</label>
         <div id="file-combobox-mount"></div>
       </div>
@@ -113,12 +135,12 @@ export function renderGraphToolbar(container, options = {}) {
 
         <div style="display: flex; gap: 6px; align-items: center;">
           <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); cursor: pointer; margin-right: 8px;">
-            <input type="checkbox" id="toggle-pulse" checked style="accent-color: #00e5ff; cursor: pointer;">
+            <input type="checkbox" id="toggle-pulse" ${pulseEnabled ? 'checked' : ''} style="accent-color: #00e5ff; cursor: pointer;">
             <span>${t('graph.pulses')}</span>
           </label>
           <div style="display: flex; gap: 2px; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: var(--border-radius-sm); padding: 2px;">
             <button id="btn-zoom-out" class="btn btn-sm btn-secondary" style="padding: 2px 8px; font-size: 12px; font-weight: bold;" title="${t('graph.zoom_out')}">−</button>
-            <span id="zoom-val" style="font-family: var(--font-mono); font-size: 11px; color: #00e5ff; min-width: 42px; text-align: center; display: inline-flex; align-items: center; justify-content: center;">82%</span>
+            <span id="zoom-val" style="font-family: var(--font-mono); font-size: 11px; color: #00e5ff; min-width: 42px; text-align: center; display: inline-flex; align-items: center; justify-content: center;">${Math.round(zoomScale * 100)}%</span>
             <button id="btn-zoom-in" class="btn btn-sm btn-secondary" style="padding: 2px 8px; font-size: 12px; font-weight: bold;" title="${t('graph.zoom_in')}">+</button>
             <button id="btn-zoom-fit" class="btn btn-sm btn-secondary" style="padding: 2px 8px; font-size: 11px;" title="${t('graph.reset_fit')}">${t('graph.zoom_fit')}</button>
           </div>
@@ -153,6 +175,11 @@ export function renderGraphToolbar(container, options = {}) {
 
   const resetIsolateBtn = container.querySelector('#btn-reset-isolate');
   if (resetIsolateBtn) resetIsolateBtn.onclick = onResetFilter;
+
+  const btnView3d = container.querySelector('#btn-view-3d');
+  const btnView2d = container.querySelector('#btn-view-2d');
+  if (btnView3d) btnView3d.onclick = () => onToggleDimension('3d');
+  if (btnView2d) btnView2d.onclick = () => onToggleDimension('2d');
 
   const btnToggleFileOrphans = container.querySelector('#btn-toggle-file-orphans');
   if (btnToggleFileOrphans) btnToggleFileOrphans.onclick = onToggleOrphans;

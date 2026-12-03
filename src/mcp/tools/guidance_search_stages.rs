@@ -1,7 +1,7 @@
 use std::path::Path;
 use crate::catalog::language_detector::{ProjectLanguageProfile, detect_language_fast};
 use crate::catalog::store::SkillItem;
-use crate::ml::embeddings::hybrid_vector_search;
+use crate::ml::embeddings::search::hybrid_vector_search_with_context;
 use crate::ml::llm_selector::LLMSelector;
 use super::guidance_intent::is_tooling_skill;
 
@@ -18,12 +18,14 @@ pub fn discover_skills_two_stage(
     let selector = LLMSelector::new();
 
     // Stage 1: Search on pure user prompt without historical task/file pollution
-    let stage1_vector = hybrid_vector_search(search_query, all_skills, 20);
-    let stage1_gated = crate::ml::skill_graphrag_gate::apply_graphrag_context_gating(
+    let stage1_ctx = hybrid_vector_search_with_context(search_query, all_skills, 20);
+    let stage1_gated = crate::ml::skill_graphrag_gate::apply_graphrag_context_gating_with_vectors(
         proj_path,
         search_query,
-        stage1_vector,
+        stage1_ctx.hits,
         20,
+        stage1_ctx.query_vec.as_deref(),
+        Some(&stage1_ctx.candidate_vectors),
     );
     let stage1_reranked = selector.rerank(search_query, stage1_gated, &profile, 20);
 
@@ -34,12 +36,14 @@ pub fn discover_skills_two_stage(
     let final_candidates = if high_conf_count == 1 && !profile.primary_languages.is_empty() {
         let tech_suffix = profile.primary_languages.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ");
         let expanded_query = format!("{} {}", search_query, tech_suffix);
-        let stage2_vector = hybrid_vector_search(&expanded_query, all_skills, 20);
-        let stage2_gated = crate::ml::skill_graphrag_gate::apply_graphrag_context_gating(
+        let stage2_ctx = hybrid_vector_search_with_context(&expanded_query, all_skills, 20);
+        let stage2_gated = crate::ml::skill_graphrag_gate::apply_graphrag_context_gating_with_vectors(
             proj_path,
             &expanded_query,
-            stage2_vector,
+            stage2_ctx.hits,
             20,
+            stage2_ctx.query_vec.as_deref(),
+            Some(&stage2_ctx.candidate_vectors),
         );
         let stage2_reranked = selector.rerank(search_query, stage2_gated, &profile, 20);
 

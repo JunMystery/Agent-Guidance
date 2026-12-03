@@ -100,7 +100,10 @@ export function renderGraphView(data) {
   const toolbarWrap = el('graph-toolbar-wrap');
   const inspBody = el('inspector-body');
   const hintEl = el('graph-canvas-hint');
+  let currentZoom = activeMode === 'files' ? 1.0 : 0.82;
+  let pulseEnabled = true;
   const updateZoomText = (scale) => {
+    currentZoom = scale;
     const zl = el('zoom-val');
     if (zl) zl.textContent = `${Math.round(scale * 100)}%`;
   };
@@ -117,7 +120,16 @@ export function renderGraphView(data) {
     let isIsolated = false;
     let isolatedInfo = null;
     let hideOrphans = true;
+    let fileViewMode = '3d';
     let fileList = null;
+
+    const updateFileHint = () => {
+      if (hintEl) {
+        hintEl.textContent = fileViewMode === '3d'
+          ? t('graph.file_canvas_hint_3d')
+          : t('graph.file_canvas_hint');
+      }
+    };
 
     const refreshToolbar = () => {
       renderGraphToolbar(toolbarWrap, {
@@ -125,8 +137,18 @@ export function renderGraphView(data) {
         data,
         isIsolated,
         hideOrphans,
+        viewMode: fileViewMode,
+        pulseEnabled,
+        zoomScale: currentZoom,
         isolatedFileInfo: isolatedInfo,
         onSwitchMode: switchGraphMode,
+        onToggleDimension: (mode) => {
+          if (mode === fileViewMode) return;
+          fileViewMode = mode;
+          if (activeCanvas && activeCanvas.setViewMode) activeCanvas.setViewMode(mode);
+          updateFileHint();
+          refreshToolbar();
+        },
         onToggleOrphans: () => {
           hideOrphans = !hideOrphans;
           if (activeCanvas) activeCanvas.toggleOrphans(hideOrphans);
@@ -143,7 +165,10 @@ export function renderGraphView(data) {
         onZoomIn: () => activeCanvas && activeCanvas.zoomIn(),
         onZoomOut: () => activeCanvas && activeCanvas.zoomOut(),
         onZoomFit: () => activeCanvas && activeCanvas.resetFit(),
-        onTogglePulse: (p) => activeCanvas && activeCanvas.setPulse(p),
+        onTogglePulse: (p) => {
+          pulseEnabled = p;
+          if (activeCanvas) activeCanvas.setPulse(p);
+        },
         onCopyDag: copyDag
       });
     };
@@ -179,7 +204,7 @@ export function renderGraphView(data) {
 
     refreshToolbar();
     renderFileInspector(inspBody, null, edges, nodes, onJumpFile, onDrilldown);
-    if (hintEl) hintEl.textContent = t('graph.file_canvas_hint');
+    updateFileHint();
     activeCanvas = initFileGraphCanvas('graph-canvas', nodes, edges, (n, iso) => onSelectFileNode(n, iso, true), updateZoomText);
     fileList = initFileContainerList(el('graph-symbol-list-container'), nodes, onSelectFileNode, onDrilldown);
 
@@ -197,7 +222,18 @@ export function renderGraphView(data) {
     const hubThreshold = computeHubThreshold(nodes);
     nodes.forEach(n => { n.isHub = n.deg >= hubThreshold; });
 
+    const isAllDrill = currentSelectedFile === 'all' || !currentSelectedFile;
+    let drillViewMode = isAllDrill ? '3d' : '2d';
     let symbolList = null;
+
+    const updateDrillHint = () => {
+      if (hintEl) {
+        hintEl.textContent = drillViewMode === '3d'
+          ? t('graph.function_canvas_hint_3d')
+          : t('graph.function_canvas_hint');
+      }
+    };
+
     const onJumpFn = (targetId) => {
       if (activeCanvas) activeCanvas.selectNode(targetId);
       const n = nodes.find(item => item.id === targetId);
@@ -207,25 +243,41 @@ export function renderGraphView(data) {
       }
     };
 
-    renderGraphToolbar(toolbarWrap, {
-      activeMode: 'file_functions',
-      data,
-      availableFiles: cachedFiles,
-      selectedFile: currentSelectedFile,
-      onSwitchMode: switchGraphMode,
-      onSelectFile: (file) => switchGraphMode('file_functions', file),
-      onZoomIn: () => activeCanvas && activeCanvas.zoomIn(),
-      onZoomOut: () => activeCanvas && activeCanvas.zoomOut(),
-      onZoomFit: () => activeCanvas && activeCanvas.resetFit(),
-      onTogglePulse: (p) => activeCanvas && activeCanvas.setPulse(p),
-      onCopyDag: copyDag
-    });
+    const refreshDrillToolbar = () => {
+      renderGraphToolbar(toolbarWrap, {
+        activeMode: 'file_functions',
+        data,
+        availableFiles: cachedFiles,
+        selectedFile: currentSelectedFile,
+        viewMode: drillViewMode,
+        pulseEnabled,
+        zoomScale: currentZoom,
+        onSwitchMode: switchGraphMode,
+        onSelectFile: (file) => switchGraphMode('file_functions', file),
+        onToggleDimension: (mode) => {
+          if (mode === drillViewMode) return;
+          drillViewMode = mode;
+          if (activeCanvas && activeCanvas.setViewMode) activeCanvas.setViewMode(mode);
+          updateDrillHint();
+          refreshDrillToolbar();
+        },
+        onZoomIn: () => activeCanvas && activeCanvas.zoomIn(),
+        onZoomOut: () => activeCanvas && activeCanvas.zoomOut(),
+        onZoomFit: () => activeCanvas && activeCanvas.resetFit(),
+        onTogglePulse: (p) => {
+          pulseEnabled = p;
+          if (activeCanvas) activeCanvas.setPulse(p);
+        },
+        onCopyDag: copyDag
+      });
+    };
 
+    refreshDrillToolbar();
     renderFunctionInspector(inspBody, null, edges, nodes, onJumpFn);
-    if (hintEl) hintEl.textContent = t('graph.function_canvas_hint');
+    updateDrillHint();
     activeCanvas = initFunctionDrilldownCanvas('graph-canvas', currentSelectedFile, nodes, edges, (n) => {
       renderFunctionInspector(inspBody, n, edges, nodes, onJumpFn);
-      if (n && symbolList) symbolList.setActiveNode(n.id);
+      if (symbolList) symbolList.setActiveNode(n ? n.id : null);
     }, updateZoomText);
     symbolList = initGraphSymbolList(el('graph-symbol-list-container'), nodes, (n) => {
       onJumpFn(n.id);

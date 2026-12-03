@@ -1,306 +1,461 @@
+// 3D Cluster Sphere and 2D Cluster Islands Canvas renderer for File Dependencies.
 import { drawArrowhead } from './graphEdges.js';
+import { calcFileNodeRadius, layoutFileGraph } from './fileGraphLayout.js';
+import {
+  computeDensityNodeScale,
+  drawFileLabelsAndTooltip,
+  selectVisibleFileLabels
+} from './fileGraphLabels.js';
+import {
+  bindGraphCameraInteractions,
+  buildAdjacencyMap,
+  clampZoom,
+  createCameraState,
+  fitCameraToPoints,
+  focusCameraOnPoint,
+  hitTestProjected,
+  projectPoint,
+  setupCanvasDpr,
+  stepCamera
+} from './graph3dEngine.js';
 
-export const calcFileNodeRadius = (loc = 0, syms = 0) =>
-  Math.max(12, Math.min(34, Math.round((10 + Math.sqrt(Math.max(0, Number(loc) || 0)) * 0.65 + Math.log2(Math.max(0, Number(syms) || 0) + 1) * 2.0) * 10) / 10));
+export { calcFileNodeRadius };
 
-const detectFileLang = (file = '') => ({
-  color: ({ rs: '#f97316', ts: '#38bdf8', tsx: '#38bdf8', js: '#38bdf8', py: '#10b981', go: '#06b6d4', cpp: '#8b5cf6', c: '#8b5cf6' })[file.split('.').pop().toLowerCase()] || '#94a3b8'
-});
+const EMPTY_SET = new Set();
+const OVERVIEW_FIT_FACTOR = 1.58;
+
+const STUB_CONTROLLER = {
+  zoomIn: () => {},
+  zoomOut: () => {},
+  resetFit: () => {},
+  selectNode: () => {},
+  clearIsolate: () => {},
+  toggleOrphans: () => {},
+  setPulse: () => {},
+  setViewMode: () => {},
+  getViewMode: () => '3d',
+  destroy: () => {}
+};
+
+function clusterHasActiveMember(cluster, isoSet) {
+  if (!isoSet) return true;
+  for (const id of cluster.memberIds) {
+    if (isoSet.has(id)) return true;
+  }
+  return false;
+}
+
+function drawClusterGuides(ctx, clusters, cam, W, H, isoSet, selectedClusterKey, hoverClusterKey) {
+  const projected = clusters.map((c) => {
+    const center = cam.mode === '2d' ? c.center2d : c.center3d;
+    const rawRadius = cam.mode === '2d' ? c.radius2d : c.radius3d * 1.02;
+    const p = projectPoint(center.x, center.y, center.z || 0, cam, W, H);
+    return { c, p, rawRadius };
+  });
+  if (cam.mode === '3d') projected.sort((a, b) => a.p.sz - b.p.sz);
+
+  const reservedBoxes = [];
+  const titleHits = [];
+
+  for (const { c, p, rawRadius } of projected) {
+    const isClusterFocus = selectedClusterKey === c.key || hoverClusterKey === c.key;
+    const hasActiveMember = clusterHasActiveMember(c, isoSet);
+    const screenR = Math.max(22, rawRadius * p.scale);
+    const depthAlpha = cam.mode === '2d' ? 1 : (0.34 + 0.66 * p.depthNorm);
+    const visAlpha = hasActiveMember ? depthAlpha : depthAlpha * 0.14;
+
+    ctx.save();
+    ctx.globalAlpha = visAlpha * (isClusterFocus ? 0.11 : 0.055);
+    ctx.fillStyle = c.color;
+    ctx.beginPath();
+    ctx.arc(p.sx, p.sy, screenR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = visAlpha * (isClusterFocus ? 0.72 : 0.36);
+    ctx.strokeStyle = c.color;
+    ctx.lineWidth = isClusterFocus ? 1.8 : 1.25;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.arc(p.sx, p.sy, screenR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const title = `${c.label} (${c.count})`;
+    ctx.globalAlpha = visAlpha * (isClusterFocus ? 1.0 : 0.9);
+    ctx.font = '600 12px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    const labelY = p.sy - screenR - 5;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#080c14';
+    ctx.strokeText(title, p.sx, labelY);
+    ctx.fillStyle = c.color;
+    ctx.fillText(title, p.sx, labelY);
+
+    const tw = ctx.measureText(title).width;
+    const box = { x1: p.sx - tw * 0.5 - 6, y1: labelY - 16, x2: p.sx + tw * 0.5 + 6, y2: labelY + 3 };
+    reservedBoxes.push(box);
+    titleHits.push({ __clusterHit: true, cluster: c, ...box });
+    ctx.restore();
+  }
+
+  return { reservedBoxes, titleHits };
+}
+
+function drawEdgePulse(ctx, src, tgt, ctrlX, ctrlY, color, isDirect, edgeDepth, t) {
+  const px = ctrlX !== null
+    ? (1 - t) * (1 - t) * src.sx + 2 * (1 - t) * t * ctrlX + t * t * tgt.sx
+    : src.sx + (tgt.sx - src.sx) * t;
+  const py = ctrlY !== null
+    ? (1 - t) * (1 - t) * src.sy + 2 * (1 - t) * t * ctrlY + t * t * tgt.sy
+    : src.sy + (tgt.sy - src.sy) * t;
+
+  ctx.save();
+  ctx.globalAlpha = isDirect ? 0.95 : 0.45 * edgeDepth;
+  ctx.beginPath();
+  ctx.arc(px, py, isDirect ? 2.4 : 1.7, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = color;
+  ctx.shadowBlur = isDirect ? 8 : 4;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawProjectedEdges(ctx, edgeList, nodeMap, cam, W, H, state) {
+  const { activeId, isoSet, isNodeHidden, pulseEnabled, animTime } = state;
+
+  for (const e of edgeList) {
+    const src = nodeMap.get(e.source);
+    const tgt = nodeMap.get(e.target);
+    if (!src || !tgt || isNodeHidden(src) || isNodeHidden(tgt)) continue;
+
+    const isDirect = Boolean(activeId && (e.source === activeId || e.target === activeId));
+    const inSub = isoSet ? (isoSet.has(e.source) && isoSet.has(e.target)) : true;
+    const edgeDepth = cam.mode === '2d' ? 1 : Math.max(0.15, Math.min(1, ((src.depthNorm ?? 0.5) + (tgt.depthNorm ?? 0.5)) * 0.5));
+    const sameCluster = src.clusterKey === tgt.clusterKey;
+
+    let alpha = cam.mode === '2d'
+      ? (sameCluster ? 0.24 : 0.14)
+      : ((sameCluster ? 0.10 : 0.05) + 0.16 * edgeDepth);
+    if (activeId) alpha = isDirect ? 0.94 : 0.04;
+    else if (isoSet) alpha = inSub ? 0.42 : 0.04;
+
+    const isOutgoing = activeId && e.source === activeId;
+    const color = isDirect
+      ? (isOutgoing ? '#34d399' : '#a78bfa')
+      : (sameCluster ? src.clusterColor : '#64748b');
+
+    const w = Math.min(3.4, Math.max(0.75, 0.75 + Math.log2(Math.max(1, e.weight || (e.calls ? e.calls.length : 1)))));
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = isDirect ? Math.max(1.8, w) : Math.min(1.4, w * 0.75);
+    ctx.strokeStyle = color;
+
+    let ctrlX = null, ctrlY = null;
+    ctx.beginPath();
+    ctx.moveTo(src.sx, src.sy);
+    if (cam.mode === '2d' && !sameCluster) {
+      const mx = (src.sx + tgt.sx) * 0.5;
+      const my = (src.sy + tgt.sy) * 0.5;
+      ctrlX = mx + (W * 0.5 - mx) * 0.16;
+      ctrlY = my + (H * 0.5 - my) * 0.16;
+      ctx.quadraticCurveTo(ctrlX, ctrlY, tgt.sx, tgt.sy);
+    } else {
+      ctx.lineTo(tgt.sx, tgt.sy);
+    }
+    ctx.stroke();
+
+    if (isDirect) {
+      drawArrowhead(ctx, ctrlX ?? src.sx, ctrlY ?? src.sy, tgt.sx, tgt.sy, tgt.sRadius, color, 7);
+    }
+    ctx.restore();
+
+    if (pulseEnabled && (isDirect || (!activeId && !isoSet && edgeDepth > 0.52))) {
+      const t = (animTime * 0.48 + e.offset) % 1.0;
+      drawEdgePulse(ctx, src, tgt, ctrlX, ctrlY, color, isDirect, edgeDepth, t);
+    }
+  }
+}
+
+function drawProjectedNodes(ctx, sortedNodes, cam, state) {
+  const { selectedId, hoverId, activeId, neighborSet, isoSet } = state;
+
+  for (const n of sortedNodes) {
+    const isSel = n.id === selectedId;
+    const isHov = n.id === hoverId;
+    const isNeighbor = neighborSet.has(n.id);
+    const inSub = isoSet ? isoSet.has(n.id) : true;
+    const depthAlpha = cam.mode === '2d' ? 1.0 : (0.42 + 0.58 * n.depthNorm);
+    const hasFocus = Boolean(activeId || isoSet);
+    const alpha = hasFocus ? ((isSel || isHov || isNeighbor || (isoSet && inSub)) ? 1.0 : 0.10) : depthAlpha;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    if (isSel || isHov) {
+      ctx.beginPath();
+      ctx.arc(n.sx, n.sy, n.sRadius + 4.0, 0, Math.PI * 2);
+      ctx.strokeStyle = isSel ? '#00e5ff' : n.clusterColor;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(n.sx, n.sy, n.sRadius, 0, Math.PI * 2);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.lineWidth = isSel || isHov ? 2.2 : 1.35;
+    ctx.strokeStyle = n.clusterColor;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(n.sx, n.sy, Math.max(1.8, n.sRadius * 0.46), 0, Math.PI * 2);
+    ctx.fillStyle = isSel ? '#00e5ff' : n.clusterColor;
+    ctx.fill();
+    ctx.restore();
+  }
+}
 
 export function initFileGraphCanvas(canvasId, rawNodes = [], rawEdges = [], onSelect, onZoom) {
   const canvas = document.getElementById(canvasId);
-  if (!canvas) return { zoomIn: () => {}, zoomOut: () => {}, resetFit: () => {}, selectNode: () => {}, clearIsolate: () => {}, setPulse: () => {}, destroy: () => {} };
+  if (!canvas) return { ...STUB_CONTROLLER };
 
   const ctx = canvas.getContext('2d');
-  const dpr = window.devicePixelRatio || 1;
-  const rect = canvas.getBoundingClientRect();
-  canvas.width = rect.width * dpr;
-  canvas.height = rect.height * dpr;
-  ctx.scale(dpr, dpr);
+  let { W, H, dpr } = setupCanvasDpr(canvas, ctx);
+  const { nodeMap, nodeArr, edgeList, clusters } = layoutFileGraph(rawNodes, rawEdges);
+  const clusterMap = new Map(clusters.map(c => [c.key, c]));
+  const adjMap = buildAdjacencyMap(edgeList);
+  const hasConnectedNodes = nodeArr.some(n => !n.isOrphan);
 
-  let W = rect.width || 700, H = rect.height || 540;
-  const nodeMap = new Map();
+  const cam = createCameraState({ mode: '3d', fov: 640 });
+  let selectedId = null;
+  let hoverId = null;
+  let selectedClusterKey = null;
+  let hoverClusterKey = null;
+  let isIsolated = false;
+  let hideOrphans = true;
+  let pulseEnabled = true;
+  let animTime = 0;
+  let running = true;
+  let rafId = null;
+  let hitList = [];
+  let clusterTitleHits = [];
 
-  rawNodes.forEach((n) => {
-    const deg = (n.in_degree || 0) + (n.out_degree || 0);
-    const radius = calcFileNodeRadius(n.loc, n.total_symbols ?? n.symbol_count ?? 0);
-    nodeMap.set(n.id, {
-      ...n, deg, isOrphan: deg === 0, radius,
-      langColor: detectFileLang(n.file || n.id).color, x: W / 2, y: H / 2
-    });
-  });
+  const getNeighbors = (id) => (id ? (adjMap.get(id) || EMPTY_SET) : EMPTY_SET);
+  const isNodeHidden = (n) => hideOrphans && n.isOrphan && hasConnectedNodes && n.id !== selectedId;
+  const getTargetPos = (n) => (cam.mode === '2d' ? n.pos2d : n.pos3d);
 
-  const nodeArr = Array.from(nodeMap.values());
-  const connectedNodes = nodeArr.filter(n => !n.isOrphan);
-  const orphanNodes = nodeArr.filter(n => n.isOrphan);
-
-  connectedNodes.forEach((n, idx) => {
-    const theta = idx * 2.399963, dist = 70 + Math.sqrt(idx + 1) * 125;
-    n.x = W / 2 + Math.cos(theta) * dist; n.y = H / 2 + Math.sin(theta) * dist;
-  });
-
-  orphanNodes.forEach((n, idx) => {
-    const theta = idx * 2.399963, dist = 750 + Math.sqrt(idx + 1) * 35;
-    n.x = W / 2 + Math.cos(theta) * dist;
-    n.y = H / 2 + Math.sin(theta) * dist;
-  });
-
-  const edgeList = rawEdges.map((e, idx) => ({ ...e, offset: (idx * 0.17) % 1.0 }));
-
-  // Relax positions: 120px node repulsion & 300px edge distance
-  for (let iter = 0; iter < 50; iter++) {
-    for (let i = 0; i < nodeArr.length; i++) {
-      for (let j = i + 1; j < nodeArr.length; j++) {
-        const a = nodeArr[i], b = nodeArr[j];
-        if (a.isOrphan && b.isOrphan) continue;
-        const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1;
-        const minDist = a.radius + b.radius + 120;
-        if (dist < minDist) {
-          const force = ((minDist - dist) / dist) * 0.42;
-          a.x -= dx * force; a.y -= dy * force;
-          b.x += dx * force; b.y += dy * force;
+  const fitVisible = (subset = null, immediate = false) => {
+    const visible = subset && subset.length ? subset : nodeArr.filter(n => !isNodeHidden(n));
+    const list = (visible.length ? visible : nodeArr).map(n => ({ ...getTargetPos(n), radius: n.radius }));
+    if (!subset) {
+      for (const c of clusters) {
+        if (cam.mode === '2d') {
+          list.push(
+            { x: c.center2d.x - c.radius2d, y: c.center2d.y - c.radius2d - 24, radius: 8 },
+            { x: c.center2d.x + c.radius2d, y: c.center2d.y + c.radius2d, radius: 8 }
+          );
+        } else {
+          list.push({ ...c.center3d, radius: c.radius3d + 18 });
         }
       }
     }
-    edgeList.forEach(e => {
-      const src = nodeMap.get(e.source), tgt = nodeMap.get(e.target);
-      if (!src || !tgt) return;
-      const dx = tgt.x - src.x, dy = tgt.y - src.y, dist = Math.hypot(dx, dy) || 1;
-      const force = (dist - 300) * 0.012;
-      src.x += (dx / dist) * force; src.y += (dy / dist) * force;
-      tgt.x -= (dx / dist) * force; tgt.y -= (dy / dist) * force;
-    });
-  }
+    fitCameraToPoints(cam, list, W, H, immediate, OVERVIEW_FIT_FACTOR);
+    if (onZoom) onZoom(cam.targetZoom);
+  };
+
+  const focusNode = (n) => {
+    const pos = getTargetPos(n);
+    if (cam.mode === '2d' && isIsolated) {
+      const iso = new Set([n.id, ...getNeighbors(n.id)]);
+      fitVisible(nodeArr.filter(item => iso.has(item.id)), false);
+      return;
+    }
+    focusCameraOnPoint(cam, pos.x, pos.y, pos.z || 0, cam.mode === '3d' ? 1.32 : undefined);
+    if (onZoom) onZoom(cam.targetZoom);
+  };
+
+  const focusCluster = (cluster) => {
+    if (cam.mode === '2d') {
+      fitVisible(nodeArr.filter(item => cluster.memberIds.has(item.id)), false);
+      return;
+    }
+    const c = cluster.center3d;
+    focusCameraOnPoint(cam, c.x, c.y, c.z, 1.32);
+    if (onZoom) onZoom(cam.targetZoom);
+  };
+
+  fitVisible(null, true);
 
   const resizeObs = new ResizeObserver((entries) => {
     for (const entry of entries) {
       const cr = entry.contentRect;
       if (cr.width > 20 && cr.height > 20 && (Math.abs(W - cr.width) > 2 || Math.abs(H - cr.height) > 2)) {
-        W = cr.width; H = cr.height;
-        canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-        ctx.scale(dpr, dpr);
+        W = cr.width;
+        H = cr.height;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
     }
   });
   if (canvas.parentElement) resizeObs.observe(canvas.parentElement);
 
-  let scale = 0.85, panX = 0, panY = 0;
-  let isDragging = false, hasDragged = false, startX = 0, startY = 0, lastX = 0, lastY = 0;
-  let selectedId = null, hoverId = null, isIsolated = false;
-  let pulseEnabled = true, animTime = 0, running = true, rafId = null;
-  let hideOrphans = true;
-
-  function computeIsolatedSet(focusId) {
-    if (!focusId) return new Set();
-    const s = new Set([focusId]);
-    edgeList.forEach(e => {
-      if (e.source === focusId) s.add(e.target);
-      if (e.target === focusId) s.add(e.source);
-    });
-    return s;
-  }
-
-  function fitToNodes(subset) {
-    const visible = subset && subset.length ? subset : nodeArr.filter(n => !(hideOrphans && n.isOrphan));
-    const list = visible.length ? visible : nodeArr;
-    if (!list.length) return;
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    list.forEach(n => {
-      minX = Math.min(minX, n.x - n.radius);
-      maxX = Math.max(maxX, n.x + n.radius);
-      minY = Math.min(minY, n.y - n.radius);
-      maxY = Math.max(maxY, n.y + n.radius);
-    });
-    const gw = Math.max(maxX - minX, 100), gh = Math.max(maxY - minY, 100);
-    scale = Math.max(0.2, Math.min((W - 100) / gw, (H - 100) / gh, 1.4));
-    panX = W / 2 - ((minX + maxX) / 2) * scale;
-    panY = H / 2 - ((minY + maxY) / 2) * scale;
-    if (onZoom) onZoom(scale);
-  }
-
-  fitToNodes();
-
   function render() {
     if (!running) return;
     animTime += 0.016;
-    ctx.save();
+    stepCamera(cam, 0.16);
+
+    const activeId = selectedId || hoverId;
+    const neighborSet = getNeighbors(activeId);
+    const activeCluster = selectedClusterKey ? clusterMap.get(selectedClusterKey) : null;
+    const isoSet = isIsolated && selectedId
+      ? new Set([selectedId, ...getNeighbors(selectedId)])
+      : (activeCluster ? activeCluster.memberIds : null);
+
+    const visibleNodes = [];
+    for (const n of nodeArr) {
+      const target = getTargetPos(n);
+      n.x = Math.abs(target.x - n.x) < 0.05 ? target.x : n.x + (target.x - n.x) * 0.16;
+      n.y = Math.abs(target.y - n.y) < 0.05 ? target.y : n.y + (target.y - n.y) * 0.16;
+      n.z = Math.abs(target.z - n.z) < 0.05 ? target.z : n.z + (target.z - n.z) * 0.16;
+      if (!isNodeHidden(n)) visibleNodes.push(n);
+    }
+
+    const densityScale = computeDensityNodeScale(visibleNodes.length, cam.zoom, Boolean(isoSet));
+    for (const n of visibleNodes) {
+      const p = projectPoint(n.x, n.y, n.z, cam, W, H);
+      n.sx = p.sx;
+      n.sy = p.sy;
+      n.sz = p.sz;
+      n.depthNorm = p.depthNorm;
+      const projFactor = cam.mode === '2d'
+        ? Math.min(1.3, Math.max(0.35, p.scale))
+        : Math.min(1.4, Math.max(0.28, p.scale * 0.85));
+      n.sRadius = Math.max(2.6, Math.min(24, n.radius * densityScale * projFactor));
+    }
+
+    visibleNodes.sort((a, b) => a.sz - b.sz);
+    hitList = [...visibleNodes].reverse();
+
     ctx.clearRect(0, 0, W, H);
-    ctx.translate(panX, panY);
-    ctx.scale(scale, scale);
+    const guides = drawClusterGuides(ctx, clusters, cam, W, H, isoSet, selectedClusterKey, hoverClusterKey);
+    clusterTitleHits = guides.titleHits;
 
-    const isoSet = isIsolated && selectedId ? computeIsolatedSet(selectedId) : null;
-
-    // 1. Edges
-    edgeList.forEach(e => {
-      const src = nodeMap.get(e.source), tgt = nodeMap.get(e.target);
-      if (!src || !tgt) return;
-      const inSub = isoSet ? (isoSet.has(e.source) && isoSet.has(e.target)) : true;
-      const isConn = selectedId && (e.source === selectedId || e.target === selectedId);
-
-      ctx.save();
-      ctx.globalAlpha = isoSet ? (inSub ? 0.95 : 0.10) : (selectedId ? (isConn ? 0.95 : 0.10) : 0.45);
-      const w = Math.min(4.5, Math.max(1.2, 1.0 + Math.log2(Math.max(1, e.weight || (e.calls ? e.calls.length : 1)))));
-      ctx.lineWidth = w;
-      ctx.strokeStyle = isConn ? '#00e5ff' : '#38bdf8';
-      ctx.beginPath();
-      ctx.moveTo(src.x, src.y);
-      ctx.lineTo(tgt.x, tgt.y);
-      ctx.stroke();
-      drawArrowhead(ctx, src.x, src.y, tgt.x, tgt.y, tgt.radius, isConn ? '#00e5ff' : '#38bdf8', 6);
-      ctx.restore();
-
-      if (pulseEnabled && (!isoSet || inSub) && (isConn || !selectedId)) {
-        const tVal = (animTime * 0.45 + e.offset) % 1.0;
-        const px = src.x + (tgt.x - src.x) * tVal, py = src.y + (tgt.y - src.y) * tVal;
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(px, py, 2.2, 0, 2 * Math.PI);
-        ctx.fillStyle = '#ffffff';
-        ctx.shadowColor = '#00e5ff';
-        ctx.shadowBlur = 8;
-        ctx.fill();
-        ctx.restore();
-      }
+    drawProjectedEdges(ctx, edgeList, nodeMap, cam, W, H, {
+      activeId, isoSet, isNodeHidden, pulseEnabled, animTime
+    });
+    drawProjectedNodes(ctx, visibleNodes, cam, {
+      selectedId, hoverId, activeId, neighborSet, isoSet
     });
 
-    // 2. Nodes
-    nodeArr.forEach(n => {
-      if (hideOrphans && n.isOrphan) return;
-      const inSub = isoSet ? isoSet.has(n.id) : true;
-      const isSel = n.id === selectedId, isHov = n.id === hoverId;
-      ctx.save();
-      ctx.globalAlpha = isoSet ? (inSub ? 1.0 : 0.10) : (selectedId ? (isSel || inSub ? 1.0 : 0.10) : 1.0);
-
-      if (isSel || isHov) {
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, n.radius + 5, 0, 2 * Math.PI);
-        ctx.strokeStyle = isSel ? '#00e5ff' : 'rgba(56, 189, 248, 0.6)';
-        ctx.lineWidth = 2.0;
-        ctx.stroke();
-      }
-
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, n.radius, 0, 2 * Math.PI);
-      ctx.fillStyle = '#0f172a';
-      ctx.fill();
-      ctx.lineWidth = 2.0;
-      ctx.strokeStyle = n.langColor;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, Math.max(3, n.radius - 3), 0, 2 * Math.PI);
-      ctx.fillStyle = isSel ? '#0284c7' : '#1e293b';
-      ctx.fill();
-
-      // LOD label rendering with contrast halo
-      const showLabel = isSel || isHov || (scale >= 0.7 && (n.deg || 0) >= 2) || (scale >= 0.45 && (n.deg || 0) >= 6) || (scale >= 1.0);
-      if (showLabel) {
-        const name = n.label || (n.file ? n.file.split(/[/\\]/).pop() : n.id);
-        ctx.font = '600 11px Inter, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-
-        // Dark halo behind text for readability
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = '#080c14';
-        ctx.strokeText(name, n.x, n.y + n.radius + 5);
-
-        ctx.fillStyle = isSel ? '#38bdf8' : (isHov ? '#00e5ff' : '#e2e8f0');
-        ctx.fillText(name, n.x, n.y + n.radius + 5);
-
-        if (scale > 0.8 || isSel || isHov) {
-          ctx.font = '400 9px monospace';
-          ctx.strokeStyle = '#080c14';
-          ctx.lineWidth = 2.5;
-          ctx.strokeText(`${n.loc || 0}L • In:${n.in_degree || 0} Out:${n.out_degree || 0}`, n.x, n.y + n.radius + 18);
-          ctx.fillStyle = '#94a3b8';
-          ctx.fillText(`${n.loc || 0}L • In:${n.in_degree || 0} Out:${n.out_degree || 0}`, n.x, n.y + n.radius + 18);
-        }
-      }
-      ctx.restore();
+    ctx.font = '600 12px Inter, sans-serif';
+    const labels = selectVisibleFileLabels(visibleNodes, {
+      selectedId,
+      hoverId,
+      activeId,
+      neighborSet,
+      isoSet,
+      zoom: cam.zoom,
+      reservedBoxes: guides.reservedBoxes,
+      measureWidth: (txt) => ctx.measureText(txt).width
     });
+    const hoverNode = hoverId ? nodeMap.get(hoverId) : null;
+    drawFileLabelsAndTooltip(ctx, labels, hoverNode, W, H);
 
-    ctx.restore();
     rafId = requestAnimationFrame(render);
   }
-
   rafId = requestAnimationFrame(render);
 
-  canvas.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.14 : 0.88;
-    const newScale = Math.min(3.5, Math.max(0.15, scale * factor));
-    const cr = canvas.getBoundingClientRect();
-    const mx = e.clientX - cr.left, my = e.clientY - cr.top;
-    panX = mx - (mx - panX) * (newScale / scale);
-    panY = my - (my - panY) * (newScale / scale);
-    scale = newScale;
-    if (onZoom) onZoom(scale);
-  }, { passive: false });
-
-  canvas.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
-    isDragging = true; hasDragged = false;
-    startX = e.clientX; startY = e.clientY;
-    lastX = e.clientX; lastY = e.clientY;
-  });
-
-  const onMouseMove = (e) => {
-    if (isDragging) {
-      if (Math.hypot(e.clientX - startX, e.clientY - startY) > 4) hasDragged = true;
-      panX += e.clientX - lastX; panY += e.clientY - lastY;
-      lastX = e.clientX; lastY = e.clientY;
+  const hitTitle = (mx, my) => {
+    for (let i = clusterTitleHits.length - 1; i >= 0; i--) {
+      const h = clusterTitleHits[i];
+      if (mx >= h.x1 && mx <= h.x2 && my >= h.y1 && my <= h.y2) return h;
     }
-    const cr = canvas.getBoundingClientRect();
-    const worldX = (e.clientX - cr.left - panX) / scale, worldY = (e.clientY - cr.top - panY) / scale;
-    const found = nodeArr.find(n => !(hideOrphans && n.isOrphan) && Math.hypot(n.x - worldX, n.y - worldY) <= n.radius + 4.5);
-    hoverId = found ? found.id : null;
-    canvas.style.cursor = found ? 'pointer' : (isDragging ? 'grabbing' : 'grab');
+    return null;
   };
 
-  const onMouseUp = () => { isDragging = false; };
-  window.addEventListener('mousemove', onMouseMove);
-  window.addEventListener('mouseup', onMouseUp);
-
-  canvas.addEventListener('click', (e) => {
-    if (hasDragged) return;
-    const cr = canvas.getBoundingClientRect();
-    const worldX = (e.clientX - cr.left - panX) / scale, worldY = (e.clientY - cr.top - panY) / scale;
-    const clicked = nodeArr.find(n => !(hideOrphans && n.isOrphan) && Math.hypot(n.x - worldX, n.y - worldY) <= n.radius + 4.5);
-    if (clicked) {
+  const unbindInteractions = bindGraphCameraInteractions(canvas, cam, {
+    getSize: () => ({ W, H }),
+    hitTest: (mx, my) => hitTestProjected(hitList, mx, my, 5) || hitTitle(mx, my),
+    onHover: (found) => {
+      if (found && found.__clusterHit) {
+        hoverClusterKey = found.cluster.key;
+        hoverId = null;
+      } else {
+        hoverClusterKey = null;
+        hoverId = found ? found.id : null;
+      }
+    },
+    onZoom: (z) => { if (onZoom) onZoom(z); },
+    onClickNode: (clicked) => {
+      if (clicked.__clusterHit) {
+        selectedId = null;
+        isIsolated = false;
+        selectedClusterKey = selectedClusterKey === clicked.cluster.key ? null : clicked.cluster.key;
+        if (selectedClusterKey) focusCluster(clicked.cluster);
+        else fitVisible(null, false);
+        if (onSelect) onSelect(null, false);
+        return;
+      }
+      selectedClusterKey = null;
       selectedId = clicked.id;
       isIsolated = true;
-      const subSet = computeIsolatedSet(clicked.id);
-      fitToNodes(nodeArr.filter(n => subSet.has(n.id)));
+      focusNode(clicked);
       if (onSelect) onSelect(clicked, true);
-    } else {
+    },
+    onClickEmpty: () => {
+      selectedClusterKey = null;
       selectedId = null;
       isIsolated = false;
-      fitToNodes();
+      fitVisible(null, false);
+      if (onSelect) onSelect(null, false);
+    },
+    onDblClickEmpty: () => {
+      selectedClusterKey = null;
+      selectedId = null;
+      isIsolated = false;
+      cam.targetYaw = -0.45;
+      cam.targetPitch = 0.28;
+      fitVisible(null, false);
       if (onSelect) onSelect(null, false);
     }
   });
 
   return {
-    zoomIn: () => { scale = Math.min(3.5, scale * 1.25); if (onZoom) onZoom(scale); },
-    zoomOut: () => { scale = Math.max(0.15, scale * 0.8); if (onZoom) onZoom(scale); },
-    resetFit: () => { isIsolated = false; selectedId = null; fitToNodes(); },
-    selectNode: (id, isolate = true) => {
-      selectedId = id; isIsolated = isolate;
-      const n = nodeMap.get(id);
-      if (n) {
-        if (isolate) fitToNodes(nodeArr.filter(item => computeIsolatedSet(id).has(item.id)));
-        else { panX = W / 2 - n.x * scale; panY = H / 2 - n.y * scale; }
-      }
+    zoomIn: () => { cam.targetZoom = clampZoom(cam.mode, cam.targetZoom * 1.25); if (onZoom) onZoom(cam.targetZoom); },
+    zoomOut: () => { cam.targetZoom = clampZoom(cam.mode, cam.targetZoom * 0.8); if (onZoom) onZoom(cam.targetZoom); },
+    resetFit: () => {
+      selectedClusterKey = null;
+      isIsolated = false;
+      selectedId = null;
+      cam.targetYaw = -0.45;
+      cam.targetPitch = 0.28;
+      fitVisible(null, false);
     },
-    clearIsolate: () => { isIsolated = false; selectedId = null; fitToNodes(); },
-    toggleOrphans: (hide) => { hideOrphans = hide; fitToNodes(); },
+    selectNode: (id, isolate = true) => {
+      selectedClusterKey = null;
+      selectedId = id;
+      isIsolated = isolate;
+      const n = nodeMap.get(id);
+      if (n) focusNode(n);
+    },
+    clearIsolate: () => { selectedClusterKey = null; isIsolated = false; selectedId = null; fitVisible(null, false); },
+    toggleOrphans: (hide) => { hideOrphans = hide; fitVisible(null, false); },
     setPulse: (p) => { pulseEnabled = p; },
+    setViewMode: (nextMode) => {
+      const normalized = nextMode === '2d' ? '2d' : '3d';
+      if (cam.mode === normalized) return;
+      cam.mode = normalized;
+      if (selectedId && nodeMap.has(selectedId)) focusNode(nodeMap.get(selectedId));
+      else if (selectedClusterKey && clusterMap.has(selectedClusterKey)) focusCluster(clusterMap.get(selectedClusterKey));
+      else fitVisible(null, false);
+    },
+    getViewMode: () => cam.mode,
     destroy: () => {
       running = false;
       if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      unbindInteractions();
       if (resizeObs) resizeObs.disconnect();
     }
   };
