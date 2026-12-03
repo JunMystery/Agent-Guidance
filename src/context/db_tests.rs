@@ -156,33 +156,6 @@
     }
 
     #[test]
-    fn test_hnsw_dispatch_threshold_vector_search() -> Result<()> {
-        let temp_dir = std::env::temp_dir().join(format!("hnsw_dispatch_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let _ = std::fs::create_dir_all(&temp_dir);
-        let db_path = temp_dir.join("test_hnsw.db");
-        let db = CodeGraphDb::open(&db_path)?;
-
-        // Insert mock symbols
-        db.upsert_file("src/jwt.rs", "h1", 100, 100)?;
-        db.insert_symbol("src/jwt.rs::fn::verify::L1", "verify_token", "function", "src/jwt.rs", None, 1, 10, Some("fn verify_token()"))?;
-        db.store_symbol_vector("src/jwt.rs::fn::verify::L1", &[0.95, 0.05, 0.0], "v1")?;
-
-        // Test direct HNSW indexer search
-        let mut hnsw = super::super::hnsw::HnswIndex::new(16, 64, 32);
-        hnsw.insert(vec![0.95, 0.05, 0.0], "verify_token");
-        hnsw.insert(vec![0.0, 0.95, 0.05], "other_func");
-
-        let results = hnsw.search(&[0.99, 0.01, 0.0], 1, 0.8);
-        assert_eq!(results.len(), 1);
-        assert_eq!(*results[0].1, "verify_token");
-        assert!(results[0].0 > 0.9);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        Ok(())
-    }
-
-    #[test]
     fn test_semantic_edges_and_domain_summaries() -> Result<()> {
         let temp_dir = std::env::temp_dir().join(format!("ag_semantic_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);

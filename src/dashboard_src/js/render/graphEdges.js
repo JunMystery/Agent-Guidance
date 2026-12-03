@@ -1,90 +1,121 @@
-// Silky Fiber Linkers & Rapid Photon Comet Pulses Renderer
+// Bundled Cubic Bezier Edges, Arrowheads & Selective Photon Pulses Renderer
 
-export function drawGraphEdges(ctx, edgeList, nodeMap, opts) {
-  const { activeTargetId, hideOrphans, pulseEnabled, animTime } = opts;
+function computeBundleControls(src, tgt) {
+  const pull = src.commKey === tgt.commKey ? 0.56 : 0.78;
+  return {
+    cp1x: src.x * (1 - pull) + src.bundleX * pull,
+    cp1y: src.y * (1 - pull) + src.bundleY * pull,
+    cp2x: tgt.x * (1 - pull) + tgt.bundleX * pull,
+    cp2y: tgt.y * (1 - pull) + tgt.bundleY * pull
+  };
+}
 
-  edgeList.forEach(e => {
-    const src = nodeMap.get(e.source);
-    const tgt = nodeMap.get(e.target);
-    if (!src || !tgt) return;
-    if (hideOrphans && (src.isOrphan || tgt.isOrphan)) return;
+function evalCubicBezier(p0, cp1, cp2, p3, t) {
+  const u = 1 - t;
+  const uu = u * u;
+  const tt = t * t;
+  return {
+    x: uu * u * p0.x + 3 * uu * t * cp1.x + 3 * u * tt * cp2.x + tt * t * p3.x,
+    y: uu * u * p0.y + 3 * uu * t * cp1.y + 3 * u * tt * cp2.y + tt * t * p3.y
+  };
+}
 
-    const isConn = activeTargetId && (e.source === activeTargetId || e.target === activeTargetId);
-    const isSemantic = e.origin === 'semantic' || e.dashed;
+function resolveBundledEdgeStyle(e, src, tgt, opts) {
+  const { activeTargetId, activeCommKey, commColorMap } = opts;
+  const isSemantic = e.origin === 'semantic' || e.dashed;
 
-    const dx = tgt.x - src.x;
-    const dy = tgt.y - src.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const curveOffset = Math.min(20, Math.max(6, len * 0.075));
-    const mx = (src.x + tgt.x) / 2;
-    const my = (src.y + tgt.y) / 2;
-    const cx = mx - (dy / len) * curveOffset;
-    const cy = my + (dx / len) * curveOffset;
-
-    // Ultra-fine, silky thread styling
-    ctx.save();
-    if (activeTargetId) {
-      if (isConn) {
-        ctx.lineWidth = 1.35;
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.95)';
-        ctx.shadowColor = '#00e5ff';
-        ctx.shadowBlur = 4;
-      } else {
-        ctx.lineWidth = 0.4;
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.10)';
-      }
-    } else {
-      if (isSemantic) {
-        ctx.lineWidth = 0.6;
-        ctx.strokeStyle = 'rgba(244, 114, 182, 0.32)';
-        ctx.setLineDash([3, 4]);
-      } else if (e.type === 'calls') {
-        ctx.lineWidth = 0.65;
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.26)';
-      } else {
-        ctx.lineWidth = 0.5;
-        ctx.strokeStyle = 'rgba(167, 139, 250, 0.22)';
-      }
+  if (activeTargetId) {
+    const isOut = e.source === activeTargetId;
+    const isIn = e.target === activeTargetId;
+    if (!isOut && !isIn) {
+      return { highlighted: false, color: 'rgba(148, 163, 184, 0.05)', width: 0.5, dashed: isSemantic, arrow: false };
     }
+    const color = isSemantic ? '#f472b6' : (isOut ? '#34d399' : '#a78bfa');
+    return { highlighted: true, color, width: isSemantic ? 1.65 : 1.85, dashed: isSemantic, arrow: true };
+  }
 
-    ctx.beginPath();
-    ctx.moveTo(src.x, src.y);
-    ctx.quadraticCurveTo(cx, cy, tgt.x, tgt.y);
-    ctx.stroke();
-    ctx.restore();
+  if (activeCommKey) {
+    const touches = src.commKey === activeCommKey || tgt.commKey === activeCommKey;
+    if (!touches) {
+      return { highlighted: false, color: 'rgba(148, 163, 184, 0.05)', width: 0.45, dashed: isSemantic, arrow: false };
+    }
+    const baseColor = isSemantic ? '#f472b6' : (commColorMap?.get(activeCommKey) || '#38bdf8');
+    return { highlighted: true, color: baseColor, width: 1.35, dashed: isSemantic, alpha: 0.78, arrow: false };
+  }
 
-    // Photon Comet Pulses: slow and graceful traversal (speed 0.4)
-    if (pulseEnabled && (isConn || !activeTargetId)) {
-      const speed = e.type === 'calls' ? 0.4 : 0.32;
-      const t = (animTime * speed + e.offset) % 1.0;
-      const tHead = t;
-      const tTail = Math.max(0, t - (isConn ? 0.045 : 0.03));
+  if (isSemantic) {
+    return { highlighted: false, color: 'rgba(244, 114, 182, 0.28)', width: 0.8, dashed: true, arrow: false };
+  }
+  if (e.type === 'calls') {
+    return { highlighted: false, color: 'rgba(56, 189, 248, 0.22)', width: 0.85, dashed: false, arrow: false };
+  }
+  return { highlighted: false, color: 'rgba(167, 139, 250, 0.16)', width: 0.7, dashed: false, arrow: false };
+}
 
-      const pxHead = (1 - tHead) * (1 - tHead) * src.x + 2 * (1 - tHead) * tHead * cx + tHead * tHead * tgt.x;
-      const pyHead = (1 - tHead) * (1 - tHead) * src.y + 2 * (1 - tHead) * tHead * cy + tHead * tHead * tgt.y;
-      const pxTail = (1 - tTail) * (1 - tTail) * src.x + 2 * (1 - tTail) * tTail * cx + tTail * tTail * tgt.x;
-      const pyTail = (1 - tTail) * (1 - tTail) * src.y + 2 * (1 - tTail) * tTail * cy + tTail * tTail * tgt.y;
+function drawEdgePulse(ctx, src, tgt, ctrl, e, style, animTime) {
+  const speed = e.type === 'calls' ? 0.38 : 0.30;
+  const tHead = (animTime * speed + (e.offset || 0)) % 1.0;
+  const tTail = Math.max(0, tHead - (style.highlighted ? 0.05 : 0.03));
+  const cp1 = { x: ctrl.cp1x, y: ctrl.cp1y };
+  const cp2 = { x: ctrl.cp2x, y: ctrl.cp2y };
+  const head = evalCubicBezier(src, cp1, cp2, tgt, tHead);
+  const tail = evalCubicBezier(src, cp1, cp2, tgt, tTail);
 
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(tail.x, tail.y);
+  ctx.lineTo(head.x, head.y);
+  ctx.strokeStyle = style.highlighted ? style.color : 'rgba(56, 189, 248, 0.55)';
+  ctx.lineWidth = style.highlighted ? 2.1 : 1.25;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(head.x, head.y, style.highlighted ? 2.1 : 1.4, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = style.highlighted ? style.color : '#38bdf8';
+  ctx.shadowBlur = style.highlighted ? 8 : 4;
+  ctx.fill();
+  ctx.restore();
+}
+
+export function drawBundledEdges(ctx, edgeList, nodeMap, opts) {
+  const { activeTargetId, activeCommKey, pulseEnabled, animTime, isNodeMatched } = opts;
+  const idleStride = Math.max(1, Math.ceil(edgeList.length / 100));
+  const isFocused = Boolean(activeTargetId || activeCommKey);
+  const passes = [false, true];
+
+  for (const drawHighPass of passes) {
+    edgeList.forEach((e, idx) => {
+      const src = nodeMap.get(e.source);
+      const tgt = nodeMap.get(e.target);
+      if (!src || !tgt) return;
+      if (isNodeMatched && !isNodeMatched(src) && !isNodeMatched(tgt)) return;
+
+      const style = resolveBundledEdgeStyle(e, src, tgt, opts);
+      if (Boolean(style.highlighted) !== drawHighPass) return;
+
+      const ctrl = computeBundleControls(src, tgt);
       ctx.save();
-      // Luminous streak tail
+      ctx.lineWidth = style.width;
+      ctx.strokeStyle = style.color;
+      if (style.alpha !== undefined) ctx.globalAlpha = style.alpha;
+      if (style.dashed) ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      ctx.moveTo(pxTail, pyTail);
-      ctx.lineTo(pxHead, pyHead);
-      ctx.strokeStyle = isConn ? 'rgba(56, 189, 248, 0.9)' : (isSemantic ? 'rgba(244, 114, 182, 0.7)' : 'rgba(56, 189, 248, 0.6)');
-      ctx.lineWidth = isConn ? 2.2 : 1.35;
-      ctx.lineCap = 'round';
+      ctx.moveTo(src.x, src.y);
+      ctx.bezierCurveTo(ctrl.cp1x, ctrl.cp1y, ctrl.cp2x, ctrl.cp2y, tgt.x, tgt.y);
       ctx.stroke();
-
-      // Brilliant photon head
-      ctx.beginPath();
-      ctx.arc(pxHead, pyHead, isConn ? 2.2 : 1.5, 0, 2 * Math.PI);
-      ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = isSemantic ? '#ec4899' : (e.type === 'calls' ? '#00e5ff' : '#a78bfa');
-      ctx.shadowBlur = isConn ? 9 : 5;
-      ctx.fill();
       ctx.restore();
-    }
-  });
+
+      if (style.arrow) {
+        const pre = evalCubicBezier(src, { x: ctrl.cp1x, y: ctrl.cp1y }, { x: ctrl.cp2x, y: ctrl.cp2y }, tgt, 0.88);
+        drawArrowhead(ctx, pre.x, pre.y, tgt.x, tgt.y, tgt.radius, style.color, 7);
+      }
+
+      const shouldPulse = pulseEnabled && (isFocused ? style.highlighted : idx % idleStride === 0);
+      if (shouldPulse) drawEdgePulse(ctx, src, tgt, ctrl, e, style, animTime);
+    });
+  }
 }
 
 export function drawArrowhead(ctx, fromX, fromY, toX, toY, targetRadius, color, size = 7) {
@@ -95,15 +126,13 @@ export function drawArrowhead(ctx, fromX, fromY, toX, toY, targetRadius, color, 
   const sin = dy / len;
   const tipX = toX - (targetRadius + 2) * cos;
   const tipY = toY - (targetRadius + 2) * sin;
-  const phi = Math.PI / 7; // ~25 deg
+  const phi = Math.PI / 7;
 
   const cosP = Math.cos(phi);
   const sinP = Math.sin(phi);
 
-  // wing 1: rotate by -phi
   const w1x = tipX - size * (cos * cosP + sin * sinP);
   const w1y = tipY - size * (sin * cosP - cos * sinP);
-  // wing 2: rotate by +phi
   const w2x = tipX - size * (cos * cosP - sin * sinP);
   const w2y = tipY - size * (sin * cosP + cos * sinP);
 

@@ -18,6 +18,7 @@ pub struct OnnxQuantizedModel {
     pub provider: ExecutionProvider,
     pub is_quantized: bool,
     pub model_name: String,
+    pub model_id: String,
 }
 
 impl OnnxQuantizedModel {
@@ -64,7 +65,19 @@ impl OnnxQuantizedModel {
             provider,
             is_quantized,
             model_name,
+            model_id: super::model::DEFAULT_EMBEDDING_MODEL_ID.to_string(),
         })
+    }
+
+    pub fn model_id(&self) -> &str {
+        &self.model_id
+    }
+
+    pub(crate) fn apply_custom_model_name(&mut self) {
+        let trimmed = self.model_name.trim();
+        if !trimmed.is_empty() {
+            self.model_id = trimmed.to_string();
+        }
     }
 
     pub(crate) fn discover_model_file(model_dir: &Path) -> Result<(std::path::PathBuf, bool)> {

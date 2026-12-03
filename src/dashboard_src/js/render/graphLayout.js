@@ -1,234 +1,209 @@
-// Community-Clustered ForceAtlas2 Graph Layout Engine with Island Partitioning
+// Radial Edge Bundling layout engine for Symbol Graph.
 import { computeHubThreshold } from './graphLabels.js';
+import { buildAdjacencyMap } from './graph3dEngine.js';
 
-const COMM_COLORS = ['#00e5ff', '#ec4899', '#10b981', '#a78bfa', '#f59e0b', '#38bdf8', '#fb7185', '#34d399'];
+export const COMM_COLORS = [
+  '#00e5ff', '#ec4899', '#10b981', '#a78bfa',
+  '#f59e0b', '#38bdf8', '#fb7185', '#34d399',
+  '#22d3ee', '#c084fc', '#f97316', '#4ade80'
+];
 
-export function partitionAndLayoutGraph(nodes, edges, rawCommunities, W, H) {
-  const nodeCount = Math.min(nodes.length, 300);
-  const nodeMap = new Map();
-  const inDegree = new Map();
-  const outDegree = new Map();
-
-  edges.forEach(e => {
-    outDegree.set(e.source, (outDegree.get(e.source) || 0) + 1);
-    inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
-  });
-
+export function buildCommunityMap(rawCommunities) {
   const commMap = new Map();
   const commList = Array.isArray(rawCommunities) ? rawCommunities : (rawCommunities?.communities || []);
-  const macroComms = commList.filter(c => c.level === 'MacroSubsystem' || c.level === 0 || !c.level);
-  (macroComms.length ? macroComms : commList).forEach(c => {
+  const macro = commList.filter(c => c.level === 'MacroSubsystem' || c.level === 0 || !c.level);
+  const chosen = macro.length ? macro : commList;
+  for (const c of chosen) {
     const title = c.summary?.title || c.id;
+    if (!title) continue;
     const entities = c.member_entity_ids || c.entity_ids || [];
     const files = c.member_files || c.file_paths || [];
-    entities.forEach(eid => commMap.set(eid, title));
-    files.forEach(fp => commMap.set(fp, title));
-  });
-
-  const processed = [];
-  for (let i = 0; i < nodeCount; i++) {
-    const n = nodes[i];
-    const deg = (inDegree.get(n.id) || 0) + (outDegree.get(n.id) || 0);
-    const cleanFile = n.file ? n.file.replace(/\\/g, '/') : '';
-    let commKey = commMap.get(n.id) || commMap.get(n.file) || commMap.get(cleanFile);
-    if (!commKey) {
-      const parts = cleanFile.split('/');
-      if (parts[0] === 'src' && parts.length > 2) {
-        commKey = `${parts[0]}/${parts[1]}`;
-      } else if (parts.length > 0 && parts[0]) {
-        commKey = parts[0];
-      } else {
-        commKey = 'core';
-      }
+    for (const eid of entities) commMap.set(eid, title);
+    for (const fp of files) {
+      commMap.set(fp, title);
+      commMap.set(String(fp).replace(/\\/g, '/'), title);
     }
-    processed.push({
+  }
+  return commMap;
+}
+
+export function resolveCommunityKey(node, commMap) {
+  const cleanFile = node.file ? String(node.file).replace(/\\/g, '/') : '';
+  const mapped = commMap.get(node.id) || commMap.get(node.file) || commMap.get(cleanFile);
+  if (mapped) return mapped;
+  const parts = cleanFile.split('/').filter(Boolean);
+  if (parts[0] === 'src' && parts.length > 2) return `${parts[0]}/${parts[1]}`;
+  if (parts.length > 0 && parts[0]) return parts[0];
+  return 'core';
+}
+
+function normalizeAndScoreNodes(slicedNodes, rawEdges, commMap) {
+  const idSet = new Set(slicedNodes.map(n => n.id));
+  const validEdges = rawEdges.filter(e => e.source !== e.target && idSet.has(e.source) && idSet.has(e.target));
+  const inDeg = new Map();
+  const outDeg = new Map();
+  for (const e of validEdges) {
+    outDeg.set(e.source, (outDeg.get(e.source) || 0) + 1);
+    inDeg.set(e.target, (inDeg.get(e.target) || 0) + 1);
+  }
+  const enriched = slicedNodes.map(n => {
+    const inC = inDeg.get(n.id) || 0;
+    const outC = outDeg.get(n.id) || 0;
+    const deg = inC + outC;
+    return {
       ...n,
+      inDeg: inC,
+      outDeg: outC,
       deg,
+      isOrphan: deg === 0,
       isHub: false,
-      commKey,
-      radius: Math.max(3.2, Math.min(9.0, 3.2 + Math.sqrt(deg) * 1.2))
-    });
+      commKey: resolveCommunityKey(n, commMap)
+    };
+  });
+  const hubThreshold = computeHubThreshold(enriched);
+  for (const n of enriched) n.isHub = n.deg >= hubThreshold;
+  return { enriched, validEdges, hubThreshold };
+}
+
+function groupAndCapCommunities(visible, maxCommunities) {
+  const buckets = new Map();
+  for (const n of visible) {
+    if (!buckets.has(n.commKey)) buckets.set(n.commKey, []);
+    buckets.get(n.commKey).push(n);
   }
-
-  const hubThreshold = computeHubThreshold(processed);
-  processed.forEach(n => {
-    n.isHub = n.deg >= hubThreshold;
-  });
-
-  const connected = processed.filter(n => n.deg > 0);
-  const orphans = processed.filter(n => n.deg === 0);
-
-  // Group connected nodes by community
-  const commGroups = new Map();
-  connected.forEach(n => {
-    if (!commGroups.has(n.commKey)) commGroups.set(n.commKey, []);
-    commGroups.get(n.commKey).push(n);
-  });
-
-  // 1. Position Community Anchors (Macro Layout)
-  const commKeys = Array.from(commGroups.keys());
-  const commCount = Math.max(commKeys.length, 1);
-  const commAnchors = new Map();
-  const R_comm = commCount > 1 ? Math.min(W, H) * 0.42 : 0;
-
-  commKeys.forEach((key, idx) => {
-    const angle = (idx / commCount) * 2 * Math.PI - Math.PI / 2;
-    commAnchors.set(key, {
-      cx: commCount > 1 ? R_comm * Math.cos(angle) : 0,
-      cy: commCount > 1 ? R_comm * Math.sin(angle) : 0,
-      color: COMM_COLORS[idx % COMM_COLORS.length],
-      count: commGroups.get(key).length,
-      name: key
-    });
-  });
-
-  // Initialize connected positions using Fermat's Spiral (Phyllotaxis) around community anchors
-  connected.forEach((n, idx) => {
-    const anchor = commAnchors.get(n.commKey) || { cx: 0, cy: 0 };
-    const phi = idx * 2.3999632;
-    const spread = 35 + Math.sqrt(idx + 1) * 32;
-    nodeMap.set(n.id, {
-      ...n,
-      x: anchor.cx + spread * Math.cos(phi),
-      y: anchor.cy + spread * Math.sin(phi),
-      color: anchor.color || '#00e5ff'
-    });
-  });
-
-  // 2. Physics Simulation: ForceAtlas2 with LinLog Repulsion & Soft Distance Falloff
-  const connNodes = Array.from(nodeMap.values());
-  const validEdges = edges.filter(e => nodeMap.has(e.source) && nodeMap.has(e.target));
-  const iterations = 85;
-
-  for (let iter = 0; iter < iterations; iter++) {
-    const temp = Math.pow(1.0 - iter / iterations, 1.3);
-
-    // Repulsion (Softened inverse-square with degree weighting)
-    for (let i = 0; i < connNodes.length; i++) {
-      for (let j = i + 1; j < connNodes.length; j++) {
-        const a = connNodes[i];
-        const b = connNodes[j];
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const dist = Math.hypot(dx, dy) || 1;
-        const crossComm = a.commKey !== b.commKey;
-        const kRepel = crossComm ? 1100 : 620;
-        const f = Math.min((kRepel * Math.sqrt((a.deg + 1) * (b.deg + 1)) * temp) / (dist * dist + 80), 18);
-        const nx = dx / dist;
-        const ny = dy / dist;
-        a.x -= nx * f;
-        a.y -= ny * f;
-        b.x += nx * f;
-        b.y += ny * f;
+  const entries = Array.from(buckets.entries()).sort((a, b) => b[1].length - a[1].length);
+  if (entries.length > maxCommunities) {
+    const nonOther = entries.filter(([k]) => k !== 'other');
+    const existingOther = entries.find(([k]) => k === 'other');
+    const head = nonOther.slice(0, maxCommunities - 1);
+    const tailItems = existingOther ? [...existingOther[1]] : [];
+    for (const [, list] of nonOther.slice(maxCommunities - 1)) {
+      for (const item of list) {
+        item.commKey = 'other';
+        tailItems.push(item);
       }
     }
-
-    // Attraction along actual graph edges (Natural rest length 80px)
-    validEdges.forEach(e => {
-      const a = nodeMap.get(e.source);
-      const b = nodeMap.get(e.target);
-      if (!a || !b) return;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dist = Math.hypot(dx, dy) || 1;
-      const restLen = 80 + Math.min(a.deg + b.deg, 12) * 2.5;
-      const f = Math.min((dist - restLen) * 0.065 * temp, 14);
-      const nx = dx / dist;
-      const ny = dy / dist;
-      a.x += nx * f;
-      a.y += ny * f;
-      b.x -= nx * f;
-      b.y -= ny * f;
-    });
-
-    // Gentle Community Centroid Gravity
-    connNodes.forEach(n => {
-      const anchor = commAnchors.get(n.commKey);
-      if (anchor) {
-        n.x += (anchor.cx - n.x) * 0.04 * temp;
-        n.y += (anchor.cy - n.y) * 0.04 * temp;
-      }
-    });
-
-    // Anti-collision push: Comfortable spacing buffer
-    for (let i = 0; i < connNodes.length; i++) {
-      for (let j = i + 1; j < connNodes.length; j++) {
-        const a = connNodes[i];
-        const b = connNodes[j];
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const dist = Math.hypot(dx, dy) || 1;
-        const minDist = a.radius + b.radius + 56;
-        if (dist < minDist) {
-          const push = ((minDist - dist) / 2) * 0.75;
-          const nx = dx / dist;
-          const ny = dy / dist;
-          a.x -= nx * push;
-          a.y -= ny * push;
-          b.x += nx * push;
-          b.y += ny * push;
-        }
-      }
-    }
+    head.push(['other', tailItems]);
+    return head;
   }
+  return entries;
+}
 
-  // Re-center connected nodes strictly around (0, 0)
-  if (connNodes.length > 0) {
-    const cX = connNodes.reduce((s, n) => s + (isFinite(n.x) ? n.x : 0), 0) / connNodes.length;
-    const cY = connNodes.reduce((s, n) => s + (isFinite(n.y) ? n.y : 0), 0) / connNodes.length;
-    connNodes.forEach(n => {
-      n.x = isFinite(n.x) ? n.x - cX : 0;
-      n.y = isFinite(n.y) ? n.y - cY : 0;
-    });
-  }
-
-  const maxConnR = connNodes.reduce((max, n) => Math.max(max, Math.hypot(n.x, n.y)), 0);
-
-  // 3. Position Orphans in Peripheral Orbit Dock
-  const numOrphans = orphans.length;
-  const numRings = numOrphans > 70 ? 3 : (numOrphans > 32 ? 2 : 1);
-  const baseOrbitR = Math.max(maxConnR + 60, Math.min(W, H) * 0.48);
-
-  orphans.forEach((n, idx) => {
-    const ringIdx = idx % numRings;
-    const perRing = Math.ceil(numOrphans / numRings);
-    const posInRing = Math.floor(idx / numRings);
-    const angle = (posInRing / Math.max(perRing, 1)) * 2 * Math.PI;
-    const r = baseOrbitR + ringIdx * 26;
-    nodeMap.set(n.id, {
-      ...n,
-      x: r * Math.cos(angle),
-      y: r * Math.sin(angle),
-      isOrphan: true,
-      color: '#475569'
-    });
+function sortGroupMembers(members) {
+  return members.sort((a, b) => {
+    if (a.isOrphan !== b.isOrphan) return Number(a.isOrphan) - Number(b.isOrphan);
+    const fa = String(a.file || '').replace(/\\/g, '/');
+    const fb = String(b.file || '').replace(/\\/g, '/');
+    if (fa !== fb) return fa.localeCompare(fb);
+    if (a.deg !== b.deg) return b.deg - a.deg;
+    return String(a.label || a.id).localeCompare(String(b.label || b.id));
   });
+}
 
-  // Calculate Community Auras based on true node bounds
-  const auras = [];
-  commAnchors.forEach((anc, key) => {
-    const members = connNodes.filter(n => n.commKey === key);
-    if (members.length < 2) return;
-    const avgX = members.reduce((s, m) => s + m.x, 0) / members.length;
-    const avgY = members.reduce((s, m) => s + m.y, 0) / members.length;
-    const maxR = members.reduce((max, m) => Math.max(max, Math.hypot(m.x - avgX, m.y - avgY)), 0);
-    auras.push({
+function computeArcSpans(groups, visibleCount) {
+  const commCount = groups.length;
+  if (commCount === 0) return [];
+  const gap = commCount <= 1 ? 0.08 : Math.min(0.14, 0.75 / commCount);
+  const totalSpan = Math.max(0.5, Math.PI * 2 - gap * commCount);
+  const minSpan = Math.min(0.16, totalSpan / (commCount * 2));
+  const rawSpans = groups.map(([, list]) => Math.max(minSpan, (list.length / Math.max(visibleCount, 1)) * totalSpan));
+  const rawSum = rawSpans.reduce((s, v) => s + v, 0) || 1;
+  const scaleFactor = totalSpan / rawSum;
+
+  let cursor = -Math.PI / 2 + gap / 2;
+  return groups.map(([key, members], idx) => {
+    const span = rawSpans[idx] * scaleFactor;
+    const startAngle = cursor;
+    const endAngle = cursor + span;
+    cursor = endAngle + gap;
+    return {
       key,
-      name: anc.name,
-      x: avgX,
-      y: avgY,
-      radius: Math.max(50, maxR + 32),
-      color: anc.color,
-      count: members.length
-    });
+      name: key,
+      count: members.length,
+      members,
+      startAngle,
+      endAngle,
+      midAngle: (startAngle + endAngle) / 2,
+      span,
+      color: COMM_COLORS[idx % COMM_COLORS.length]
+    };
   });
+}
+
+export function layoutSymbolBundling(rawNodes = [], rawEdges = [], rawCommunities = [], opts = {}) {
+  const maxNodes = opts.maxNodes ?? 300;
+  const maxCommunities = opts.maxCommunities ?? 12;
+  const hideOrphans = Boolean(opts.hideOrphans);
+
+  const sliced = rawNodes.slice(0, maxNodes);
+  const commMap = buildCommunityMap(rawCommunities);
+  const { enriched, validEdges, hubThreshold } = normalizeAndScoreNodes(sliced, rawEdges, commMap);
+
+  const connectedCount = enriched.filter(n => !n.isOrphan).length;
+  const orphanCount = enriched.length - connectedCount;
+  const visible = hideOrphans ? enriched.filter(n => !n.isOrphan) : enriched;
+
+  const groups = groupAndCapCommunities(visible, maxCommunities);
+  const ringR = visible.length === 0 ? 180 : Math.max(190, Math.min(340, 140 + visible.length * 0.72));
+  const outerArcR = ringR + 30;
+  const labelArcR = outerArcR + 18;
+  const maxLoc = Math.max(1, ...visible.map(n => Math.max(0, Number(n.loc) || 0)));
+
+  const arcs = computeArcSpans(groups, visible.length).map(arc => ({
+    ...arc,
+    radius: outerArcR,
+    labelRadius: labelArcR
+  }));
+  const commColorMap = new Map(arcs.map(a => [a.key, a.color]));
+
+  const nodeMap = new Map();
+  for (const arc of arcs) {
+    sortGroupMembers(arc.members);
+    const len = arc.members.length;
+    arc.members.forEach((n, idx) => {
+      const angle = arc.startAngle + ((idx + 0.5) / len) * arc.span;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const radius = n.isOrphan ? 3.0 : Math.max(3.4, Math.min(8.5, 3.4 + Math.sqrt(n.deg) * 1.15));
+      const safeLoc = Math.max(0, Number(n.loc) || 0);
+      const barLen = 3 + Math.min(12, (safeLoc / maxLoc) * 12);
+      const bundleX = (cos * ringR * 0.36 + Math.cos(arc.midAngle) * ringR * 0.28) * 0.5;
+      const bundleY = (sin * ringR * 0.36 + Math.sin(arc.midAngle) * ringR * 0.28) * 0.5;
+      nodeMap.set(n.id, {
+        ...n,
+        x: cos * ringR,
+        y: sin * ringR,
+        ringR,
+        outerArcR,
+        angle,
+        radius,
+        barLen,
+        bundleX,
+        bundleY,
+        color: arc.color,
+        commColor: arc.color
+      });
+    });
+  }
+
+  const nodeArr = Array.from(nodeMap.values());
+  const edgeList = validEdges
+    .filter(e => nodeMap.has(e.source) && nodeMap.has(e.target))
+    .map((e, idx) => ({ ...e, offset: (idx * 0.6180339887) % 1 }));
+  const adjMap = buildAdjacencyMap(edgeList);
 
   return {
     nodeMap,
-    edgeList: validEdges.map(e => ({ ...e, offset: Math.random() })),
-    auras,
-    connectedCount: connected.length,
-    orphanCount: orphans.length,
+    nodeArr,
+    edgeList,
+    adjMap,
+    arcs,
+    commColorMap,
+    ringR,
+    outerArcR,
+    labelArcR,
+    connectedCount,
+    orphanCount,
     hubThreshold
   };
 }

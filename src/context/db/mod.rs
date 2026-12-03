@@ -59,7 +59,9 @@ impl CodeGraphDb {
     }
 
     fn init_schema(&mut self) -> Result<()> {
-        schema::init_schema(&mut self.conn)
+        schema::init_schema(&mut self.conn)?;
+        vectors::invalidate_if_empty(&self.conn);
+        Ok(())
     }
 }
 

@@ -87,3 +87,105 @@ fn test_worker_loopback_bind_and_auth_requirement() {
     let err = super::run_worker_server("0.0.0.0", 0, String::new()).unwrap_err();
     assert!(err.to_string().contains("non-loopback"));
 }
+
+#[test]
+fn test_worker_passage_strips_frontmatter_and_includes_semantic_fields() {
+    let skill = SkillRecord {
+        name: "prisma-orm".to_string(),
+        relative_path: "skills/prisma-orm/SKILL.md".to_string(),
+        content: "---\nname: prisma-orm\ndescription: Manage Prisma schema migrations safely\ntags: [prisma, database]\n---\n# Prisma ORM\n## Intent\nAutomate Prisma database migrations and client generation.\n## Rules\n- Always inspect prisma migrate diff before deploying.\n## Triggers\n- when editing schema.prisma\n## Actions\n- migrate, generate\n".to_string(),
+    };
+
+    let passage = build_worker_search_passage(&skill);
+    assert!(!passage.contains("---"), "Frontmatter delimiters must be stripped: {}", passage);
+    assert!(passage.contains("Skill: prisma-orm"), "Passage missing skill header: {}", passage);
+    assert!(
+        passage.contains("Intent:") || passage.contains("Description:"),
+        "Passage missing semantic intent/description: {}",
+        passage
+    );
+    assert!(
+        passage.contains("Key Rules:") || passage.contains("prisma migrate diff"),
+        "Passage missing rules: {}",
+        passage
+    );
+    assert!(
+        passage.contains("Actions:") && passage.contains("migrate"),
+        "Passage missing action triggers: {}",
+        passage
+    );
+}
+
+#[test]
+fn test_worker_search_hybrid_lexical_boost_parity() {
+    let state = WorkerState::new_empty();
+    let skills = vec![
+        SkillRecord {
+            name: "generic-helper".to_string(),
+            relative_path: "skills/generic-helper/SKILL.md".to_string(),
+            content: "# Generic Helper\n## Intent\nGeneral utility notes.\n".to_string(),
+        },
+        SkillRecord {
+            name: "prisma-migrate".to_string(),
+            relative_path: "skills/prisma-migrate/SKILL.md".to_string(),
+            content: "---\nname: prisma-migrate\ndescription: Prisma migration workflows\n---\n# Prisma Migrate\n## Intent\nMigrate Prisma database schemas reliably.\n## Actions\n- migrate, rollback\n".to_string(),
+        },
+        SkillRecord {
+            name: "low-vec-direct".to_string(),
+            relative_path: "skills/low-vec-direct/SKILL.md".to_string(),
+            content: "# Direct Skill\n## Intent\nDirect skill match.\n".to_string(),
+        },
+    ];
+
+    let vectors = vec![
+        vec![0.8f32, 0.6, 0.0], // unit norm
+        vec![0.8f32, 0.6, 0.0], // identical vector to generic-helper
+        vec![0.1f32, 0.0, 0.994_987_4], // low similarity to query_vec [1, 0, 0]
+    ];
+    state.hot_swap(skills, vectors, "lexical-hash".to_string());
+
+    let query_vec = vec![1.0f32, 0.0, 0.0];
+    let hybrid_hits = state.search_hybrid_top_k("migrate prisma", &query_vec, 5, 0.5);
+    assert!(hybrid_hits.len() >= 2);
+    assert_eq!(hybrid_hits[0].0, 1, "prisma-migrate should outrank equal-vector generic-helper");
+    assert!(
+        hybrid_hits[0].1 > hybrid_hits[1].1 + 0.15,
+        "Expected lexical boost for action/intent/name match: {} vs {}",
+        hybrid_hits[0].1,
+        hybrid_hits[1].1
+    );
+
+    // Exact skill name match (+0.5 exact + 0.1 word token) boosts low vector score above threshold 0.5
+    let pure_hits = state.search_top_k(&query_vec, 5, 0.5);
+    assert!(!pure_hits.iter().any(|&(idx, _)| idx == 2));
+    let exact_hits = state.search_hybrid_top_k("low-vec-direct", &query_vec, 5, 0.5);
+    assert!(
+        exact_hits.iter().any(|&(idx, score)| idx == 2 && (score - 0.7).abs() < 1e-4),
+        "Expected 0.1 vector + 0.5 exact name + 0.1 token boost = 0.7, got {:?}",
+        exact_hits
+    );
+}
+
+#[test]
+fn test_worker_search_unnormalized_fallback_to_cosine() {
+    let state = WorkerState::new_empty();
+    let skills = vec![
+        SkillRecord {
+            name: "alpha".to_string(),
+            relative_path: "skills/alpha/SKILL.md".to_string(),
+            content: "# Alpha".to_string(),
+        },
+        SkillRecord {
+            name: "beta".to_string(),
+            relative_path: "skills/beta/SKILL.md".to_string(),
+            content: "# Beta".to_string(),
+        },
+    ];
+    let vectors = vec![vec![2.0f32, 0.0, 0.0], vec![0.0f32, 2.0, 0.0]];
+    state.hot_swap(skills, vectors, "unnorm-hash".to_string());
+
+    let hits = state.search_top_k(&[3.0f32, 0.0, 0.0], 5, 0.5);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].0, 0);
+    assert!((hits[0].1 - 1.0).abs() < 1e-5);
+}

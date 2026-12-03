@@ -13,6 +13,31 @@ use super::backend::EmbeddingBackend;
 use super::candle_bert::CandleBertInner;
 use super::quantized::OnnxQuantizedModel;
 
+pub(crate) const DEFAULT_EMBEDDING_MODEL_ID: &str = "multilingual-e5-small";
+pub(crate) const DEFAULT_EMBEDDING_HF_REPO: &str = "intfloat/multilingual-e5-small";
+
+pub(crate) fn onnx_hf_fallback_repos() -> &'static [&'static str] {
+    &[DEFAULT_EMBEDDING_HF_REPO]
+}
+
+pub(crate) fn find_hf_onnx_dir_in_cache(cache: &Cache) -> Option<PathBuf> {
+    for repo_name in onnx_hf_fallback_repos() {
+        let repo = Repo::new((*repo_name).to_string(), RepoType::Model);
+        let cache_repo = cache.repo(repo);
+        if let (Some(onnx), Some(_tok)) = (
+            cache_repo
+                .get("model_quantized.onnx")
+                .or_else(|| cache_repo.get("model_int8.onnx"))
+                .or_else(|| cache_repo.get("model.onnx")),
+            cache_repo.get("tokenizer.json"),
+        ) && let Some(parent) = onnx.parent()
+        {
+            return Some(parent.to_path_buf());
+        }
+    }
+    None
+}
+
 pub(crate) fn resolve_repo_paths(model_id: &str, files: &[&str]) -> Result<Vec<PathBuf>> {
     let repo = Repo::new(model_id.to_string(), RepoType::Model);
     let cache_repo = Cache::from_env().repo(repo.clone());
@@ -74,6 +99,10 @@ impl EmbeddingModel {
         self.backend.is_quantized()
     }
 
+    pub fn model_id(&self) -> &str {
+        self.backend.model_id()
+    }
+
     pub fn embed_text(&self, text: &str, prefix: Option<&str>) -> Result<Vec<f32>> {
         self.backend.embed_text(text, prefix)
     }
@@ -92,7 +121,8 @@ fn try_load_onnx_quantized() -> Option<OnnxQuantizedModel> {
     // 1. Check custom path via environment variable
     if let Ok(env_path) = std::env::var("AGENT_GUIDANCE_ONNX_PATH") {
         let p = PathBuf::from(env_path.trim());
-        if let Ok(model) = OnnxQuantizedModel::load_from_dir(&p) {
+        if let Ok(mut model) = OnnxQuantizedModel::load_from_dir(&p) {
+            model.apply_custom_model_name();
             return Some(model);
         }
     }
@@ -105,24 +135,11 @@ fn try_load_onnx_quantized() -> Option<OnnxQuantizedModel> {
         }
     }
 
-    // 3. Check HuggingFace hub cache for ONNX exports
-    let repo_names = ["BAAI/bge-small-en-v1.5", "intfloat/multilingual-e5-small"];
-    for repo_name in &repo_names {
-        let repo = Repo::new(repo_name.to_string(), RepoType::Model);
-        let cache_repo = Cache::from_env().repo(repo);
-        if let (Some(onnx), Some(_tok)) = (
-            cache_repo
-                .get("model_quantized.onnx")
-                .or_else(|| cache_repo.get("model_int8.onnx"))
-                .or_else(|| cache_repo.get("model.onnx")),
-            cache_repo.get("tokenizer.json"),
-        ) {
-            if let Some(parent) = onnx.parent() {
-                if let Ok(model) = OnnxQuantizedModel::load_from_dir(parent) {
-                    return Some(model);
-                }
-            }
-        }
+    // 3. Check HuggingFace hub cache for E5 ONNX export only (matches precomputed_vectors.bin)
+    if let Some(parent) = find_hf_onnx_dir_in_cache(&Cache::from_env())
+        && let Ok(model) = OnnxQuantizedModel::load_from_dir(&parent)
+    {
+        return Some(model);
     }
 
     None

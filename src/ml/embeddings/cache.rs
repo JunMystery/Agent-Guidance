@@ -1,4 +1,5 @@
 use rayon::prelude::*;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use tracing::info;
@@ -18,33 +19,119 @@ pub struct PassageCache {
     pub vectors: Arc<Vec<Vec<f32>>>,
 }
 
+pub const MAX_PASSAGE_CACHE_ENTRIES: usize = 4;
+pub const MIN_GPU_MATRIX_SKILLS: usize = 128;
+
 pub static PASSAGE_CACHE: OnceLock<RwLock<Vec<PassageCache>>> = OnceLock::new();
 pub static GPU_SKILL_MATRIX: OnceLock<RwLock<Option<GpuSkillMatrix>>> = OnceLock::new();
 static WARMUP_DONE: OnceLock<AtomicBool> = OnceLock::new();
 
-pub fn store_passage_cache(vectors: Vec<Vec<f32>>, skills: &[SkillItem]) {
+pub(crate) fn insert_passage_cache_entry(
+    entries: &mut Vec<PassageCache>,
+    fingerprint: u64,
+    vectors: Arc<Vec<Vec<f32>>>,
+) {
+    entries.retain(|entry| entry.fingerprint != fingerprint);
+    while entries.len() >= MAX_PASSAGE_CACHE_ENTRIES {
+        // Prefer retaining full catalog entries (>= MIN_GPU_MATRIX_SKILLS); evict oldest small slice first.
+        let evict_idx = entries
+            .iter()
+            .position(|entry| entry.vectors.len() < MIN_GPU_MATRIX_SKILLS)
+            .unwrap_or(0);
+        entries.remove(evict_idx);
+    }
+    entries.push(PassageCache {
+        fingerprint,
+        vectors,
+    });
+}
+
+pub(crate) fn store_passage_cache_into(
+    cache: &RwLock<Vec<PassageCache>>,
+    gpu_slot: &RwLock<Option<GpuSkillMatrix>>,
+    vectors: Vec<Vec<f32>>,
+    skills: &[SkillItem],
+    allow_gpu_matrix: bool,
+) -> Arc<Vec<Vec<f32>>> {
     let fingerprint = catalog_fingerprint(skills);
-    let cache = PASSAGE_CACHE.get_or_init(|| RwLock::new(Vec::new()));
+    let vec_count = vectors.len();
+    let shared = Arc::new(vectors);
     if let Ok(mut guard) = cache.write() {
-        guard.retain(|entry| entry.fingerprint != fingerprint);
-        guard.push(PassageCache {
-            fingerprint,
-            vectors: Arc::new(vectors.clone()),
-        });
+        insert_passage_cache_entry(&mut guard, fingerprint, Arc::clone(&shared));
     }
 
-    let (device, dev_name) = super::device::resolve_optimal_device();
-    if let Ok(gpu_matrix) = GpuSkillMatrix::from_vectors(&vectors, fingerprint, &device) {
-        let gpu_slot = GPU_SKILL_MATRIX.get_or_init(|| RwLock::new(None));
-        if let Ok(mut g_guard) = gpu_slot.write() {
+    if allow_gpu_matrix && skills.len() >= MIN_GPU_MATRIX_SKILLS && vec_count >= MIN_GPU_MATRIX_SKILLS
+    {
+        let (device, dev_name) = super::device::resolve_optimal_device();
+        if let Ok(gpu_matrix) = GpuSkillMatrix::from_vectors(&shared, fingerprint, &device)
+            && let Ok(mut g_guard) = gpu_slot.write()
+        {
             *g_guard = Some(gpu_matrix);
             info!(
                 "[VRAM Residency] GpuSkillMatrix populated with {} skill vectors on {}.",
-                vectors.len(),
+                vec_count,
                 dev_name
             );
         }
     }
+
+    shared
+}
+
+pub fn store_passage_cache(vectors: Vec<Vec<f32>>, skills: &[SkillItem]) {
+    store_passage_cache_with_options(vectors, skills, true);
+}
+
+#[allow(dead_code)]
+pub fn store_passage_cache_with_options(
+    vectors: Vec<Vec<f32>>,
+    skills: &[SkillItem],
+    allow_gpu_matrix: bool,
+) {
+    let cache = PASSAGE_CACHE.get_or_init(|| RwLock::new(Vec::new()));
+    let gpu_slot = GPU_SKILL_MATRIX.get_or_init(|| RwLock::new(None));
+    let _ = store_passage_cache_into(cache, gpu_slot, vectors, skills, allow_gpu_matrix);
+}
+
+pub(crate) fn lookup_passage_vectors_in(
+    cache: &RwLock<Vec<PassageCache>>,
+    skills: &[SkillItem],
+) -> Option<Arc<Vec<Vec<f32>>>> {
+    let fingerprint = catalog_fingerprint(skills);
+    cache.read().ok().and_then(|guard| {
+        guard
+            .iter()
+            .find(|entry| entry.fingerprint == fingerprint && entry.vectors.len() == skills.len())
+            .map(|entry| entry.vectors.clone())
+    })
+}
+
+pub fn lookup_passage_vectors(skills: &[SkillItem]) -> Option<Arc<Vec<Vec<f32>>>> {
+    let cache = PASSAGE_CACHE.get()?;
+    lookup_passage_vectors_in(cache, skills)
+}
+
+pub fn lookup_cached_skill_vectors_by_name(skills: &[SkillItem]) -> HashMap<String, Vec<f32>> {
+    if skills.is_empty() {
+        return HashMap::new();
+    }
+    if let Some(exact) = lookup_passage_vectors(skills) {
+        return skills
+            .iter()
+            .zip(exact.iter())
+            .map(|(skill, vec)| (skill.name.clone(), vec.clone()))
+            .collect();
+    }
+    let Some((_, precomputed_map)) = load_precomputed_map() else {
+        return HashMap::new();
+    };
+    let mut found = HashMap::with_capacity(skills.len());
+    for skill in skills {
+        if let Some(vec) = precomputed_map.get(&skill.name.to_lowercase()) {
+            found.insert(skill.name.clone(), vec.clone());
+        }
+    }
+    found
 }
 
 #[allow(dead_code)]
@@ -234,32 +321,18 @@ pub fn clear_passage_cache() {
 }
 
 pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> Arc<Vec<Vec<f32>>> {
-    let fingerprint = catalog_fingerprint(candidates);
     let cache = PASSAGE_CACHE.get_or_init(|| RwLock::new(Vec::new()));
-    if let Ok(guard) = cache.read() {
-        if let Some(entry) = guard.iter().find(|entry| {
-            entry.fingerprint == fingerprint && entry.vectors.len() == candidates.len()
-        }) {
-            return entry.vectors.clone();
-        }
+    let gpu_slot = GPU_SKILL_MATRIX.get_or_init(|| RwLock::new(None));
+    if let Some(vectors) = lookup_passage_vectors_in(cache, candidates) {
+        return vectors;
     }
 
     if let Some(cached) = load_precomputed_cache(candidates) {
-        store_passage_cache(cached, candidates);
-        if let Ok(guard) = cache.read() {
-            if let Some(entry) = guard.iter().find(|e| e.fingerprint == fingerprint) {
-                return entry.vectors.clone();
-            }
-        }
+        return store_passage_cache_into(cache, gpu_slot, cached, candidates, true);
     }
 
     if let Some(cached) = load_passage_cache(candidates) {
-        store_passage_cache(cached, candidates);
-        if let Ok(guard) = cache.read() {
-            if let Some(entry) = guard.iter().find(|e| e.fingerprint == fingerprint) {
-                return entry.vectors.clone();
-            }
-        }
+        return store_passage_cache_into(cache, gpu_slot, cached, candidates, true);
     }
 
     // Reuse precomputed vectors for known skills and embed only missing skills synchronously if <= 64
@@ -298,7 +371,9 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
                             }
                         }
                         if vecs.len() == cand_owned.len() {
-                            save_passage_cache(&vecs, &cand_owned);
+                            if cand_owned.len() >= MIN_GPU_MATRIX_SKILLS {
+                                save_passage_cache(&vecs, &cand_owned);
+                            }
                             store_passage_cache(vecs, &cand_owned);
                         }
                     }
@@ -340,17 +415,9 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
     if vecs.len() != candidates.len() {
         return Arc::new(Vec::new());
     }
-    save_passage_cache(&vecs, candidates);
-    store_passage_cache(vecs, candidates);
-    cache
-        .read()
-        .ok()
-        .and_then(|guard| {
-            guard
-                .iter()
-                .find(|entry| entry.fingerprint == fingerprint)
-                .map(|entry| entry.vectors.clone())
-        })
-        .unwrap_or_else(|| Arc::new(Vec::new()))
+    if candidates.len() >= MIN_GPU_MATRIX_SKILLS {
+        save_passage_cache(&vecs, candidates);
+    }
+    store_passage_cache_into(cache, gpu_slot, vecs, candidates, true)
 }
 

@@ -298,3 +298,153 @@ fn test_vector_search_chunk_and_symbol_rich_metadata() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_hybrid_rrf_nl_runs_vector_alongside_fts_and_boosts_corroborated_hits() {
+    use super::execute_ranked_search;
+    use crate::context::db::CodeGraphDb;
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "test_hybrid_rrf_{}_{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let _ = std::fs::create_dir_all(&temp_dir);
+    let db = CodeGraphDb::open(&temp_dir.join("test.db")).unwrap();
+
+    db.upsert_file("src/lexical_only.rs", "h1", 100, 0).unwrap();
+    db.upsert_file("src/corroborated.rs", "h2", 100, 0).unwrap();
+    db.upsert_file("src/semantic_only.rs", "h3", 100, 0).unwrap();
+
+    db.insert_symbol_full(
+        "s_lex",
+        "authentication",
+        "function",
+        "src/lexical_only.rs",
+        None,
+        10,
+        20,
+        Some("fn authentication()"),
+        Some("rust"),
+        None,
+        None,
+    )
+    .unwrap();
+    db.insert_symbol_full(
+        "s_corr",
+        "authentication",
+        "function",
+        "src/corroborated.rs",
+        None,
+        10,
+        20,
+        Some("fn authentication()"),
+        Some("rust"),
+        None,
+        None,
+    )
+    .unwrap();
+    db.insert_symbol_full(
+        "s_sem",
+        "verify_jwt_session",
+        "function",
+        "src/semantic_only.rs",
+        None,
+        10,
+        20,
+        Some("fn verify_jwt_session()"),
+        Some("rust"),
+        None,
+        None,
+    )
+    .unwrap();
+
+    // High vector similarity for corroborated and semantic_only; orthogonal for lexical_only.
+    db.store_symbol_vector("s_lex", &[0.0, 1.0, 0.0], "multilingual-e5-small")
+        .unwrap();
+    db.store_symbol_vector("s_corr", &[0.95, 0.0, 0.0], "multilingual-e5-small")
+        .unwrap();
+    db.store_symbol_vector("s_sem", &[0.90, 0.0, 0.0], "multilingual-e5-small")
+        .unwrap();
+
+    let res = execute_ranked_search(
+        &db,
+        "how to find authentication",
+        Some("logic"),
+        5,
+        |_| Some(vec![1.0, 0.0, 0.0]),
+    );
+
+    assert_eq!(res.source, "hybrid_rrf");
+    assert_eq!(res.results.len(), 3);
+    assert_eq!(res.results[0].path, "src/corroborated.rs");
+    assert_eq!(res.results[0].source, "hybrid_rrf");
+    assert!(
+        res.results.iter().any(|r| r.path == "src/semantic_only.rs"),
+        "NL query must execute vector search even when FTS5 already matched"
+    );
+    assert!(res.results[0].score > res.results[1].score);
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_code_query_still_bypasses_vector_when_strong_fts_hits_suffice() {
+    use super::execute_ranked_search;
+    use crate::context::db::CodeGraphDb;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "test_code_query_bypass_{}_{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let _ = std::fs::create_dir_all(&temp_dir);
+    let db = CodeGraphDb::open(&temp_dir.join("test.db")).unwrap();
+
+    db.upsert_file("src/alpha.rs", "h1", 100, 0).unwrap();
+    db.upsert_file("src/beta.rs", "h2", 100, 0).unwrap();
+    db.insert_symbol_full(
+        "s1",
+        "parse_token",
+        "function",
+        "src/alpha.rs",
+        None,
+        1,
+        10,
+        Some("fn parse_token()"),
+        Some("rust"),
+        None,
+        None,
+    )
+    .unwrap();
+    db.insert_symbol_full(
+        "s2",
+        "parse_token",
+        "function",
+        "src/beta.rs",
+        None,
+        1,
+        10,
+        Some("fn parse_token()"),
+        Some("rust"),
+        None,
+        None,
+    )
+    .unwrap();
+
+    let embed_called = AtomicBool::new(false);
+    let res = execute_ranked_search(&db, "alpha::parse_token", Some("logic"), 2, |_| {
+        embed_called.store(true, Ordering::SeqCst);
+        Some(vec![1.0, 0.0])
+    });
+
+    assert_eq!(res.results.len(), 2);
+    assert!(!embed_called.load(Ordering::SeqCst));
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

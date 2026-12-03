@@ -23,7 +23,7 @@ impl CandleBertInner {
     pub fn load_or_download() -> Result<Self> {
         let (device, dev_name) = resolve_optimal_device();
         let paths = resolve_repo_paths(
-            "intfloat/multilingual-e5-small",
+            super::model::DEFAULT_EMBEDDING_HF_REPO,
             &["config.json", "tokenizer.json", "model.safetensors"],
         )?;
         let config_filename = &paths[0];
@@ -69,6 +69,10 @@ impl CandleBertInner {
             Device::Cuda(_) => "Candle NVIDIA CUDA",
             Device::Metal(_) => "Candle Apple Metal",
         }
+    }
+
+    pub fn model_id(&self) -> &'static str {
+        super::model::DEFAULT_EMBEDDING_MODEL_ID
     }
 
     pub(crate) fn pool_and_normalize_tensor(

@@ -14,7 +14,19 @@ pub use intent::{
 pub use scorer::{calculate_hit_score, sort_and_dedup_results, RankedResult};
 pub use token_expand::{analyze_query_tokens, strip_conversational_words};
 
+use std::collections::{HashMap, HashSet};
+
 use crate::context::db::CodeGraphDb;
+
+const RRF_K: f64 = 60.0;
+
+struct RrfEntry {
+    hit: RankedResult,
+    rrf_sum: f64,
+    has_fts: bool,
+    has_vector: bool,
+    has_symbol_name: bool,
+}
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -24,6 +36,60 @@ pub struct SearchExecutionResult {
     pub source: &'static str,
     pub term_weights: Vec<TermDocFreq>,
     pub ubiquitous_factor: f64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn accumulate_rrf_hit(
+    fused: &mut HashMap<(String, usize), RrfEntry>,
+    seen_in_channel: &mut HashSet<(String, usize)>,
+    hit: RankedResult,
+    rank: usize,
+    boost: f64,
+    is_fts: bool,
+    is_vector: bool,
+    is_symbol: bool,
+) {
+    let key = (hit.path.clone(), hit.line);
+    if !seen_in_channel.insert(key.clone()) {
+        return;
+    }
+    let rank_as_f64 = (rank + 1) as f64;
+    let rrf_score = (1.0 / (RRF_K + rank_as_f64)) * boost;
+
+    match fused.get_mut(&key) {
+        Some(entry) => {
+            entry.rrf_sum += rrf_score;
+            entry.has_fts |= is_fts;
+            entry.has_vector |= is_vector;
+            if is_symbol && !entry.has_symbol_name {
+                entry.hit.name = hit.name;
+                entry.has_symbol_name = true;
+            }
+            if entry.hit.end_line.is_none() && hit.end_line.is_some() {
+                entry.hit.end_line = hit.end_line;
+            }
+            if entry.hit.snippet.is_none() && hit.snippet.is_some() {
+                entry.hit.snippet = hit.snippet;
+            }
+            if entry.has_fts && entry.has_vector {
+                entry.hit.source = "hybrid_rrf";
+            } else if is_vector && !entry.has_fts {
+                entry.hit.source = hit.source;
+            }
+        }
+        None => {
+            fused.insert(
+                key,
+                RrfEntry {
+                    hit,
+                    rrf_sum: rrf_score,
+                    has_fts: is_fts,
+                    has_vector: is_vector,
+                    has_symbol_name: is_symbol,
+                },
+            );
+        }
+    }
 }
 
 pub fn execute_ranked_search<F>(
@@ -43,73 +109,93 @@ where
 
     let term_weights = analyze_query_terms(&db.conn, query);
     let ubiquitous_factor = compute_query_downweight_factor(&term_weights);
-    let mut candidate_hits = Vec::new();
+    let mut direct_hits = Vec::new();
     let mut primary_source = "symbol_fts";
 
     // 0. File Path Search (Layer 1: Exact / Basename / Substring path matches)
-    if let Ok(files) = db.search_files(query, 3) {
-        if !files.is_empty() {
-            primary_source = "file_match";
-            for f in files {
-                let score = calculate_hit_score(&f.path, 2.50, query, intent, ubiquitous_factor);
-                let snippet = (!f.top_symbols.is_empty()).then(|| format!("outline: [{}]", f.top_symbols.join(", ")));
-                candidate_hits.push(RankedResult {
-                    path: f.path.clone(),
-                    name: f.path,
-                    line: 1,
-                    end_line: None,
-                    score,
-                    source: "file_match",
-                    snippet,
-                });
-            }
+    if let Ok(files) = db.search_files(query, 3)
+        && !files.is_empty()
+    {
+        primary_source = "file_match";
+        for f in files {
+            let score = calculate_hit_score(&f.path, 2.50, query, intent, ubiquitous_factor);
+            let snippet = (!f.top_symbols.is_empty())
+                .then(|| format!("outline: [{}]", f.top_symbols.join(", ")));
+            direct_hits.push(RankedResult {
+                path: f.path.clone(),
+                name: f.path,
+                line: 1,
+                end_line: None,
+                score,
+                source: "file_match",
+                snippet,
+            });
         }
     }
 
     // 1. Alias cache lookup (Instant, highest confidence for non-code queries)
     let is_code_query = query.chars().any(|c| {
-        matches!(c, '@' | '(' | ')' | '{' | '}' | '[' | ']' | ';' | ':' | '<' | '>' | '=' | '/' | '\\' | '"' | '\'' | '`' | '.')
-    }) || query.contains("::") || query.contains("->");
+        matches!(
+            c,
+            '@' | '('
+                | ')'
+                | '{'
+                | '}'
+                | '['
+                | ']'
+                | ';'
+                | ':'
+                | '<'
+                | '>'
+                | '='
+                | '/'
+                | '\\'
+                | '"'
+                | '\''
+                | '`'
+                | '.'
+        )
+    }) || query.contains("::")
+        || query.contains("->");
 
-    if !is_code_query {
-        if let Ok(aliases) = db.lookup_aliases(query, limit) {
-            if !aliases.is_empty() {
-                let hits: Vec<RankedResult> = aliases
-                    .into_iter()
-                    .map(|a| {
-                        let score = calculate_hit_score(
-                            &a.resolved_path,
-                            a.confidence * 2.0,
-                            query,
-                            intent,
-                            ubiquitous_factor,
-                        );
-                        RankedResult {
-                            path: a.resolved_path,
-                            name: a.resolved_symbol.unwrap_or_else(|| "—".to_string()),
-                            line: a.resolved_line.unwrap_or(1),
-                            end_line: None,
-                            score,
-                            source: "alias_cache",
-                            snippet: None,
-                        }
-                    })
-                    .collect();
-
-                let sorted = sort_and_dedup_results(hits, limit);
-                if sorted.len() >= limit && intent != SearchIntent::Logic {
-                    return SearchExecutionResult {
-                        results: sorted,
-                        intent,
-                        source: "alias_cache",
-                        term_weights,
-                        ubiquitous_factor,
-                    };
-                } else if !sorted.is_empty() {
-                    primary_source = "alias_cache";
-                    candidate_hits.extend(sorted);
+    if !is_code_query
+        && let Ok(aliases) = db.lookup_aliases(query, limit)
+        && !aliases.is_empty()
+    {
+        let hits: Vec<RankedResult> = aliases
+            .into_iter()
+            .map(|a| {
+                let score = calculate_hit_score(
+                    &a.resolved_path,
+                    a.confidence * 2.0,
+                    query,
+                    intent,
+                    ubiquitous_factor,
+                );
+                RankedResult {
+                    path: a.resolved_path,
+                    name: a.resolved_symbol.unwrap_or_else(|| "—".to_string()),
+                    line: a.resolved_line.unwrap_or(1),
+                    end_line: None,
+                    score,
+                    source: "alias_cache",
+                    snippet: None,
                 }
-            }
+            })
+            .collect();
+
+        let sorted = sort_and_dedup_results(hits, limit);
+        if sorted.len() >= limit && intent != SearchIntent::Logic {
+            return SearchExecutionResult {
+                results: sorted,
+                intent,
+                source: "alias_cache",
+                term_weights,
+                ubiquitous_factor,
+            };
+        } else if !sorted.is_empty() {
+            primary_source = "alias_cache";
+            direct_hits.extend(sorted);
         }
     }
 
@@ -127,51 +213,79 @@ where
 
     let mut sym_hits = Vec::new();
     for token in &search_tokens {
-        if let Ok(syms) = db.search_symbols(token, limit * 2) {
-            if !syms.is_empty() {
-                sym_hits = syms;
-                break;
-            }
+        if let Ok(syms) = db.search_symbols(token, limit * 2)
+            && !syms.is_empty()
+        {
+            sym_hits = syms;
+            break;
         }
     }
 
     if sym_hits.is_empty() {
         let stripped = strip_conversational_words(query);
-        if !stripped.is_empty() && stripped != query {
-            if let Ok(syms) = db.search_symbols(&stripped, limit * 2) {
-                sym_hits = syms;
-            }
+        if !stripped.is_empty()
+            && stripped != query
+            && let Ok(syms) = db.search_symbols(&stripped, limit * 2)
+        {
+            sym_hits = syms;
         }
     }
+
+    let mut max_lexical_score = direct_hits.iter().map(|r| r.score).fold(0.0, f64::max);
+    let mut fused: HashMap<(String, usize), RrfEntry> = HashMap::new();
 
     if !sym_hits.is_empty() {
-        if candidate_hits.is_empty() {
+        if direct_hits.is_empty() {
             primary_source = "symbol_fts";
         }
-        for (idx, (path, name, line)) in sym_hits.into_iter().enumerate() {
-            let mut raw_score = 1.0 / (1.0 + idx as f64 * 0.1);
-            if let Some(ref q) = expansion.qualifier {
-                if path.contains(q) || name.starts_with(q) {
-                    raw_score *= 1.35;
-                }
+        let mut seen = HashSet::new();
+        for (idx, (path, name, line)) in sym_hits.iter().enumerate() {
+            let mut qualifier_boost = 1.0;
+            if let Some(ref q) = expansion.qualifier
+                && (path.contains(q) || name.starts_with(q))
+            {
+                qualifier_boost = 1.35;
             }
-            let score = calculate_hit_score(&path, raw_score, query, intent, ubiquitous_factor);
-            candidate_hits.push(RankedResult {
+            let legacy_raw = (1.0 / (1.0 + idx as f64 * 0.1)) * qualifier_boost;
+            max_lexical_score = max_lexical_score.max(calculate_hit_score(
                 path,
-                name,
-                line,
-                end_line: None,
-                score,
-                source: "symbol_fts",
-                snippet: None,
-            });
+                legacy_raw,
+                query,
+                intent,
+                ubiquitous_factor,
+            ));
+
+            accumulate_rrf_hit(
+                &mut fused,
+                &mut seen,
+                RankedResult {
+                    path: path.clone(),
+                    name: name.clone(),
+                    line: *line,
+                    end_line: None,
+                    score: 0.0,
+                    source: "symbol_fts",
+                    snippet: None,
+                },
+                idx,
+                qualifier_boost,
+                true,
+                false,
+                true,
+            );
         }
     }
 
-    // 3. Content FTS5 with BM25 ranking (Fast lexical fallback before neural embedding)
-    let has_symbol_hits = candidate_hits.iter().any(|r| r.source == "symbol_fts");
-    if candidate_hits.is_empty() || (!has_symbol_hits && candidate_hits.len() < limit) {
-        let content_res = db.search_content_fts(query, limit * 2)
+    // 3. Content FTS5 with BM25 ranking
+    let pre_content_count = direct_hits.len() + sym_hits.len();
+    let should_content_fts = pre_content_count == 0
+        || (!is_code_query && sym_hits.len() < limit)
+        || (sym_hits.is_empty() && direct_hits.len() < limit);
+
+    let mut content_hits_count = 0;
+    if should_content_fts {
+        let content_res = db
+            .search_content_fts(query, limit * 2)
             .or_else(|_| Ok(Vec::new()))
             .and_then(|res| {
                 if res.is_empty() {
@@ -184,95 +298,144 @@ where
             });
 
         if let Ok(content_hits) = content_res {
+            content_hits_count = content_hits.len();
             if !content_hits.is_empty() {
-                if candidate_hits.is_empty() {
+                if direct_hits.is_empty() && sym_hits.is_empty() {
                     primary_source = "content_fts";
                 }
+                let mut seen = HashSet::new();
                 for (idx, (path, start, end, snip)) in content_hits.into_iter().enumerate() {
-                    let raw_score = 0.9 / (1.0 + idx as f64 * 0.1);
-                    let score = calculate_hit_score(&path, raw_score, query, intent, ubiquitous_factor);
-                    candidate_hits.push(RankedResult {
-                        path,
-                        name: format!("L{}-{}", start, end),
-                        line: start,
-                        end_line: Some(end),
-                        score,
-                        source: "content_fts",
-                        snippet: Some(snip),
-                    });
+                    let legacy_raw = 0.9 / (1.0 + idx as f64 * 0.1);
+                    max_lexical_score = max_lexical_score.max(calculate_hit_score(
+                        &path,
+                        legacy_raw,
+                        query,
+                        intent,
+                        ubiquitous_factor,
+                    ));
+
+                    accumulate_rrf_hit(
+                        &mut fused,
+                        &mut seen,
+                        RankedResult {
+                            path,
+                            name: format!("L{}-{}", start, end),
+                            line: start,
+                            end_line: Some(end),
+                            score: 0.0,
+                            source: "content_fts",
+                            snippet: Some(snip),
+                        },
+                        idx,
+                        1.0,
+                        true,
+                        false,
+                        false,
+                    );
                 }
             }
         }
     }
 
-    // 4. Hybrid Neural Vector Search (Layer 3: Activated if candidate hits low or score weak)
-    let max_score = candidate_hits.iter().map(|r| r.score).fold(0.0, f64::max);
-    let should_vector_search = candidate_hits.len() < limit || max_score < 0.85;
+    // 4. Hybrid Neural Vector Search (Layer 3: Always runs alongside FTS5 for NL queries;
+    //    exact/punctuation code queries bypass vector scan when strong lexical/file hits suffice)
+    let total_lexical_hits = direct_hits.len() + sym_hits.len() + content_hits_count;
+    let should_vector_search =
+        !is_code_query || total_lexical_hits < limit || max_lexical_score < 0.85;
 
-    if should_vector_search {
-        if let Some(qv) = embed_fn(query) {
-            if let Ok(vec_syms) = db.vector_search_symbols(&qv, limit * 2, 0.60) {
-                if !vec_syms.is_empty() {
-                    if candidate_hits.is_empty() {
-                        primary_source = "symbol_vector";
-                    }
-                    for v in vec_syms {
-                        let score = calculate_hit_score(
-                            &v.file_path,
-                            v.score as f64,
-                            query,
-                            intent,
-                            ubiquitous_factor,
-                        );
-                        let snippet = v.signature.as_ref().map(|s| {
-                            if let Some(ref p) = v.parent {
-                                format!("{} in {}", s, p)
-                            } else {
-                                s.clone()
-                            }
-                        });
-                        candidate_hits.push(RankedResult {
+    if should_vector_search && let Some(qv) = embed_fn(query) {
+        let mut sym_vec_count = 0;
+        if let Ok(vec_syms) = db.vector_search_symbols(&qv, limit * 2, 0.60) {
+            sym_vec_count = vec_syms.len();
+            if !vec_syms.is_empty() {
+                if direct_hits.is_empty() && fused.is_empty() {
+                    primary_source = "symbol_vector";
+                }
+                let mut seen = HashSet::new();
+                for (idx, v) in vec_syms.into_iter().enumerate() {
+                    let snippet = v.signature.as_ref().map(|s| {
+                        if let Some(ref p) = v.parent {
+                            format!("{} in {}", s, p)
+                        } else {
+                            s.clone()
+                        }
+                    });
+                    accumulate_rrf_hit(
+                        &mut fused,
+                        &mut seen,
+                        RankedResult {
                             path: v.file_path,
                             name: v.name,
                             line: v.start_line,
                             end_line: v.end_line,
-                            score,
+                            score: 0.0,
                             source: "symbol_vector",
                             snippet,
-                        });
-                    }
-                }
-            }
-
-            if candidate_hits.len() < limit {
-                if let Ok(chunks) = db.vector_search_chunks(&qv, limit * 2, 0.55) {
-                    if !chunks.is_empty() {
-                        if candidate_hits.is_empty() {
-                            primary_source = "content_vector";
-                        }
-                        for c in chunks {
-                            let score = calculate_hit_score(
-                                &c.file_path,
-                                c.score as f64,
-                                query,
-                                intent,
-                                ubiquitous_factor,
-                            );
-                            let snip_preview: String = c.chunk_text.chars().take(120).collect();
-                            candidate_hits.push(RankedResult {
-                                path: c.file_path,
-                                name: format!("L{}-{}", c.start_line, c.end_line),
-                                line: c.start_line,
-                                end_line: Some(c.end_line),
-                                score,
-                                source: "content_vector",
-                                snippet: if snip_preview.is_empty() { None } else { Some(snip_preview) },
-                            });
-                        }
-                    }
+                        },
+                        idx,
+                        1.0,
+                        false,
+                        true,
+                        true,
+                    );
                 }
             }
         }
+
+        if (!is_code_query || (total_lexical_hits + sym_vec_count) < limit)
+            && let Ok(chunks) = db.vector_search_chunks(&qv, limit * 2, 0.55)
+            && !chunks.is_empty()
+        {
+            if direct_hits.is_empty() && fused.is_empty() {
+                primary_source = "content_vector";
+            }
+            let mut seen = HashSet::new();
+            for (idx, c) in chunks.into_iter().enumerate() {
+                let snip_preview: String = c.chunk_text.chars().take(120).collect();
+                accumulate_rrf_hit(
+                    &mut fused,
+                    &mut seen,
+                    RankedResult {
+                        path: c.file_path,
+                        name: format!("L{}-{}", c.start_line, c.end_line),
+                        line: c.start_line,
+                        end_line: Some(c.end_line),
+                        score: 0.0,
+                        source: "content_vector",
+                        snippet: if snip_preview.is_empty() {
+                            None
+                        } else {
+                            Some(snip_preview)
+                        },
+                    },
+                    idx,
+                    1.0,
+                    false,
+                    true,
+                    false,
+                );
+            }
+        }
+    }
+
+    let mut has_hybrid_corroboration = false;
+    let mut candidate_hits = direct_hits;
+    for (_, mut entry) in fused {
+        if entry.has_fts && entry.has_vector {
+            has_hybrid_corroboration = true;
+        }
+        entry.hit.score = calculate_hit_score(
+            &entry.hit.path,
+            entry.rrf_sum,
+            query,
+            intent,
+            ubiquitous_factor,
+        );
+        candidate_hits.push(entry.hit);
+    }
+
+    if has_hybrid_corroboration && primary_source != "file_match" && primary_source != "alias_cache" {
+        primary_source = "hybrid_rrf";
     }
 
     let sorted = sort_and_dedup_results(candidate_hits, limit);

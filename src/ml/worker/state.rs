@@ -1,11 +1,13 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 use anyhow::{Context, Result};
 
 use crate::catalog::checksum::load_manifest;
+use crate::catalog::indexer::SkillSemanticDocument;
 use crate::ml::embeddings::binary_format::{SkillRecord, SkillsBinary, VectorBinary};
-use crate::ml::embeddings::device::cosine_similarity;
+use crate::ml::embeddings::device::{cosine_similarity, dot_similarity};
 use crate::ml::embeddings::precomputed::{skills_bin_path, vectors_path};
 
 #[derive(Default)]
@@ -13,8 +15,86 @@ pub struct WorkerCatalog {
     pub skills: Vec<SkillRecord>,
     pub vectors: Vec<Vec<f32>>,
     pub name_to_idx: HashMap<String, usize>,
+    pub(crate) semantic_docs: Vec<SkillSemanticDocument>,
+    pub(crate) vectors_unit_normalized: bool,
     pub catalog_hash: String,
     pub last_reindex_at: u64,
+}
+
+fn build_catalog_indices(
+    skills: &[SkillRecord],
+    vectors: &[Vec<f32>],
+) -> (HashMap<String, usize>, Vec<SkillSemanticDocument>, bool) {
+    let mut name_to_idx = HashMap::with_capacity(skills.len());
+    let mut semantic_docs = Vec::with_capacity(skills.len());
+    for (i, skill) in skills.iter().enumerate() {
+        name_to_idx.insert(skill.name.to_lowercase(), i);
+        semantic_docs.push(SkillSemanticDocument::extract(&skill.name, &skill.content));
+    }
+    let vectors_unit_normalized = !vectors.is_empty()
+        && vectors.iter().all(|v| {
+            let norm_sq: f32 = v.iter().map(|x| x * x).sum();
+            (norm_sq - 1.0).abs() <= 1e-2
+        });
+    (name_to_idx, semantic_docs, vectors_unit_normalized)
+}
+
+fn prepare_query_vec(query_vec: &[f32], catalog_unit_norm: bool) -> Option<Cow<'_, [f32]>> {
+    if !catalog_unit_norm || query_vec.is_empty() {
+        return None;
+    }
+    let norm_sq: f32 = query_vec.iter().map(|x| x * x).sum();
+    if norm_sq < 1e-9 {
+        return None;
+    }
+    if (norm_sq - 1.0).abs() <= 1e-3 {
+        Some(Cow::Borrowed(query_vec))
+    } else {
+        let norm = norm_sq.sqrt();
+        Some(Cow::Owned(query_vec.iter().map(|x| x / norm).collect()))
+    }
+}
+
+/// Computes lexical boost matching `hybrid_vector_search` over skill name, intent, and action triggers.
+pub(crate) fn compute_lexical_boost(
+    query: &str,
+    skill_name: &str,
+    doc: &SkillSemanticDocument,
+) -> f32 {
+    let q_lower = query.trim().to_lowercase();
+    if q_lower.is_empty() {
+        return 0.0;
+    }
+    let words: Vec<&str> = q_lower.split_whitespace().collect();
+    let name_lower = skill_name.to_lowercase();
+    let intent_lower = doc.intent.to_lowercase();
+    let actions_lower = doc.action_triggers.join(" ").to_lowercase();
+
+    let mut boost = 0.0f32;
+    if name_lower == q_lower {
+        boost += 0.5;
+    } else if name_lower.contains(&q_lower) {
+        boost += 0.3;
+    } else if !intent_lower.is_empty() && intent_lower.contains(&q_lower) {
+        boost += 0.25;
+    }
+
+    for w in &words {
+        let clean_w = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
+        if crate::ml::is_generic_skill_stopword(clean_w) || clean_w.len() < 3 {
+            continue;
+        }
+        if name_lower.contains(clean_w) {
+            boost += 0.1;
+        }
+        if actions_lower.contains(clean_w) {
+            boost += 0.12;
+        }
+        if intent_lower.contains(clean_w) {
+            boost += 0.08;
+        }
+    }
+    boost
 }
 
 #[derive(Clone)]
@@ -53,15 +133,15 @@ impl WorkerState {
             .map(|m| (m.catalog_hash, m.created_at))
             .unwrap_or_default();
 
-        let mut name_to_idx = HashMap::with_capacity(sb.skills.len());
-        for (i, skill) in sb.skills.iter().enumerate() {
-            name_to_idx.insert(skill.name.to_lowercase(), i);
-        }
+        let (name_to_idx, semantic_docs, vectors_unit_normalized) =
+            build_catalog_indices(&sb.skills, &vb.vectors);
 
         let catalog = WorkerCatalog {
             skills: sb.skills,
             vectors: vb.vectors,
             name_to_idx,
+            semantic_docs,
+            vectors_unit_normalized,
             catalog_hash: cat_hash,
             last_reindex_at: last_reindex,
         };
@@ -78,10 +158,8 @@ impl WorkerState {
         vectors: Vec<Vec<f32>>,
         catalog_hash: String,
     ) {
-        let mut name_to_idx = HashMap::with_capacity(skills.len());
-        for (i, skill) in skills.iter().enumerate() {
-            name_to_idx.insert(skill.name.to_lowercase(), i);
-        }
+        let (name_to_idx, semantic_docs, vectors_unit_normalized) =
+            build_catalog_indices(&skills, &vectors);
 
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -92,27 +170,72 @@ impl WorkerState {
             guard.skills = skills;
             guard.vectors = vectors;
             guard.name_to_idx = name_to_idx;
+            guard.semantic_docs = semantic_docs;
+            guard.vectors_unit_normalized = vectors_unit_normalized;
             guard.catalog_hash = catalog_hash;
             guard.last_reindex_at = now;
         }
     }
 
-    pub fn search_top_k(&self, query_vec: &[f32], max_k: usize, threshold: f32) -> Vec<(usize, f32)> {
+    fn search_scored_top_k(
+        &self,
+        query: Option<&str>,
+        query_vec: &[f32],
+        max_k: usize,
+        threshold: f32,
+    ) -> Vec<(usize, f32)> {
         let guard = match self.catalog.read() {
             Ok(g) => g,
             Err(_) => return Vec::new(),
         };
 
+        let prepared_q = prepare_query_vec(query_vec, guard.vectors_unit_normalized);
         let mut scored: Vec<(usize, f32)> = guard
             .vectors
             .iter()
             .enumerate()
-            .map(|(idx, v)| (idx, cosine_similarity(query_vec, v)))
+            .map(|(idx, v)| {
+                let base = match &prepared_q {
+                    Some(q) => dot_similarity(q.as_ref(), v),
+                    None => cosine_similarity(query_vec, v),
+                };
+                let boost = match (query, guard.skills.get(idx)) {
+                    (Some(q_str), Some(skill)) => {
+                        let fallback_doc;
+                        let doc = match guard.semantic_docs.get(idx) {
+                            Some(d) => d,
+                            None => {
+                                fallback_doc =
+                                    SkillSemanticDocument::extract(&skill.name, &skill.content);
+                                &fallback_doc
+                            }
+                        };
+                        compute_lexical_boost(q_str, &skill.name, doc)
+                    }
+                    _ => 0.0,
+                };
+                (idx, base + boost)
+            })
             .filter(|&(_, s)| s >= threshold)
             .collect();
 
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         scored.truncate(max_k);
         scored
+    }
+
+    #[cfg(test)]
+    pub fn search_top_k(&self, query_vec: &[f32], max_k: usize, threshold: f32) -> Vec<(usize, f32)> {
+        self.search_scored_top_k(None, query_vec, max_k, threshold)
+    }
+
+    pub fn search_hybrid_top_k(
+        &self,
+        query: &str,
+        query_vec: &[f32],
+        max_k: usize,
+        threshold: f32,
+    ) -> Vec<(usize, f32)> {
+        self.search_scored_top_k(Some(query), query_vec, max_k, threshold)
     }
 }

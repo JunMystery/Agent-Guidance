@@ -69,6 +69,7 @@ impl CodeGraphDb {
             "DELETE FROM data_flow_edges WHERE caller_symbol_id LIKE ?1 ESCAPE '\\' OR callee_symbol_id LIKE ?1 ESCAPE '\\'",
             params![prefix],
         );
+        super::vectors::invalidate_all_tables_for_conn(&self.conn);
         Ok(())
     }
 
@@ -270,9 +271,28 @@ impl CodeGraphDb {
     }
 
     /// Retrieve precomputed embedding from content-addressable cache
+    #[allow(dead_code)]
     pub fn get_cached_embedding(&self, passage_hash: &str) -> Result<Option<Vec<f32>>> {
         let mut stmt = self.conn.prepare("SELECT vector FROM embedding_cache WHERE passage_hash = ?")?;
         let mut rows = stmt.query(params![passage_hash])?;
+        if let Some(row) = rows.next()? {
+            let bytes: Vec<u8> = row.get(0)?;
+            Ok(Some(super::bytes_to_f32_vec(&bytes)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Retrieve precomputed embedding from content-addressable cache for a specific model version
+    pub fn get_cached_embedding_for_model(
+        &self,
+        passage_hash: &str,
+        model_version: &str,
+    ) -> Result<Option<Vec<f32>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT vector FROM embedding_cache WHERE passage_hash = ?1 AND model_version = ?2",
+        )?;
+        let mut rows = stmt.query(params![passage_hash, model_version])?;
         if let Some(row) = rows.next()? {
             let bytes: Vec<u8> = row.get(0)?;
             Ok(Some(super::bytes_to_f32_vec(&bytes)))

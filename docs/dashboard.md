@@ -70,20 +70,19 @@ The web dashboard is organized into primary views accessible via the responsive 
 The visualizer offers 3 specialized modes to explore and analyze codebase architecture at multiple granularities:
 
 - **Mode 1: File Dependencies (1-N & N-1)**:
-  - **File Architecture Graph**: Visualizes high-level inter-file dependencies derived from AST symbol calls and semantic imports, with node sizes proportional to file complexity (LOC and symbol density).
-  - **Interactive Subgraph Isolation**: Selecting a file node isolates the graph to show only that file and its immediate incoming (N-1 dependents) and outgoing (1-N dependencies). Click background to reset filter.
-  - **Directory & File Container Navigator**: Collapsible navigator (`#graph-symbol-list-container`) grouping files by folder, with auto-centering camera navigation.
-  - **Anti-Distortion Layout**: Fixed aspect ratio and dynamic `ResizeObserver` maintaining visual stability during panel resizing.
-  - **Quick Drill-Down**: Direct button to jump from any file node directly into its function call graph in Mode 2.
+  - **Filled 3D Cluster Globes & Non-Overlapping 2D Islands (`graph3dEngine.js`, `fileGraphLayout.js`, `fileGraphLabels.js`, `fileGraphCanvas.js`)**: Defaults to an interactive zero-dependency 3D projection filling each directory globe volumetrically (`Math.cbrt` radial distribution + `separateClusterCenters3d`), alongside a toolbar `3D`/`2D` toggle to switch to non-overlapping 2D Hub circles (`separateClusterCenters2d`) framed by tinted directory rings with clickable `(count)` titles.
+  - **Density-Scaled Labels, Subgraph Isolation & Pulses**: `computeDensityNodeScale`, auto-disambiguated basenames with collision culling, and a canvas-clamped floating hover pill keep dense graphs legible. Selecting a file node isolates its immediate incoming (N-1 dependents) and outgoing (1-N dependencies) subgraph with animated directional pulses.
+  - **Directory & File Container Navigator**: Collapsible navigator (`#graph-symbol-list-container`) grouping files by folder, with auto-centering camera navigation and one-click drill-down into Mode 2.
 
 - **Mode 2: File Functions Drill-Down & Global Call Graph**:
-  - **Single-File Function Call Isolation**: Visualizes all functions/methods inside a chosen file within a central container/aura, connecting to external caller and callee functions.
-  - **Directed Call Arrows**: Color-coded directional edges distinguishing outgoing calls (neon cyan/green) from incoming callers (purple/orange).
-  - **Global 'Show All' View**: Analyze the complete cross-file call graph across the entire project (`file=all`).
+  - **2D File Group Pods & 3D Style A Satellite Pods (`functionDrilldownLayout.js`, `functionDrilldownPods.js`, `functionDrilldownCanvas.js`)**: Single-file drill-down renders a 2D 3-column flow (`Incoming -> File -> Outgoing`) and automatically aggregates dense external caller/callee lists (`POD_GROUP_THRESHOLD = 10`) into directory-grouped File Group Pods connected by border-anchored Bezier ribbons (click a pod to expand inline, or select an internal function to reveal 1-hop links). In `3D` mode, external callers/callees form `Style A` Satellite Pods that bloom on click and track live hover highlights; `Show all` (`file=all`) supports both 2D and 3D views.
+  - **Directed Call Curves**: Color-coded directional edges distinguishing outgoing calls from incoming callers, with animated pulses.
   - **Searchable Combobox (`fileCombobox.js`)**: Real-time dropdown search by file or folder path with keyboard navigation (Arrow Up/Down, Enter, Esc) and pinned `'Show all'`.
 
-- **Mode 3: Symbol Graph**:
-  - Full-canvas granular AST symbol graph (functions, structs, classes, enums, traits) with Leiden community clustering and blast radius impact analysis.
+- **Mode 3: Symbol Graph (Radial Edge Bundling)**:
+  - **Cross-Folder Behavioral Sampling & Radial Ring (`graph_query.rs`, `graphLayout.js`, `graphEdges.js`, `graphLabels.js`, `graphCanvas.js`)**: Server queries exclude intra-file `contains`/`member_of` structural edges and `package`/`module` pseudo-nodes, rank hubs by cross-folder and cross-file connectivity, and hydrate cross-directory behavioral links before arranging symbols into outer Leiden community / directory arcs (capped at 12 communities with overflow merged into trailing `'other'`) and radial LOC bars.
+  - **Bundled Directional Edges & Collision-Free Labels**: Two-pass cubic Bezier bundled edges distinguish Outgoing (`#34d399`), Incoming (`#a78bfa`), and dashed Semantic (`#f472b6`) relationships with directional arrowheads and strided pulses, paired with inverse-scaled truncated community arc titles, overlap-culled outward radial labels, and a floating symbol hover pill.
+  - **Community Arc Filtering & Toolbar Controls**: Click any symbol node or outer community arc to inspect and filter relationships, toggle `all` / `function` / `struct` / `module` / `hubs` / `connected_only` filters, and zoom smoothly around the viewport center.
 
 - **Standardized 10% Dim Capacity**:
   - In all visualizer modes, selecting a node dims all unrelated nodes and edges to exactly 10% opacity (`globalAlpha = 0.10`), keeping the active subgraph crisp at 100% brightness.
