@@ -30,12 +30,9 @@ pub fn dot_similarity(v1: &[f32], v2: &[f32]) -> f32 {
     v1.iter().zip(v2.iter()).map(|(&a, &b)| a * b).sum()
 }
 
-/// Resolves the optimal compute device with opportunistic GPU acceleration and zero-cost CPU fallback.
-pub fn resolve_optimal_device() -> (Device, &'static str) {
-    let env_override = std::env::var("AGENT_GUIDANCE_DEVICE")
-        .unwrap_or_else(|_| "auto".to_string())
-        .trim()
-        .to_lowercase();
+/// Resolves the compute device for an explicit override string (`"cpu"`, `"cuda"`, `"metal"`, `"auto"`).
+pub(crate) fn resolve_optimal_device_for_override(raw_override: &str) -> (Device, &'static str) {
+    let env_override = raw_override.trim().to_lowercase();
 
     if env_override == "cpu" {
         info!("ML compute device forced to CPU via AGENT_GUIDANCE_DEVICE=cpu");
@@ -74,4 +71,10 @@ pub fn resolve_optimal_device() -> (Device, &'static str) {
 
     info!("ML compute device initialized on CPU baseline");
     (Device::Cpu, "CPU")
+}
+
+/// Resolves the optimal compute device with opportunistic GPU acceleration and zero-cost CPU fallback.
+pub fn resolve_optimal_device() -> (Device, &'static str) {
+    let env_override = std::env::var("AGENT_GUIDANCE_DEVICE").unwrap_or_else(|_| "auto".to_string());
+    resolve_optimal_device_for_override(&env_override)
 }

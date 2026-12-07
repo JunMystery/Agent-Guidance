@@ -27,8 +27,6 @@ pub use search::hybrid_vector_search;
 #[cfg(test)]
 pub use candle_core::Device;
 #[cfg(test)]
-pub use device::resolve_optimal_device;
-#[cfg(test)]
 pub use gpu::{GpuSkillMatrix, gpu_batch_cosine_similarity};
 #[cfg(test)]
 pub use cache::{cached_model, is_warmup_complete};

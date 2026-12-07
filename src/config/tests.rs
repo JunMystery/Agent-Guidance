@@ -1,5 +1,5 @@
 use super::schema::*;
-use super::store::apply_env_overrides;
+use super::store::apply_env_overrides_with;
 
 #[test]
 fn test_default_config() {
@@ -14,8 +14,10 @@ fn test_default_config() {
 
 #[test]
 fn test_endpoint_url_formatting() {
-    let mut server = ServerConfig::default();
-    server.url = "http://172.16.11.24:9000/".to_string();
+    let server = ServerConfig {
+        url: "http://172.16.11.24:9000/".to_string(),
+        ..Default::default()
+    };
     assert_eq!(
         server.endpoint_url("/api/skills/search"),
         "http://172.16.11.24:9000/api/skills/search"
@@ -44,17 +46,16 @@ fn test_toml_roundtrip() {
 
 #[test]
 fn test_env_overrides() {
-    unsafe {
-        std::env::set_var("AGENT_GUIDANCE_SERVER_MODE", "remote");
-        std::env::set_var("AGENT_GUIDANCE_SERVER_URL", "http://192.168.1.100:9999");
-        std::env::set_var("AGENT_GUIDANCE_API_KEY", "env-key-123");
-        std::env::set_var("AGENT_GUIDANCE_TIMEOUT_MS", "4200");
-        std::env::set_var("AGENT_GUIDANCE_DASHBOARD_PORT", "12345");
-        std::env::set_var("AGENT_GUIDANCE_BIND_ADDR", "0.0.0.0");
-    }
-
     let mut cfg = AppConfig::default();
-    apply_env_overrides(&mut cfg);
+    apply_env_overrides_with(&mut cfg, |key| match key {
+        "AGENT_GUIDANCE_SERVER_MODE" => Some("remote".to_string()),
+        "AGENT_GUIDANCE_SERVER_URL" => Some("http://192.168.1.100:9999".to_string()),
+        "AGENT_GUIDANCE_API_KEY" => Some("env-key-123".to_string()),
+        "AGENT_GUIDANCE_TIMEOUT_MS" => Some("4200".to_string()),
+        "AGENT_GUIDANCE_DASHBOARD_PORT" => Some("12345".to_string()),
+        "AGENT_GUIDANCE_BIND_ADDR" => Some("0.0.0.0".to_string()),
+        _ => None,
+    });
 
     assert_eq!(cfg.server.mode, "remote");
     assert_eq!(cfg.server.url, "http://192.168.1.100:9999");
@@ -62,16 +63,6 @@ fn test_env_overrides() {
     assert_eq!(cfg.server.timeout_ms, 4200);
     assert_eq!(cfg.dashboard.port, 12345);
     assert_eq!(cfg.dashboard.bind, "0.0.0.0");
-
-    // Cleanup env vars
-    unsafe {
-        std::env::remove_var("AGENT_GUIDANCE_SERVER_MODE");
-        std::env::remove_var("AGENT_GUIDANCE_SERVER_URL");
-        std::env::remove_var("AGENT_GUIDANCE_API_KEY");
-        std::env::remove_var("AGENT_GUIDANCE_TIMEOUT_MS");
-        std::env::remove_var("AGENT_GUIDANCE_DASHBOARD_PORT");
-        std::env::remove_var("AGENT_GUIDANCE_BIND_ADDR");
-    }
 }
 
 #[test]

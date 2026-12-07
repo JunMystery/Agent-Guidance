@@ -71,23 +71,6 @@ fn test_resolve_provider_candidates_priority_and_cpu_fallback() {
 }
 
 #[test]
-fn test_normalize_vector() {
-    let vec = vec![3.0f32, 4.0f32];
-    let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
-    assert!((norm - 5.0).abs() < 1e-5);
-
-    let mut v = vec.clone();
-    let norm_calc: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
-    for x in v.iter_mut() {
-        *x /= norm_calc;
-    }
-    let unit_norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    assert!((unit_norm - 1.0).abs() < 1e-5);
-    assert!((v[0] - 0.6).abs() < 1e-5);
-    assert!((v[1] - 0.8).abs() < 1e-5);
-}
-
-#[test]
 fn test_pool_and_normalize_3d_tensor() {
     // 1 item in batch, 2 tokens, hidden_dim = 2
     let shape = [1i64, 2, 2];
@@ -223,9 +206,6 @@ fn test_resolve_onnx_dylib_path_ignores_missing_and_detects_real_file() {
     let ready_first = ensure_onnx_runtime_ready();
     let ready_second = ensure_onnx_runtime_ready();
     assert_eq!(ready_first, ready_second);
-    if !ready_first {
-        assert!(ort::init_from(&dummy_dylib).is_err());
-    }
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

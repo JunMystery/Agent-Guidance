@@ -33,29 +33,36 @@ pub fn load_config() -> Result<AppConfig> {
     Ok(config)
 }
 
-pub fn apply_env_overrides(config: &mut AppConfig) {
-    if let Ok(val) = std::env::var("AGENT_GUIDANCE_SERVER_MODE") {
+pub(crate) fn apply_env_overrides_with<F>(config: &mut AppConfig, mut get_env: F)
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    if let Some(val) = get_env("AGENT_GUIDANCE_SERVER_MODE") {
         config.server.mode = val;
     }
-    if let Ok(val) = std::env::var("AGENT_GUIDANCE_SERVER_URL") {
+    if let Some(val) = get_env("AGENT_GUIDANCE_SERVER_URL") {
         config.server.url = val;
     }
-    if let Ok(val) = std::env::var("AGENT_GUIDANCE_API_KEY") {
+    if let Some(val) = get_env("AGENT_GUIDANCE_API_KEY") {
         config.server.api_key = val;
     }
-    if let Ok(val) = std::env::var("AGENT_GUIDANCE_TIMEOUT_MS") {
-        if let Ok(parsed) = val.parse::<u64>() {
-            config.server.timeout_ms = parsed;
-        }
+    if let Some(val) = get_env("AGENT_GUIDANCE_TIMEOUT_MS")
+        && let Ok(parsed) = val.parse::<u64>()
+    {
+        config.server.timeout_ms = parsed;
     }
-    if let Ok(val) = std::env::var("AGENT_GUIDANCE_DASHBOARD_PORT") {
-        if let Ok(parsed) = val.parse::<u16>() {
-            config.dashboard.port = parsed;
-        }
+    if let Some(val) = get_env("AGENT_GUIDANCE_DASHBOARD_PORT")
+        && let Ok(parsed) = val.parse::<u16>()
+    {
+        config.dashboard.port = parsed;
     }
-    if let Ok(val) = std::env::var("AGENT_GUIDANCE_BIND_ADDR") {
+    if let Some(val) = get_env("AGENT_GUIDANCE_BIND_ADDR") {
         config.dashboard.bind = val;
     }
+}
+
+pub fn apply_env_overrides(config: &mut AppConfig) {
+    apply_env_overrides_with(config, |k| std::env::var(k).ok());
 }
 
 pub fn save_config(config: &AppConfig) -> Result<()> {

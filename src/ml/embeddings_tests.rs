@@ -27,20 +27,11 @@
 
     #[test]
     fn test_device_resolution_and_env_override() {
-        // 1. Test forced CPU via env var
-        unsafe {
-            std::env::set_var("AGENT_GUIDANCE_DEVICE", "cpu");
-        }
-        let (dev, name) = resolve_optimal_device();
+        let (dev, name) = device::resolve_optimal_device_for_override("cpu");
         assert!(matches!(dev, Device::Cpu));
         assert_eq!(name, "CPU");
 
-        // 2. Test auto mode resolution
-        unsafe {
-            std::env::set_var("AGENT_GUIDANCE_DEVICE", "auto");
-        }
-        let (_dev_auto, _name_auto) = resolve_optimal_device();
-        // Should resolve cleanly without panicking
+        let (_dev_auto, _name_auto) = device::resolve_optimal_device_for_override("auto");
     }
 
     #[test]
