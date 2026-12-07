@@ -2,10 +2,17 @@
 
     #[test]
     fn test_prefix_formatting() {
-        let prompt_query = format!("query: {}", "test code");
-        let prompt_passage = format!("passage: {}", "test code");
-        assert_eq!(prompt_query, "query: test code");
-        assert_eq!(prompt_passage, "passage: test code");
+        let prompt_query = model::format_embedding_input("test code", Some("query"), model::PromptStyle::ArcticQuery);
+        let prompt_passage = model::format_embedding_input("test code", Some("passage"), model::PromptStyle::ArcticQuery);
+        assert_eq!(
+            prompt_query,
+            "Represent this sentence for searching relevant passages: test code"
+        );
+        assert_eq!(prompt_passage, "test code");
+        assert_eq!(
+            model::format_embedding_input("test code", Some("query"), model::PromptStyle::E5Prefix),
+            "query: test code"
+        );
     }
 
     #[test]
@@ -227,11 +234,11 @@
     }
 
     #[test]
-    fn test_bge_hf_autoload_skipped_and_e5_model_alignment() {
-        assert_eq!(model::DEFAULT_EMBEDDING_MODEL_ID, "multilingual-e5-small");
+    fn test_bge_hf_autoload_skipped_and_arctic_model_alignment() {
+        assert_eq!(model::DEFAULT_EMBEDDING_MODEL_ID, "snowflake-arctic-embed-s");
         assert_eq!(
             model::onnx_hf_fallback_repos(),
-            &["intfloat/multilingual-e5-small"]
+            &["Snowflake/snowflake-arctic-embed-s"]
         );
         assert!(!model::onnx_hf_fallback_repos().contains(&"BAAI/bge-small-en-v1.5"));
 
@@ -262,17 +269,27 @@
             "BGE model in HF cache must NOT be auto-loaded"
         );
 
-        // Add E5 ONNX snapshot to the same isolated HF cache; now discovery succeeds with E5
-        let e5_repo = hf_root.join("models--intfloat--multilingual-e5-small");
-        let e5_snap = e5_repo.join("snapshots").join("rev_e5");
-        std::fs::create_dir_all(e5_repo.join("refs")).unwrap();
-        std::fs::create_dir_all(&e5_snap).unwrap();
-        std::fs::write(e5_repo.join("refs").join("main"), "rev_e5").unwrap();
-        std::fs::write(e5_snap.join("model_quantized.onnx"), b"dummy").unwrap();
-        std::fs::write(e5_snap.join("tokenizer.json"), b"{}").unwrap();
+        // Add Arctic ONNX snapshot to the same isolated HF cache; now discovery succeeds with Arctic
+        let arctic_repo = hf_root.join("models--Snowflake--snowflake-arctic-embed-s");
+        let arctic_snap = arctic_repo.join("snapshots").join("rev_arctic");
+        let arctic_onnx_dir = arctic_snap.join("onnx");
+        std::fs::create_dir_all(arctic_repo.join("refs")).unwrap();
+        std::fs::create_dir_all(&arctic_onnx_dir).unwrap();
+        std::fs::write(arctic_repo.join("refs").join("main"), "rev_arctic").unwrap();
+        std::fs::write(arctic_onnx_dir.join("model_int8.onnx"), b"dummy").unwrap();
+        std::fs::write(arctic_snap.join("tokenizer.json"), b"{}").unwrap();
 
-        let found_e5 = model::find_hf_onnx_dir_in_cache(&hf_cache);
-        assert_eq!(found_e5.as_deref(), Some(e5_snap.as_path()));
+        let found_arctic = model::find_hf_onnx_files_in_repo(
+            &hf_cache,
+            "Snowflake/snowflake-arctic-embed-s",
+        );
+        assert_eq!(
+            found_arctic,
+            Some((
+                arctic_onnx_dir.join("model_int8.onnx"),
+                arctic_snap.join("tokenizer.json")
+            ))
+        );
 
         let _ = std::fs::remove_dir_all(&hf_root);
     }
@@ -286,4 +303,19 @@
         assert!(!with_ctx.hits.is_empty());
         assert_eq!(direct[0].1.name, with_ctx.hits[0].1.name);
         assert_eq!(with_ctx.hits[0].1.name, "ctx-skill-2");
+    }
+
+    #[test]
+    fn test_gpu_skill_matrix_from_vectors_with_fallback_and_device_alignment() {
+        let vectors = vec![vec![1.0, 0.0, 0.0], vec![0.0, 1.0, 0.0]];
+        let (matrix, label) =
+            GpuSkillMatrix::from_vectors_with_fallback(&vectors, 99, &Device::Cpu).unwrap();
+        assert_eq!(label, "CPU (RAM)");
+        assert_eq!(matrix.count, 2);
+
+        // Passing any device argument aligns to the matrix's actual residency device
+        let scores = matrix.score_query(&[1.0, 0.0, 0.0], &Device::Cpu).unwrap();
+        assert_eq!(scores.len(), 2);
+        assert!((scores[0] - 1.0).abs() < 1e-5);
+        assert!((scores[1] - 0.0).abs() < 1e-5);
     }

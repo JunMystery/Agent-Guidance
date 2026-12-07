@@ -61,21 +61,25 @@ jobs:
             artifact_name: agent-guidance-linux-x86_64.tar.gz
             asset_path: agent-guidance-linux-x86_64.tar.gz
             binary_name: agent-guidance
+            cargo_features: "--features onnx-cuda"
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             artifact_name: agent-guidance-windows-x86_64.zip
             asset_path: agent-guidance-windows-x86_64.zip
             binary_name: agent-guidance.exe
+            cargo_features: "--features directml"
           - os: macos-latest
             target: aarch64-apple-darwin
             artifact_name: agent-guidance-macos-aarch64.tar.gz
             asset_path: agent-guidance-macos-aarch64.tar.gz
             binary_name: agent-guidance
+            cargo_features: "--features metal"
           - os: macos-latest
             target: x86_64-apple-darwin
             artifact_name: agent-guidance-macos-x86_64.tar.gz
             asset_path: agent-guidance-macos-x86_64.tar.gz
             binary_name: agent-guidance
+            cargo_features: ""
 
     steps:
       - name: Checkout repository
@@ -104,7 +108,7 @@ jobs:
           fi
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --target ${{ matrix.target }} ${{ matrix.cargo_features }}
 
       - name: Sign binary & verify provenance (Windows)
         if: runner.os == 'Windows'

@@ -69,6 +69,7 @@ async fn main() -> Result<()> {
         println!("  --retention-days <N> Retention window in days for detail logs (default: 7)");
         println!("  --reindex           Reindex code graph and update GraphRAG communities for project");
         println!("  --reindex-skills    Precompute and build rich semantic vector index for all skills");
+        println!("  --download-models   Download lightweight Int8 ONNX ML models without modifying IDE configs");
         println!("  --build-manifest    Build semantic skill index manifest without embedding computation");
         println!("  --session-start     Initialize session, pass priority gate, and output status JSON");
         println!("  --re-gate           Alias for --session-start");
@@ -169,6 +170,12 @@ async fn main() -> Result<()> {
     if args.contains(&"--uninstall".to_string()) {
         run_uninstall()?;
         println!("Agent Guidance Rust MCP server uninstalled from all IDE clients successfully!");
+        return Ok(());
+    }
+
+    if args.contains(&"--download-models".to_string()) {
+        println!("Downloading lightweight Int8 ONNX ML models...");
+        crate::ml::download_models()?;
         return Ok(());
     }
 

@@ -11,26 +11,75 @@ use tracing::info;
 
 use super::backend::EmbeddingBackend;
 use super::candle_bert::CandleBertInner;
-use super::quantized::OnnxQuantizedModel;
+use super::quantized::{OnnxLoadOptions, OnnxQuantizedModel};
 
-pub(crate) const DEFAULT_EMBEDDING_MODEL_ID: &str = "multilingual-e5-small";
-pub(crate) const DEFAULT_EMBEDDING_HF_REPO: &str = "intfloat/multilingual-e5-small";
+pub(crate) const DEFAULT_EMBEDDING_MODEL_ID: &str = "snowflake-arctic-embed-s";
+pub(crate) const DEFAULT_EMBEDDING_HF_REPO: &str = "Snowflake/snowflake-arctic-embed-s";
+pub(crate) const DEFAULT_EMBEDDING_ONNX_FILE: &str = "onnx/model_int8.onnx";
+pub(crate) const ARCTIC_QUERY_PREFIX: &str = "Represent this sentence for searching relevant passages: ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoolingMode {
+    Cls,
+    Mean,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptStyle {
+    ArcticQuery,
+    E5Prefix,
+    None,
+}
+
+pub(crate) fn format_embedding_input(text: &str, prefix: Option<&str>, style: PromptStyle) -> String {
+    match style {
+        PromptStyle::ArcticQuery => match prefix {
+            Some("query") => format!("{}{}", ARCTIC_QUERY_PREFIX, text),
+            _ => text.to_string(),
+        },
+        PromptStyle::E5Prefix => match prefix {
+            Some("query") => format!("query: {}", text),
+            Some("passage") => format!("passage: {}", text),
+            _ => text.to_string(),
+        },
+        PromptStyle::None => text.to_string(),
+    }
+}
 
 pub(crate) fn onnx_hf_fallback_repos() -> &'static [&'static str] {
     &[DEFAULT_EMBEDDING_HF_REPO]
 }
 
+const HF_ONNX_MODEL_CANDIDATES: &[&str] = &[
+    "onnx/model_int8.onnx",
+    "onnx/model_quantized.onnx",
+    "onnx/model_uint8.onnx",
+    "onnx/model.onnx",
+    "model_int8.onnx",
+    "model_quantized.onnx",
+    "model_uint8.onnx",
+    "model.onnx",
+];
+
+pub(crate) fn find_hf_onnx_files_in_repo(cache: &Cache, repo_name: &str) -> Option<(PathBuf, PathBuf)> {
+    let repo = Repo::new(repo_name.to_string(), RepoType::Model);
+    let cache_repo = cache.repo(repo);
+    let tokenizer = cache_repo
+        .get("tokenizer.json")
+        .or_else(|| cache_repo.get("onnx/tokenizer.json"))?;
+    for candidate in HF_ONNX_MODEL_CANDIDATES {
+        if let Some(onnx) = cache_repo.get(candidate) {
+            return Some((onnx, tokenizer));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
 pub(crate) fn find_hf_onnx_dir_in_cache(cache: &Cache) -> Option<PathBuf> {
     for repo_name in onnx_hf_fallback_repos() {
-        let repo = Repo::new((*repo_name).to_string(), RepoType::Model);
-        let cache_repo = cache.repo(repo);
-        if let (Some(onnx), Some(_tok)) = (
-            cache_repo
-                .get("model_quantized.onnx")
-                .or_else(|| cache_repo.get("model_int8.onnx"))
-                .or_else(|| cache_repo.get("model.onnx")),
-            cache_repo.get("tokenizer.json"),
-        ) && let Some(parent) = onnx.parent()
+        if let Some((onnx, _)) = find_hf_onnx_files_in_repo(cache, repo_name)
+            && let Some(parent) = onnx.parent()
         {
             return Some(parent.to_path_buf());
         }
@@ -74,9 +123,10 @@ impl EmbeddingModel {
                 "EmbeddingModel active with ONNX Int8 acceleration on {}",
                 onnx.device_name()
             );
+            let (device, _) = super::device::resolve_optimal_device();
             return Ok(Self {
                 backend: EmbeddingBackend::OnnxInt8(Box::new(onnx)),
-                device: Device::Cpu,
+                device,
             });
         }
 
@@ -84,19 +134,13 @@ impl EmbeddingModel {
         let inner = CandleBertInner::load_or_download()?;
         let device = inner.device.clone();
         Ok(Self {
-            backend: EmbeddingBackend::CandleBert(inner),
+            backend: EmbeddingBackend::CandleBert(Box::new(inner)),
             device,
         })
     }
 
-    #[allow(dead_code)]
     pub fn device_name(&self) -> &'static str {
         self.backend.device_name()
-    }
-
-    #[allow(dead_code)]
-    pub fn is_quantized(&self) -> bool {
-        self.backend.is_quantized()
     }
 
     pub fn model_id(&self) -> &str {
@@ -117,29 +161,78 @@ impl EmbeddingModel {
     }
 }
 
+fn infer_custom_onnx_options(path: &std::path::Path) -> OnnxLoadOptions {
+    let lower = path.to_string_lossy().to_lowercase();
+    if lower.contains("e5") {
+        OnnxLoadOptions {
+            model_id: DEFAULT_EMBEDDING_MODEL_ID.to_string(),
+            pooling: PoolingMode::Mean,
+            prompt_style: PromptStyle::E5Prefix,
+            max_length: 512,
+        }
+    } else if lower.contains("bge") || lower.contains("arctic") {
+        OnnxLoadOptions::arctic_default()
+    } else {
+        OnnxLoadOptions {
+            model_id: DEFAULT_EMBEDDING_MODEL_ID.to_string(),
+            pooling: PoolingMode::Mean,
+            prompt_style: PromptStyle::None,
+            max_length: 512,
+        }
+    }
+}
+
 fn try_load_onnx_quantized() -> Option<OnnxQuantizedModel> {
+    if !super::providers::ensure_onnx_runtime_ready() {
+        return None;
+    }
+
     // 1. Check custom path via environment variable
     if let Ok(env_path) = std::env::var("AGENT_GUIDANCE_ONNX_PATH") {
         let p = PathBuf::from(env_path.trim());
-        if let Ok(mut model) = OnnxQuantizedModel::load_from_dir(&p) {
-            model.apply_custom_model_name();
-            return Some(model);
+        let opts = infer_custom_onnx_options(&p);
+        match OnnxQuantizedModel::load_from_dir_with_options(&p, opts) {
+            Ok(mut model) => {
+                model.apply_custom_model_name();
+                return Some(model);
+            }
+            Err(e) if p.exists() => {
+                tracing::warn!("ONNX embedding load failed for {:?}: {} — falling back to Candle BERT", p, e);
+            }
+            Err(_) => {}
         }
     }
 
     // 2. Check local data directory (~/.agent-guidance/models/)
     if let Some(home) = dirs::home_dir() {
         let p = home.join(".agent-guidance").join("models");
-        if let Ok(model) = OnnxQuantizedModel::load_from_dir(&p) {
-            return Some(model);
+        match OnnxQuantizedModel::load_from_dir(&p) {
+            Ok(model) => return Some(model),
+            Err(e) if p.exists() => {
+                tracing::warn!("ONNX embedding load failed for {:?}: {} — falling back to Candle BERT", p, e);
+            }
+            Err(_) => {}
         }
     }
 
-    // 3. Check HuggingFace hub cache for E5 ONNX export only (matches precomputed_vectors.bin)
-    if let Some(parent) = find_hf_onnx_dir_in_cache(&Cache::from_env())
-        && let Ok(model) = OnnxQuantizedModel::load_from_dir(&parent)
-    {
-        return Some(model);
+    // 3. Check HuggingFace hub cache for default Arctic ONNX export only (matches precomputed_vectors.bin)
+    for repo_name in onnx_hf_fallback_repos() {
+        if let Some((onnx_path, tok_path)) = find_hf_onnx_files_in_repo(&Cache::from_env(), repo_name) {
+            match OnnxQuantizedModel::load_from_files(
+                &onnx_path,
+                &tok_path,
+                OnnxLoadOptions::arctic_default(),
+            ) {
+                Ok(model) => return Some(model),
+                Err(e) => {
+                    tracing::warn!(
+                        "ONNX embedding load failed for {:?}: {} — falling back to Candle BERT",
+                        onnx_path,
+                        e
+                    );
+                }
+            }
+        }
     }
 
     None

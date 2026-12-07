@@ -1,7 +1,7 @@
 # Agent Guidance MCP Server
 
 [![Releases](https://img.shields.io/github/v/release/JunMystery/Agent-Guidance?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases)
-[![Version](https://img.shields.io/badge/Version-v2.0.6-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.0.5)
+[![Version](https://img.shields.io/badge/Version-v2.0.6-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.0.6)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
 ![Agent Guidance Hero Banner](docs/images/hero-banner.png)
@@ -38,7 +38,7 @@ AI coding agents frequently struggle on real repositories (5k–50k+ LOC): they 
 | **Domain & Feature Cohesion** | Junk-drawer files (`utils.ts`, `helpers.py`, `services.go`) accumulate unrelated logic. | **Domain Cohesion Advisories** (`DOMAIN_COHESION_ADVISORY`) respect established directory conventions and suggest feature/domain colocation matching sibling layout. |
 | **Codebase Onboarding** | Agents spend dozens of turns reading files linearly to guess call chains. | **Hierarchical GraphRAG + LSP + Data-Flow**: Level 0/1/2 community summaries, 1-hop `subgraph_bundle` (< 250 LOC), symbol definitions, and intra-procedural taint/dispatch tracing. |
 | **MCP Token Budget & Compaction** | Tool responses repeat static rules, raw JSON templates, and full 500-line skill docs every turn. | **Token Compaction Engine + Function-Aware Reads**: Session-deduped `[Rule:...]` banners, telegraphic templates, AST skeleton folding (`400L` default / up to `800L` per symbol), and token-aware skill slicing. |
-| **Skill Precision** | Unrelated checklists crowd the system prompt or dilute task instructions. | **Two-Stage Hybrid Vector + Cross-Encoder Retrieval** (`intfloat/multilingual-e5-small`) over **629 embedded skills** + local/staged overrides with mandatory user confirmation gates. |
+| **Skill Precision** | Unrelated checklists crowd the system prompt or dilute task instructions. | **Two-Stage Int8 ONNX Vector + Cross-Encoder Retrieval** (`Snowflake/snowflake-arctic-embed-s` + `ms-marco-MiniLM-L-6-v2`, 57 MB total) over **629 embedded skills** + local/staged overrides with mandatory user confirmation gates. |
 | **Test & Data Safety** | Blind test commands touch live user configs or production databases; repair loops spin indefinitely. | **Empirical Verification Contracts (`guidance verify`)**, `TEST_SAFETY_VIOLATION` blockers, pre-edit rollback snapshots, and a **3-attempt Fix Circuit Breaker**. |
 | **Runtime Footprint** | Running local neural models in every IDE window consumes gigabytes of RAM. | **Dual-Role Topology**: Thin local MCP client with SQLite FTS5 fallback + optional shared **Remote ML Worker** (`--server`, port `11998`) and shared **Daemon/Proxy** mode. |
 | **Observability & Customization** | Hidden prompt rules and opaque token spend across agent sessions. | **Web Command Deck** (`http://127.0.0.1:11997`): live telemetry charts, interactive 3D/2D and radial edge-bundling code graph explorer, micro-rule editor, and staging skill registry. |
@@ -220,6 +220,12 @@ soft_file_loc = 520
 default_read_cap = 400
 max_symbol_read_cap = 800
 cluster_line_budget = 1600
+
+[ml]
+# Optional code-specialized ONNX model for code_graph.db (default uses Snowflake/snowflake-arctic-embed-s)
+code_embedding_repo = "nijaru/jina-code-int8"
+code_embedding_pooling = "mean"
+code_embedding_prefix = false
 ```
 3. **Workspace & Blast-Radius Protection**: Blocks path traversal (`..`, NUL bytes), protects cross-workspace paths unless `allow_cross_workspace=true`, warns on Critical Hub files (`> 8` callers), surfaces git co-change coupling alerts, and creates rollback snapshots under `.agent-context/snapshots/`.
 4. **Test-Safety & Empirical Verification**: `guidance(operation="verify")` registers a command + expected output keyword, blocks `TEST_SAFETY_VIOLATION` issues (such as mock target mismatches or production-mutating test commands), reminds agents to run static linters (`cargo clippy`, `eslint`, `ruff`, `golangci-lint`), and emits live-data sandboxing advisories.
@@ -242,8 +248,8 @@ As agent conversations grow, repeated tool footers, pretty-printed schema templa
 
 ### Two-Stage Hybrid Skill Catalog (629 Embedded Skills)
 
-- **Stage 1 (Fast Vector Recall)**: Uses precomputed 384-dimensional `intfloat/multilingual-e5-small` embeddings (`src/ml/precomputed_vectors.bin`) with bounded `PASSAGE_CACHE`, GPU matrix preservation, language/framework heuristics, and Stage 1.5 GraphRAG vector reuse without duplicate query embedding.
-- **Stage 2 (Batched Cross-Encoder Reranking & User Confirmation Gate)**: Reranks top candidates via batched `CrossEncoder::score_batch()` (on optimal compute device, synced with Remote ML Worker `to_search_passage()` scoring), prioritizes explicitly mentioned skills (`(Recommended)`), respects `/generative_ui` and Q&A fast-path exemptions, and requires explicit `user_confirmed=true` before `select_skills` injects content (unless `autonomous=true` is set for headless subagents).
+- **Stage 1 (Fast Vector Recall)**: Uses precomputed 384-dimensional `Snowflake/snowflake-arctic-embed-s` embeddings (`src/ml/precomputed_vectors.bin`, CLS pooling, 34 MB Int8 ONNX) with bounded `PASSAGE_CACHE`, GPU matrix preservation, language/framework heuristics, and Stage 1.5 GraphRAG vector reuse without duplicate query embedding.
+- **Stage 2 (Int8 ONNX Cross-Encoder Reranking & User Confirmation Gate)**: Reranks top candidates via batched `CrossEncoder::score_batch()` (`cross-encoder/ms-marco-MiniLM-L-6-v2`, 23 MB Int8 ONNX with non-ASCII safety guard and Candle BERT fallback, synced with Remote ML Worker `to_search_passage()` scoring), prioritizes explicitly mentioned skills (`(Recommended)`), respects `/generative_ui` and Q&A fast-path exemptions, and requires explicit `user_confirmed=true` before `select_skills` injects content (unless `autonomous=true` is set for headless subagents).
 - **Workspace & Staging Precedence**: Project-local `.agents/skills/` and user staging `~/.agent-guidance/staging/skills/` override embedded skills with matching names; deleted/unwanted skills can be tombstoned via `--delete-skill` or the Dashboard UI.
 
 > See [Auto Skill Discovery](docs/reference/auto-skill-discovery.md) and [Skills Overview](docs/skills/SKILLS_OVERVIEW.md).
@@ -343,6 +349,7 @@ Dashboard, Daemon & Maintenance:
   --proxy, --force-client     Run as lightweight proxy connected to existing daemon
   --reindex                   Rebuild SQLite Code Graph & GraphRAG communities
   --reindex-skills            Rebuild precomputed skill vector cache / warmup cache
+  --download-models           Download lightweight Int8 ONNX ML models without modifying IDE configs
   --build-manifest            Regenerate semantic skill index manifest only
   --delete-skill <NAME...>    Tombstone skills and compact binary skill bundle
   --prune-missing             Remove deleted/moved project entries from registry

@@ -25,12 +25,11 @@ fn load_project_rules_cached(project_path: &Path) -> Option<ToolRulesConfig> {
         .map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
 
     let cache = PROJECT_RULES_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
-    if let Ok(guard) = cache.read() {
-        if let Some((cached_stamp, cached_cfg)) = guard.get(&rules_path) {
-            if *cached_stamp == stamp {
-                return cached_cfg.clone();
-            }
-        }
+    if let Ok(guard) = cache.read()
+        && let Some((cached_stamp, cached_cfg)) = guard.get(&rules_path)
+        && *cached_stamp == stamp
+    {
+        return cached_cfg.clone();
     }
 
     let loaded = if stamp.is_some() {
@@ -89,13 +88,11 @@ pub fn resolve_effective_rule(
     project_path: Option<&str>,
 ) -> Option<(ToolRuleItem, RuleScope)> {
     let canonical = normalize_tool_name(tool_name);
-    if let Some(path_str) = project_path {
-        let p = Path::new(path_str);
-        if let Some(cfg) = load_project_rules_cached(p) {
-            if let Some(item) = cfg.get_rule(canonical) {
-                return Some((ToolRulesConfig::upgrade_legacy_rule(canonical, item), RuleScope::Project));
-            }
-        }
+    if let Some(path_str) = project_path
+        && let Some(cfg) = load_project_rules_cached(Path::new(path_str))
+        && let Some(item) = cfg.get_rule(canonical)
+    {
+        return Some((ToolRulesConfig::upgrade_legacy_rule(canonical, item), RuleScope::Project));
     }
 
     let global_cfg = current_config();
@@ -141,6 +138,7 @@ fn append_rule_banner(
     false
 }
 
+#[cfg(test)]
 pub fn inject_tool_micro_rule(
     tool_name: &str,
     project_path: Option<&str>,
@@ -239,6 +237,17 @@ mod tests {
         let custom = ToolRuleItem::new(true, "My custom project rule");
         let preserved = ToolRulesConfig::upgrade_legacy_rule("project_context", &custom);
         assert_eq!(preserved.rule, "My custom project rule");
+
+        let prev_guidance = ToolRuleItem::new(
+            true,
+            "Lookup architecture standards, official docs, isolate tests from live/prod data, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
+        );
+        let upgraded_guidance = ToolRulesConfig::upgrade_legacy_rule("guidance", &prev_guidance);
+        assert!(
+            upgraded_guidance.rule.contains("add tests for new logic/bug fixes"),
+            "Got: {}",
+            upgraded_guidance.rule
+        );
     }
 
     #[test]

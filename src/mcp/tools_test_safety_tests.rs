@@ -206,3 +206,56 @@ fn test_verification_command_blocks_comment_bypass_and_catastrophic_memory_mix()
     assert!(!analyze_verification_command("rm -rf /tmp/test_sandbox && pytest").has_blockers());
     assert!(!analyze_verification_command("TEST_SAFETY_ALLOW=test-safety-allow:prod NODE_ENV=production npm test").has_blockers());
 }
+
+#[test]
+fn test_collect_missing_test_advisory_tiered_behavior() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_test_cov_adv_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+    std::fs::create_dir_all(temp_dir.join("tests")).unwrap();
+    std::fs::write(temp_dir.join("README.md"), "# Docs\n").unwrap();
+    std::fs::write(temp_dir.join("src/app.rs"), "pub fn run() {}\n").unwrap();
+    std::fs::write(temp_dir.join("src/with_tests.rs"), "pub fn ok() {}\n#[cfg(test)]\nmod tests {}\n").unwrap();
+    std::fs::write(temp_dir.join("tests/app_test.rs"), "#[test]\nfn works() {}\n").unwrap();
+
+    let advance_to_review = |files: &[&str]| -> String {
+        let mut state = ServerState::new();
+        state.plan_approved = true;
+        state.set_stage("Build").unwrap();
+        state.update_project_path(&temp_dir);
+        state.verification_passed = true;
+        for f in files {
+            state.record_modified_file(f);
+        }
+        let res = handle_tool_call(
+            "workflow_gate",
+            json!({
+                "action": "advance",
+                "project_path": temp_dir.to_str().unwrap(),
+                "target_stage": "Review"
+            }),
+            &mut state,
+        )
+        .unwrap();
+        assert_eq!(state.workflow_stage, "Proposal");
+        res["content"][0]["text"].as_str().unwrap().to_string()
+    };
+
+    // (a) Docs-only edit -> no test coverage advisory
+    let docs_out = advance_to_review(&["README.md"]);
+    assert!(!docs_out.contains("Test Coverage Advisory (Soft)"));
+
+    // (b) Source + test file -> no test coverage advisory
+    let paired_out = advance_to_review(&["src/app.rs", "tests/app_test.rs"]);
+    assert!(!paired_out.contains("Test Coverage Advisory (Soft)"));
+
+    // (c) Source with inline #[cfg(test)] -> no test coverage advisory
+    let inline_out = advance_to_review(&["src/with_tests.rs"]);
+    assert!(!inline_out.contains("Test Coverage Advisory (Soft)"));
+
+    // (d) Production source-only without tests -> non-blocking soft advisory emitted
+    let src_only_out = advance_to_review(&["src/app.rs"]);
+    assert!(src_only_out.contains("Test Coverage Advisory (Soft)"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

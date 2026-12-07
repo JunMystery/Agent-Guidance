@@ -446,6 +446,64 @@ impl CodeGraphDb {
         Ok(results)
     }
 
+    pub fn get_symbols_without_vectors_for_model(
+        &self,
+        limit: usize,
+        model_version: &str,
+    ) -> Result<Vec<SymbolWithContextRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.id, s.name, s.kind, s.file_path, s.signature, s.parent, s.receiver
+             FROM symbols s
+             LEFT JOIN symbol_vectors v ON s.id = v.symbol_id
+             WHERE v.symbol_id IS NULL OR v.model_version != ?1
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![model_version, limit as i64], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+            ))
+        })?;
+        let mut results = Vec::new();
+        for r in rows {
+            results.push(r?);
+        }
+        Ok(results)
+    }
+
+    pub fn get_chunks_without_vectors_for_model(
+        &self,
+        limit: usize,
+        model_version: &str,
+    ) -> Result<Vec<ChunkWithoutVectorRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.file_path, c.start_line, c.end_line, c.chunk_text
+             FROM content_chunks c
+             LEFT JOIN chunk_vectors v ON c.id = v.chunk_id
+             WHERE v.chunk_id IS NULL OR v.model_version != ?1
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![model_version, limit as i64], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get::<_, i64>(2)? as usize,
+                row.get::<_, i64>(3)? as usize,
+                row.get(4)?,
+            ))
+        })?;
+        let mut results = Vec::new();
+        for r in rows {
+            results.push(r?);
+        }
+        Ok(results)
+    }
+
     pub fn vector_search_symbols(
         &self,
         query_vector: &[f32],

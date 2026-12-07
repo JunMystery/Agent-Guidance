@@ -8,7 +8,7 @@ use super::quantized::OnnxQuantizedModel;
 
 pub enum EmbeddingBackend {
     OnnxInt8(Box<OnnxQuantizedModel>),
-    CandleBert(super::candle_bert::CandleBertInner),
+    CandleBert(Box<super::candle_bert::CandleBertInner>),
 }
 
 impl EmbeddingBackend {
@@ -31,19 +31,10 @@ impl EmbeddingBackend {
         }
     }
 
-    #[allow(dead_code)]
     pub fn device_name(&self) -> &'static str {
         match self {
             Self::OnnxInt8(onnx) => onnx.device_name(),
             Self::CandleBert(bert) => bert.device_name(),
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn is_quantized(&self) -> bool {
-        match self {
-            Self::OnnxInt8(onnx) => onnx.is_quantized,
-            Self::CandleBert(_) => false,
         }
     }
 

@@ -64,11 +64,21 @@
         let _ = record_project_learning(&temp_dir, "Use mock database pool", "build_test", false);
 
         // Test relevant task
-        let relevant = get_semantic_relevant_learnings(&temp_dir, "Run cargo test with mock database", 3, 0.82);
+        let relevant = get_semantic_relevant_learnings(
+            &temp_dir,
+            "Run cargo test with mock database",
+            3,
+            DEFAULT_LEARNINGS_SIMILARITY_THRESHOLD,
+        );
         assert_eq!(relevant.len(), 1, "Relevant task should match");
 
-        // Completely unrelated task with no keyword or vector match above 0.82 threshold
-        let results = get_semantic_relevant_learnings(&temp_dir, "Cook carbonara spaghetti pasta recipe", 3, 0.82);
+        // Completely unrelated task with no keyword or vector match above threshold
+        let results = get_semantic_relevant_learnings(
+            &temp_dir,
+            "Cook carbonara spaghetti pasta recipe",
+            3,
+            DEFAULT_LEARNINGS_SIMILARITY_THRESHOLD,
+        );
         assert!(results.is_empty(), "Strict Context mode should return empty list for unrelated task");
 
         let _ = fs::remove_dir_all(&temp_dir);

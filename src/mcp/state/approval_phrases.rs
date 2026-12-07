@@ -160,6 +160,7 @@ impl ServerState {
             .any(|tok| short_words.contains(&tok))
     }
 
+    #[cfg(test)]
     pub fn process_user_message(&mut self, message: &str) -> bool {
         if Self::is_approval_message(message) {
             self.plan_approved = true;

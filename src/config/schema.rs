@@ -6,7 +6,7 @@ pub const DEFAULT_TIMEOUT_MS: u64 = 3500;
 pub const DEFAULT_DASHBOARD_PORT: u16 = 11997;
 pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct AppConfig {
     #[serde(default)]
     pub server: ServerConfig,
@@ -16,17 +16,6 @@ pub struct AppConfig {
     pub dashboard: DashboardConfig,
     #[serde(default)]
     pub tool_rules: ToolRulesConfig,
-}
-
-impl Default for AppConfig {
-    fn default() -> Self {
-        Self {
-            server: ServerConfig::default(),
-            resilience: ResilienceConfig::default(),
-            dashboard: DashboardConfig::default(),
-            tool_rules: ToolRulesConfig::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -172,18 +161,10 @@ impl ToolRuleItem {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ToolRulesConfig {
     #[serde(default)]
     pub rules: HashMap<String, ToolRuleItem>,
-}
-
-impl Default for ToolRulesConfig {
-    fn default() -> Self {
-        Self {
-            rules: HashMap::new(),
-        }
-    }
 }
 
 impl ToolRulesConfig {
@@ -193,7 +174,7 @@ impl ToolRulesConfig {
             "task_pipeline".to_string(),
             ToolRuleItem::new(
                 true,
-                "CALL FIRST before coding. Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
+                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
             ),
         );
         m.insert(
@@ -207,7 +188,7 @@ impl ToolRulesConfig {
             "guidance".to_string(),
             ToolRuleItem::new(
                 true,
-                "Lookup architecture standards, official docs, isolate tests from live/prod data, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
+                "Lookup architecture standards, official docs, isolate tests from live/prod data, add tests for new logic/bug fixes (skip docs/trivial/covered refactors), and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
             ),
         );
         m.insert(
@@ -244,10 +225,12 @@ impl ToolRulesConfig {
             "task_pipeline" => &[
                 "CALL FIRST before coding. Reset phase state, detect architecture, and verify modularity blueprint (<300 LOC cap across all phases).",
                 "CALL FIRST before coding. Reset phase state, detect architecture, group by domain/feature, and treat 300 LOC as a soft cohesion limit (prioritize functions <= 60 LOC, cyclomatic <= 10, cognitive <= 15, nesting <= 4).",
+                "CALL FIRST before coding. Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
             ],
             "guidance" => &[
                 "Lookup architecture standards, official docs, and run empirical verification commands before claiming success.",
                 "Lookup architecture standards, official docs, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
+                "Lookup architecture standards, official docs, isolate tests from live/prod data, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
             ],
             "project_context" => &[
                 "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.",
@@ -259,10 +242,10 @@ impl ToolRulesConfig {
             ],
             _ => &[],
         };
-        if legacy.iter().any(|old_text| item.rule.trim() == *old_text) {
-            if let Some(new_default) = Self::default_rules().get(tool_name) {
-                return ToolRuleItem::new(item.enabled, new_default.rule.clone());
-            }
+        if legacy.iter().any(|old_text| item.rule.trim() == *old_text)
+            && let Some(new_default) = Self::default_rules().get(tool_name)
+        {
+            return ToolRuleItem::new(item.enabled, new_default.rule.clone());
         }
         item.clone()
     }

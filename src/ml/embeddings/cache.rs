@@ -62,8 +62,9 @@ pub(crate) fn store_passage_cache_into(
 
     if allow_gpu_matrix && skills.len() >= MIN_GPU_MATRIX_SKILLS && vec_count >= MIN_GPU_MATRIX_SKILLS
     {
-        let (device, dev_name) = super::device::resolve_optimal_device();
-        if let Ok(gpu_matrix) = GpuSkillMatrix::from_vectors(&shared, fingerprint, &device)
+        let (device, _) = super::device::resolve_optimal_device();
+        if let Ok((gpu_matrix, dev_name)) =
+            GpuSkillMatrix::from_vectors_with_fallback(&shared, fingerprint, &device)
             && let Ok(mut g_guard) = gpu_slot.write()
         {
             *g_guard = Some(gpu_matrix);
@@ -228,20 +229,20 @@ pub fn warmup_cache() {
         })
         .collect();
 
-    if !missing_indices.is_empty() {
-        if let Ok(guard) = cached_model() {
-            let missing_vecs: Vec<(usize, Option<Vec<f32>>)> = inference_pool().install(|| {
-                missing_indices
-                    .par_iter()
-                    .map(|&idx| {
-                        let text = candidates[idx].to_search_passage();
-                        (idx, guard.embed_text(&text, Some("passage")).ok())
-                    })
-                    .collect()
-            });
-            for (idx, maybe_vec) in missing_vecs {
-                slots[idx] = maybe_vec;
-            }
+    if !missing_indices.is_empty()
+        && let Ok(guard) = cached_model()
+    {
+        let missing_vecs: Vec<(usize, Option<Vec<f32>>)> = inference_pool().install(|| {
+            missing_indices
+                .par_iter()
+                .map(|&idx| {
+                    let text = candidates[idx].to_search_passage();
+                    (idx, guard.embed_text(&text, Some("passage")).ok())
+                })
+                .collect()
+        });
+        for (idx, maybe_vec) in missing_vecs {
+            slots[idx] = maybe_vec;
         }
     }
 

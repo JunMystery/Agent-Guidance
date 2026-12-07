@@ -28,14 +28,13 @@ pub fn detect_project_architecture(proj_path: &Path) -> String {
     }
 
     // 2. Check GraphRAG communities hierarchy if available
-    if let Some(hierarchy) = crate::context::graph_rag::persistence::load_hierarchy(proj_path) {
-        if !hierarchy.detected_architecture.is_empty()
-            && !hierarchy.detected_architecture.eq_ignore_ascii_case("auto")
-            && !hierarchy.detected_architecture.eq_ignore_ascii_case("none")
-        {
-            let _ = ServerState::save_persisted_architecture(proj_path, &hierarchy.detected_architecture);
-            return hierarchy.detected_architecture;
-        }
+    if let Some(hierarchy) = crate::context::graph_rag::persistence::load_hierarchy(proj_path)
+        && !hierarchy.detected_architecture.is_empty()
+        && !hierarchy.detected_architecture.eq_ignore_ascii_case("auto")
+        && !hierarchy.detected_architecture.eq_ignore_ascii_case("none")
+    {
+        let _ = ServerState::save_persisted_architecture(proj_path, &hierarchy.detected_architecture);
+        return hierarchy.detected_architecture;
     }
 
     let files = scan_project(proj_path, 8);
@@ -86,13 +85,12 @@ pub fn resolve_architecture_pattern(raw_pattern: &str, proj_path: &Path, state: 
         || trimmed.eq_ignore_ascii_case("auto")
         || trimmed.eq_ignore_ascii_case("none")
     {
-        if let Some(active) = &state.active_architecture_pattern {
-            if !active.eq_ignore_ascii_case("auto")
-                && !active.eq_ignore_ascii_case("none")
-                && !active.is_empty()
-            {
-                return active.clone();
-            }
+        if let Some(active) = &state.active_architecture_pattern
+            && !active.eq_ignore_ascii_case("auto")
+            && !active.eq_ignore_ascii_case("none")
+            && !active.is_empty()
+        {
+            return active.clone();
         }
         detect_project_architecture(proj_path)
     } else {
@@ -124,6 +122,13 @@ pub fn embed_query(query: &str) -> Option<Vec<f32>> {
     crate::ml::embeddings::try_cached_model().and_then(|model| {
         model.embed_text(query, Some("query")).ok()
     })
+}
+
+pub fn embed_query_for_project(proj_path: &Path, query: &str) -> Option<Vec<f32>> {
+    if let Some(code_model) = crate::ml::embeddings::code_model::try_code_embedding_model(proj_path) {
+        return code_model.embed_text(query, Some("query")).ok();
+    }
+    embed_query(query)
 }
 
 /// Truncate string to at most `max_chars` UTF-8 characters safely without splitting multibyte characters.

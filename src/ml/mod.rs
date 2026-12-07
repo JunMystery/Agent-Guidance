@@ -65,29 +65,62 @@ pub fn inference_pool() -> &'static ThreadPool {
 pub fn download_models() -> anyhow::Result<()> {
     use hf_hub::{Repo, RepoType, api::sync::ApiBuilder};
 
-    println!("  Downloading embedding model (118MB)...");
-    let emb = ApiBuilder::new()
-        .with_progress(true)
-        .build()?
-        .repo(Repo::new(
-            "intfloat/multilingual-e5-small".into(),
-            RepoType::Model,
-        ));
+    let api = ApiBuilder::new().with_progress(true).build()?;
+    let ort_ready = embeddings::providers::ensure_onnx_runtime_ready();
+    let want_fp32 = std::env::var("AGENT_GUIDANCE_DOWNLOAD_FP32")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let fetch_safetensors = !ort_ready || want_fp32;
+
+    println!(
+        "  Downloading embedding model ({} Int8 ONNX, ~34MB)...",
+        embeddings::model::DEFAULT_EMBEDDING_HF_REPO
+    );
+    let emb = api.repo(Repo::new(
+        embeddings::model::DEFAULT_EMBEDDING_HF_REPO.into(),
+        RepoType::Model,
+    ));
     let _ = emb.get("config.json");
     let _ = emb.get("tokenizer.json");
-    let _ = emb.get("model.safetensors");
+    let _ = emb.get(embeddings::model::DEFAULT_EMBEDDING_ONNX_FILE);
+    if fetch_safetensors {
+        println!("  Downloading embedding FP32 safetensors fallback (~133MB)...");
+        let _ = emb.get("model.safetensors");
+    }
 
-    println!("  Downloading cross-encoder model (80MB)...");
-    let ce = ApiBuilder::new()
-        .with_progress(true)
-        .build()?
-        .repo(Repo::new(
-            "cross-encoder/ms-marco-MiniLM-L-6-v2".into(),
-            RepoType::Model,
-        ));
+    let ce_onnx_file = cross_encoder::onnx::default_reranker_onnx_file();
+    println!(
+        "  Downloading cross-encoder model ({} Int8 ONNX, ~23MB)...",
+        cross_encoder::onnx::DEFAULT_RERANKER_HF_REPO
+    );
+    let ce = api.repo(Repo::new(
+        cross_encoder::onnx::DEFAULT_RERANKER_HF_REPO.into(),
+        RepoType::Model,
+    ));
     let _ = ce.get("config.json");
     let _ = ce.get("tokenizer.json");
-    let _ = ce.get("model.safetensors");
+    let _ = ce.get(ce_onnx_file);
+    if fetch_safetensors {
+        println!("  Downloading cross-encoder FP32 safetensors fallback (~91MB)...");
+        let _ = ce.get("model.safetensors");
+    }
+
+    if let Ok(code_repo) = std::env::var("AGENT_GUIDANCE_CODE_EMBEDDING_REPO") {
+        let trimmed = code_repo.trim();
+        if !trimmed.is_empty() {
+            println!("  Downloading optional code-embedding ONNX model ({})...", trimmed);
+            let code_hub = api.repo(Repo::new(trimmed.to_string(), RepoType::Model));
+            let _ = code_hub.get("config.json");
+            let _ = code_hub
+                .get("tokenizer.json")
+                .or_else(|_| code_hub.get("onnx/tokenizer.json"));
+            if code_hub.get("onnx/model_quantized.onnx").is_err() {
+                let _ = code_hub
+                    .get("onnx/model_int8.onnx")
+                    .or_else(|_| code_hub.get("model_int8.onnx"));
+            }
+        }
+    }
 
     println!("  [OK] ML models cached at ~/.cache/huggingface/hub/");
     Ok(())

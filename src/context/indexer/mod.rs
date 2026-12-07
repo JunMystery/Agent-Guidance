@@ -102,7 +102,7 @@ impl IncrementalIndexer {
             for file in files.iter().filter(|f| f.file_type == "file") {
                 if self.index_file(&file.path, &mut report)? {
                     report.files_indexed += 1;
-                    if report.files_indexed % 50 == 0 {
+                    if report.files_indexed.is_multiple_of(50) {
                         tx.checkpoint();
                     }
                 } else {
@@ -147,25 +147,28 @@ impl IncrementalIndexer {
                     .unwrap_or(0);
 
                 // Fast path: if size and modified_at match cached SQLite record, skip reading disk!
-                if let Ok(Some((_cached_hash, cached_size, cached_mod))) = self.db.get_file_metadata(&file.path) {
-                    if cached_size == disk_size && cached_mod == disk_modified {
-                        report.files_skipped += 1;
-                        continue;
-                    }
+                if let Ok(Some((_cached_hash, cached_size, cached_mod))) =
+                    self.db.get_file_metadata(&file.path)
+                    && cached_size == disk_size
+                    && cached_mod == disk_modified
+                {
+                    report.files_skipped += 1;
+                    continue;
                 }
 
                 if let Ok(content) = std::fs::read_to_string(&full_path) {
                     let current_hash = compute_hash(&content);
-                    if let Ok(Some((cached_hash, _, _))) = self.db.get_file_metadata(&file.path) {
-                        if cached_hash == current_hash {
-                            self.db.upsert_file(&file.path, &current_hash, disk_size, disk_modified)?;
-                            report.files_skipped += 1;
-                            continue;
-                        }
+                    if let Ok(Some((cached_hash, _, _))) = self.db.get_file_metadata(&file.path)
+                        && cached_hash == current_hash
+                    {
+                        self.db
+                            .upsert_file(&file.path, &current_hash, disk_size, disk_modified)?;
+                        report.files_skipped += 1;
+                        continue;
                     }
                     if self.index_file_content(&file.path, &content, current_hash, &mut report)? {
                         report.files_indexed += 1;
-                        if report.files_indexed % 50 == 0 {
+                        if report.files_indexed.is_multiple_of(50) {
                             tx.checkpoint();
                         }
                     }
@@ -177,10 +180,11 @@ impl IncrementalIndexer {
             let _ = self.db.prune_orphaned_files(&self.project_path);
         }
 
-        if report.files_indexed > 0 {
-            if let Ok(cross_count) = cross_edges::resolve_all_cross_edges(&mut self.db.conn, &self.project_path) {
-                report.edges_created += cross_count;
-            }
+        if report.files_indexed > 0
+            && let Ok(cross_count) =
+                cross_edges::resolve_all_cross_edges(&mut self.db.conn, &self.project_path)
+        {
+            report.edges_created += cross_count;
         }
 
         report.duration_ms = start.elapsed().as_millis() as u64;
@@ -220,10 +224,11 @@ impl IncrementalIndexer {
             }
         }
 
-        if report.files_indexed > 0 {
-            if let Ok(cross_count) = cross_edges::resolve_all_cross_edges(&mut self.db.conn, &self.project_path) {
-                report.edges_created += cross_count;
-            }
+        if report.files_indexed > 0
+            && let Ok(cross_count) =
+                cross_edges::resolve_all_cross_edges(&mut self.db.conn, &self.project_path)
+        {
+            report.edges_created += cross_count;
         }
 
         report.duration_ms = start.elapsed().as_millis() as u64;
@@ -283,12 +288,12 @@ impl IncrementalIndexer {
 
     /// Background embedding of all symbols that do not have vectors yet
     pub fn embed_symbols(&self) -> Result<usize> {
-        embedder::embed_symbols_batched(&self.db, 100, 32)
+        embedder::embed_symbols_batched_for_project(&self.db, &self.project_path, 100, 32)
     }
 
     /// Background embedding of all code chunks (RAG) that do not have vectors yet
     pub fn embed_chunks(&self) -> Result<usize> {
-        embedder::embed_chunks_batched(&self.db, 50, 32)
+        embedder::embed_chunks_batched_for_project(&self.db, &self.project_path, 50, 32)
     }
 
     /// Background refresh of GraphRAG hierarchical community clustering

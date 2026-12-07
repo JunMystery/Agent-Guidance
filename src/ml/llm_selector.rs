@@ -5,6 +5,10 @@ pub use super::cross_encoder::cached_cross_encoder;
 const MAX_CROSS_ENCODER_CANDIDATES: usize = 10;
 const CROSS_ENCODER_BATCH_SIZE: usize = 8;
 
+pub(crate) fn query_contains_non_ascii_alpha(query: &str) -> bool {
+    query.chars().any(|c| !c.is_ascii() && c.is_alphabetic())
+}
+
 pub struct LLMSelector;
 
 impl Default for LLMSelector {
@@ -40,8 +44,10 @@ impl LLMSelector {
             .cloned()
             .collect();
 
+        let is_non_ascii_query = query_contains_non_ascii_alpha(task);
+
         // High-confidence fast path: skip CPU cross-encoder when top vector match is decisive
-        if !bounded_candidates.is_empty() {
+        if !is_non_ascii_query && !bounded_candidates.is_empty() {
             let top_score = bounded_candidates[0].0;
             let second_score = bounded_candidates.get(1).map(|c| c.0).unwrap_or(0.0);
             if bounded_candidates.len() == 1 || top_score >= 0.92 || (top_score >= 0.88 && (top_score - second_score) >= 0.12) {
@@ -55,6 +61,17 @@ impl LLMSelector {
         }
 
         let cross_encoder = super::cross_encoder::try_cached_cross_encoder();
+        let skip_english_ce = cross_encoder
+            .as_ref()
+            .is_some_and(|ce| !ce.is_multilingual())
+            && is_non_ascii_query;
+        if skip_english_ce {
+            tracing::info!(
+                "[ML Pipeline] Skipping English cross-encoder for non-ASCII query; falling back to keyword relevance filtering."
+            );
+            return self.keyword_fallback(task, filtered_candidates, limit);
+        }
+
         let mut scored: Vec<(f32, SkillItem)> = if let Some(ce) = cross_encoder.as_ref() {
             let passages: Vec<String> = bounded_candidates
                 .iter()

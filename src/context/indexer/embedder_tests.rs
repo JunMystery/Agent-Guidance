@@ -39,7 +39,7 @@ mod tests {
 
         let passage = "function in src/lib.rs — pub fn execute()";
         let p_hash = compute_hash(passage);
-        db.store_cached_embedding(&p_hash, &dummy_vec, "multilingual-e5-small").unwrap();
+        db.store_cached_embedding(&p_hash, &dummy_vec, "snowflake-arctic-embed-s").unwrap();
 
         db.upsert_file("src/lib.rs", "dummy_file_hash", 100, 1000).unwrap();
         db.insert_symbol(
@@ -299,6 +299,34 @@ mod tests {
             .unwrap();
         assert_eq!(stored_sym_ver, custom_model);
         assert_eq!(stored_chunk_ver, custom_model);
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_get_vectors_for_model_reselects_mismatched_model_version() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "test_embedder_reembed_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let _ = std::fs::create_dir_all(&temp_dir);
+
+        let db = CodeGraphDb::open(&temp_dir.join("code_graph.db")).unwrap();
+        db.upsert_file("src/a.rs", "h1", 50, 1000).unwrap();
+        db.insert_symbol("src/a.rs::fn::alpha::L1", "alpha", "function", "src/a.rs", None, 1, 5, Some("fn alpha()")).unwrap();
+        let cid = db.insert_chunk("src/a.rs", 1, 5, "ch1", "fn alpha() {}").unwrap();
+
+        db.store_symbol_vector("src/a.rs::fn::alpha::L1", &[1.0, 0.0], "multilingual-e5-small").unwrap();
+        db.store_chunk_vector(cid, &[0.0, 1.0], "multilingual-e5-small").unwrap();
+
+        assert!(db.get_symbols_without_vectors_for_model(10, "multilingual-e5-small").unwrap().is_empty());
+        assert!(db.get_chunks_without_vectors_for_model(10, "multilingual-e5-small").unwrap().is_empty());
+
+        assert_eq!(db.get_symbols_without_vectors_for_model(10, "jina-code-int8").unwrap().len(), 1);
+        assert_eq!(db.get_chunks_without_vectors_for_model(10, "jina-code-int8").unwrap().len(), 1);
 
         drop(db);
         let _ = std::fs::remove_dir_all(&temp_dir);

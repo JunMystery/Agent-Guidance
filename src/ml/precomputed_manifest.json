@@ -1,9 +1,9 @@
 {
-  "catalog_fingerprint": 6098149737349474075,
+  "catalog_fingerprint": 161906069833727122,
   "count": 629,
-  "created_at": 1795747520,
+  "created_at": 1796654034,
   "dimension": 384,
-  "model": "intfloat/multilingual-e5-small",
+  "model": "Snowflake/snowflake-arctic-embed-s",
   "skills": [
     {
       "action_triggers": [
@@ -81,9 +81,7 @@
     {
       "action_triggers": [
         "adaptive",
-        "language",
-        "log",
-        "telemetry"
+        "language"
       ],
       "applicable_phases": [
         "implement",
@@ -122,10 +120,8 @@
     {
       "action_triggers": [
         "agent",
-        "data-model",
         "eval",
         "optimize",
-        "orm",
         "perf"
       ],
       "applicable_phases": [
@@ -135,9 +131,9 @@
       "file_patterns": [],
       "intent": "Head-to-head comparison of coding agents (Claude Code, Aider, Codex, etc",
       "micro_rules": [
-        "type: grep",
         "**Start with 3-5 tasks** that represent your real workload, not toy examples",
-        "**Run at least 3 trials** per agent to capture variance — agents are non-deterministic"
+        "**Run at least 3 trials** per agent to capture variance — agents are non-deterministic",
+        "**Pin the commit** in your task YAML so results are reproducible across days/weeks"
       ],
       "name": "agent-eval",
       "title": "Agent Eval Skill"
@@ -146,9 +142,7 @@
       "action_triggers": [
         "agent",
         "construction",
-        "data-model",
-        "harness",
-        "orm"
+        "harness"
       ],
       "applicable_phases": [
         "implement",
@@ -208,8 +202,6 @@
       "action_triggers": [
         "agent",
         "api",
-        "database",
-        "db",
         "endpoint",
         "gateway",
         "runtime",
@@ -398,11 +390,8 @@
         "agent",
         "api",
         "audit",
-        "auth",
-        "data-model",
         "endpoint",
         "optimize",
-        "orm",
         "perf",
         "security"
       ],
@@ -467,13 +456,9 @@
         "advertising",
         "audit",
         "auth",
-        "data-model",
-        "log",
-        "orm",
         "powered",
         "security",
-        "systems",
-        "telemetry"
+        "systems"
       ],
       "applicable_phases": [
         "implement",
@@ -493,10 +478,8 @@
         "database",
         "db",
         "endpoint",
-        "log",
         "migration",
         "regression",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -527,12 +510,8 @@
         "ajax",
         "api",
         "audit",
-        "data-model",
         "endpoint",
-        "log",
-        "orm",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "implement",
@@ -558,9 +537,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Creating algorithmic art using p5",
       "micro_rules": [
         "Creating algorithmic art using p5"
@@ -595,8 +572,6 @@
         "android",
         "architecture",
         "clean",
-        "data-model",
-        "orm",
         "query",
         "refactor",
         "sql"
@@ -622,9 +597,7 @@
     {
       "action_triggers": [
         "angular",
-        "data-model",
         "developer",
-        "orm",
         "test",
         "testing"
       ],
@@ -733,10 +706,6 @@
     {
       "action_triggers": [
         "article",
-        "data-model",
-        "log",
-        "orm",
-        "telemetry",
         "writing"
       ],
       "applicable_phases": [
@@ -802,9 +771,7 @@
     {
       "action_triggers": [
         "audio",
-        "design",
-        "log",
-        "telemetry"
+        "design"
       ],
       "applicable_phases": [
         "plan",
@@ -875,12 +842,10 @@
         "audit",
         "auth",
         "authorization",
-        "data-model",
         "database",
         "log",
         "migration",
         "optimize",
-        "orm",
         "perf",
         "security",
         "telemetry"
@@ -906,14 +871,12 @@
         "api",
         "auth",
         "authorization",
-        "data-model",
         "decisions",
         "endpoint",
         "error",
         "error-handling",
         "handling",
         "optimize",
-        "orm",
         "output",
         "perf",
         "security",
@@ -945,13 +908,9 @@
         "api",
         "auth",
         "authorization",
-        "data-model",
         "endpoint",
-        "log",
-        "orm",
         "patterns",
         "security",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -978,9 +937,7 @@
         "auth",
         "authorization",
         "data",
-        "data-model",
         "distribution",
-        "orm",
         "policy",
         "security"
       ],
@@ -1003,10 +960,8 @@
         "auth",
         "authorization",
         "endpoint",
-        "log",
         "regression",
         "security",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -1022,7 +977,7 @@
       ],
       "intent": "Authorization implementation is rarely static",
       "micro_rules": [
-        "resource: \"/api/invoices/{id}\""
+        "Authorization implementation is rarely static"
       ],
       "name": "authorization-regression-testing-cheat-sheet",
       "title": "Authorization Regression Testing Cheat Sheet"
@@ -1033,13 +988,9 @@
         "auth",
         "authorization",
         "automation",
-        "data-model",
-        "log",
         "optimize",
-        "orm",
         "perf",
         "security",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -1083,11 +1034,7 @@
         "audit",
         "auth",
         "automotive",
-        "data-model",
-        "log",
-        "orm",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "debug",
@@ -1107,9 +1054,7 @@
       "action_triggers": [
         "agent",
         "autonomous",
-        "data-model",
-        "harness",
-        "orm"
+        "harness"
       ],
       "applicable_phases": [
         "implement",
@@ -1190,12 +1135,8 @@
     {
       "action_triggers": [
         "basin",
-        "data-model",
-        "log",
-        "orm",
         "query",
-        "sql",
-        "telemetry"
+        "sql"
       ],
       "applicable_phases": [
         "implement",
@@ -1218,10 +1159,8 @@
         "api",
         "audit",
         "bean",
-        "data-model",
         "endpoint",
         "optimize",
-        "orm",
         "perf",
         "security",
         "validation"
@@ -1246,12 +1185,8 @@
         "api",
         "bench",
         "benchmark",
-        "data-model",
-        "database",
-        "db",
         "endpoint",
         "optimize",
-        "orm",
         "perf",
         "test",
         "testing"
@@ -1279,11 +1214,7 @@
       "action_triggers": [
         "bench",
         "benchmark",
-        "data-model",
-        "log",
-        "methodology",
-        "orm",
-        "telemetry"
+        "methodology"
       ],
       "applicable_phases": [
         "implement",
@@ -1326,9 +1257,7 @@
     {
       "action_triggers": [
         "bengali",
-        "data-model",
-        "nlp",
-        "orm"
+        "nlp"
       ],
       "applicable_phases": [
         "implement",
@@ -1408,13 +1337,9 @@
     {
       "action_triggers": [
         "anti",
-        "api",
         "automation",
         "bot",
-        "endpoint",
-        "log",
         "management",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -1425,8 +1350,6 @@
       ],
       "file_patterns": [
         "*_test.*",
-        "controllers/*",
-        "routes/*",
         "tests/*"
       ],
       "intent": "Modern web applications face a continuous stream of automated traffic that is not a Distributed Denial of Service event but is still abusive: credential stuffing, content scraping, inventory hoarding (scalping), fake account creation, gift-card enumeration, card testing, fake reviews, click fraud, and skewed analytics",
@@ -1441,8 +1364,6 @@
     {
       "action_triggers": [
         "brand",
-        "database",
-        "db",
         "discovery"
       ],
       "applicable_phases": [
@@ -1460,9 +1381,7 @@
     {
       "action_triggers": [
         "brand",
-        "data-model",
-        "guidelines",
-        "orm"
+        "guidelines"
       ],
       "applicable_phases": [
         "plan",
@@ -1500,9 +1419,7 @@
     {
       "action_triggers": [
         "brownfield",
-        "log",
-        "retrospective",
-        "telemetry"
+        "retrospective"
       ],
       "applicable_phases": [
         "plan",
@@ -1520,8 +1437,12 @@
     },
     {
       "action_triggers": [
+        "audit",
         "browser",
         "extension",
+        "optimize",
+        "perf",
+        "security",
         "vulnerabilities"
       ],
       "applicable_phases": [
@@ -1540,10 +1461,8 @@
       "action_triggers": [
         "auth",
         "browser",
-        "data-model",
         "error",
         "error-handling",
-        "orm",
         "security",
         "test",
         "testing"
@@ -1598,10 +1517,8 @@
       "action_triggers": [
         "audit",
         "business",
-        "log",
         "logic",
         "security",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -1623,13 +1540,9 @@
     },
     {
       "action_triggers": [
-        "api",
         "audit",
         "based",
-        "data-model",
-        "endpoint",
         "hardening",
-        "orm",
         "security",
         "test",
         "testing",
@@ -1644,8 +1557,6 @@
       ],
       "file_patterns": [
         "*_test.*",
-        "controllers/*",
-        "routes/*",
         "tests/*"
       ],
       "intent": "C-Based Toolchain Hardening is a treatment of project settings that will help you deliver reliable and secure code when using C, C++ and Objective C languages in a number of development environments",
@@ -1677,11 +1588,9 @@
     {
       "action_triggers": [
         "canary",
-        "data-model",
         "error",
         "error-handling",
         "optimize",
-        "orm",
         "perf",
         "watch"
       ],
@@ -1743,10 +1652,8 @@
         "bench",
         "benchmark",
         "carrier",
-        "data-model",
         "management",
         "optimize",
-        "orm",
         "perf",
         "relationship",
         "security"
@@ -1791,13 +1698,11 @@
         "api",
         "auth",
         "change",
-        "data-model",
         "database",
         "endpoint",
         "impact",
         "migration",
         "optimize",
-        "orm",
         "perf",
         "security",
         "test",
@@ -1831,10 +1736,8 @@
         "audit",
         "auth",
         "choosing",
-        "data-model",
         "log",
         "optimize",
-        "orm",
         "perf",
         "questions",
         "security",
@@ -1885,13 +1788,9 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
-        "log",
         "optimize",
-        "orm",
         "perf",
         "security",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -1952,9 +1851,7 @@
         "cache",
         "caching",
         "claude",
-        "data-model",
         "endpoint",
-        "orm",
         "test",
         "testing"
       ],
@@ -2022,11 +1919,9 @@
     {
       "action_triggers": [
         "clickhouse",
-        "data-model",
         "database",
         "migration",
         "optimize",
-        "orm",
         "perf",
         "query",
         "sql"
@@ -2159,10 +2054,8 @@
     {
       "action_triggers": [
         "cloudflare",
-        "data-model",
         "migrations",
-        "one",
-        "orm"
+        "one"
       ],
       "applicable_phases": [
         "plan",
@@ -2209,9 +2102,7 @@
       "action_triggers": [
         "audit",
         "code",
-        "data-model",
         "optimize",
-        "orm",
         "perf",
         "reviewer",
         "security"
@@ -2232,10 +2123,8 @@
       "action_triggers": [
         "clean",
         "code",
-        "log",
         "refactor",
         "simplification",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -2338,8 +2227,6 @@
     {
       "action_triggers": [
         "coding",
-        "data-model",
-        "orm",
         "standards"
       ],
       "applicable_phases": [
@@ -2362,11 +2249,7 @@
         "bench",
         "benchmark",
         "competitive",
-        "data-model",
-        "log",
-        "orm",
         "platform",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -2390,10 +2273,8 @@
         "bench",
         "benchmark",
         "competitive",
-        "log",
         "report",
-        "structure",
-        "telemetry"
+        "structure"
       ],
       "applicable_phases": [
         "implement",
@@ -2412,10 +2293,8 @@
     {
       "action_triggers": [
         "compose",
-        "data-model",
         "multiplatform",
         "optimize",
-        "orm",
         "patterns",
         "perf"
       ],
@@ -2516,9 +2395,7 @@
       "action_triggers": [
         "clean",
         "content",
-        "data-model",
         "engine",
-        "orm",
         "refactor"
       ],
       "applicable_phases": [
@@ -2602,9 +2479,7 @@
       "action_triggers": [
         "budget",
         "context",
-        "data-model",
         "optimize",
-        "orm",
         "perf"
       ],
       "applicable_phases": [
@@ -2735,10 +2610,8 @@
       "action_triggers": [
         "auth",
         "cookie",
-        "data-model",
         "log",
         "mitigation",
-        "orm",
         "security",
         "telemetry",
         "theft"
@@ -2760,10 +2633,8 @@
         "audit",
         "auth",
         "cors",
-        "data-model",
         "error",
         "error-handling",
-        "orm",
         "security",
         "test",
         "testing"
@@ -2794,9 +2665,7 @@
         "cost",
         "endpoint",
         "llm",
-        "log",
-        "pipeline",
-        "telemetry"
+        "pipeline"
       ],
       "applicable_phases": [
         "plan",
@@ -2946,9 +2815,7 @@
       "action_triggers": [
         "assets",
         "create",
-        "data-model",
-        "game",
-        "orm"
+        "game"
       ],
       "applicable_phases": [
         "plan",
@@ -2992,17 +2859,13 @@
         "audit",
         "auth",
         "cross",
-        "data-model",
         "forgery",
-        "log",
         "optimize",
-        "orm",
         "perf",
         "prevention",
         "request",
         "security",
         "site",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -3025,10 +2888,8 @@
     },
     {
       "action_triggers": [
-        "api",
         "audit",
         "cross",
-        "endpoint",
         "prevention",
         "scripting",
         "security",
@@ -3038,10 +2899,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "controllers/*",
-        "routes/*"
-      ],
+      "file_patterns": [],
       "intent": "This cheat sheet helps developers prevent XSS vulnerabilities",
       "micro_rules": [
         "This cheat sheet helps developers prevent XSS vulnerabilities"
@@ -3051,9 +2909,7 @@
     },
     {
       "action_triggers": [
-        "crosspost",
-        "data-model",
-        "orm"
+        "crosspost"
       ],
       "applicable_phases": [
         "implement",
@@ -3073,9 +2929,7 @@
       "action_triggers": [
         "audit",
         "cryptographic",
-        "data-model",
         "optimize",
-        "orm",
         "perf",
         "security",
         "storage"
@@ -3198,9 +3052,7 @@
     {
       "action_triggers": [
         "builder",
-        "dashboard",
-        "data-model",
-        "orm"
+        "dashboard"
       ],
       "applicable_phases": [
         "implement",
@@ -3221,8 +3073,6 @@
         "agent",
         "api",
         "data",
-        "database",
-        "db",
         "endpoint",
         "scraper"
       ],
@@ -3270,11 +3120,9 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "database",
         "migration",
         "migrations",
-        "orm",
         "query",
         "sql"
       ],
@@ -3300,7 +3148,6 @@
       "action_triggers": [
         "audit",
         "database",
-        "db",
         "migration",
         "query",
         "security",
@@ -3355,9 +3202,7 @@
     {
       "action_triggers": [
         "deep",
-        "log",
-        "research",
-        "telemetry"
+        "research"
       ],
       "applicable_phases": [
         "plan",
@@ -3454,16 +3299,12 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "denial",
         "error",
         "error-handling",
-        "log",
         "optimize",
-        "orm",
         "perf",
-        "service",
-        "telemetry"
+        "service"
       ],
       "applicable_phases": [
         "debug",
@@ -3482,10 +3323,8 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
         "dependency",
         "graph",
-        "orm",
         "sbom",
         "security"
       ],
@@ -3518,9 +3357,9 @@
       ],
       "intent": "Deployment workflows, CI/CD pipeline patterns, Docker containerization, health checks, rollback strategies, and production readiness checklists for web applications",
       "micro_rules": [
-        "Use specific version tags (node:22-alpine, not node:latest)",
-        "Multi-stage builds to minimize image size",
-        "Run as non-root user"
+        "Setting up CI/CD pipelines",
+        "Dockerizing an application",
+        "Planning deployment strategy (blue-green, canary, rolling)"
       ],
       "name": "deployment-patterns",
       "title": "Deployment Patterns"
@@ -3554,11 +3393,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "deserialization",
-        "log",
-        "orm",
-        "telemetry"
+        "deserialization"
       ],
       "applicable_phases": [
         "implement",
@@ -3631,13 +3466,9 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
         "dialogue",
-        "log",
-        "orm",
         "security",
-        "systems",
-        "telemetry"
+        "systems"
       ],
       "applicable_phases": [
         "implement",
@@ -3655,10 +3486,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "discernment",
-        "nudge",
-        "orm"
+        "nudge"
       ],
       "applicable_phases": [
         "plan",
@@ -3682,8 +3511,6 @@
         "concurrency",
         "django",
         "endpoint",
-        "log",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -3694,7 +3521,6 @@
         "test"
       ],
       "file_patterns": [
-        "*.go",
         "*.py",
         "*_test.*",
         "controllers/*",
@@ -3724,7 +3550,6 @@
         "review"
       ],
       "file_patterns": [
-        "*.go",
         "*.py",
         "controllers/*",
         "routes/*"
@@ -3742,10 +3567,8 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
         "django",
         "framework",
-        "orm",
         "rest",
         "security"
       ],
@@ -3754,7 +3577,6 @@
         "refactor"
       ],
       "file_patterns": [
-        "*.go",
         "*.py"
       ],
       "intent": "This cheat sheet provides Django REST Framework security advice for developers",
@@ -3778,7 +3600,6 @@
         "refactor"
       ],
       "file_patterns": [
-        "*.go",
         "*.py",
         "*.sql",
         "*migration*",
@@ -3806,7 +3627,6 @@
         "review"
       ],
       "file_patterns": [
-        "*.go",
         "*.py"
       ],
       "intent": "The Django framework is a powerful Python web framework, and it comes with built-in security features that can be used out-of-the-box to prevent common web vulnerabilities",
@@ -3821,9 +3641,7 @@
         "api",
         "django",
         "endpoint",
-        "log",
         "tdd",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -3832,7 +3650,6 @@
         "test"
       ],
       "file_patterns": [
-        "*.go",
         "*.py",
         "*_test.*",
         "controllers/*",
@@ -3864,7 +3681,6 @@
         "test"
       ],
       "file_patterns": [
-        "*.go",
         "*.py",
         "*.sql",
         "*_test.*",
@@ -3944,9 +3760,7 @@
       ],
       "intent": "Docker and Docker Compose patterns for local development, hardened CLI installer harnesses, container security, networking, volumes, and multi-service orchestration",
       "micro_rules": [
-        "\"3000:3000\"",
-        ".:/app                        # Bind mount for hot reload",
-        "/app/node_modules             # Anonymous volume -- preserves container deps"
+        "Docker and Docker Compose patterns for local development, hardened CLI installer harnesses, container security, networking, volumes, and multi-service orchestration"
       ],
       "name": "docker-patterns",
       "title": "Docker Patterns"
@@ -3960,9 +3774,7 @@
         "endpoint",
         "error",
         "error-handling",
-        "log",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "debug",
@@ -3976,9 +3788,9 @@
       ],
       "intent": "Docker is the most popular containerization technology",
       "micro_rules": [
-        "\"/var/run/docker.sock:/var/run/docker.sock\"",
-        "name: example",
-        "name: example"
+        "Ensure a `USER` directive is specified",
+        "Ensure the base image version is pinned",
+        "Ensure the OS packages versions are pinned"
       ],
       "name": "docker-security-cheat-sheet",
       "title": "Docker Security Cheat Sheet"
@@ -3993,7 +3805,6 @@
         "refactor"
       ],
       "file_patterns": [
-        "*.go",
         "controllers/*",
         "routes/*"
       ],
@@ -4010,11 +3821,9 @@
       "action_triggers": [
         "api",
         "auth",
-        "data-model",
         "documentation",
         "endpoint",
         "lookup",
-        "orm",
         "security"
       ],
       "applicable_phases": [
@@ -4036,10 +3845,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "docx",
         "optimize",
-        "orm",
         "perf"
       ],
       "applicable_phases": [
@@ -4078,10 +3885,8 @@
         "api",
         "audit",
         "clobbering",
-        "data-model",
         "dom",
         "endpoint",
-        "orm",
         "prevention",
         "security"
       ],
@@ -4123,14 +3928,10 @@
     },
     {
       "action_triggers": [
-        "async",
         "audit",
         "auth",
-        "concurrency",
         "dotnet",
-        "log",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "debug",
@@ -4152,9 +3953,7 @@
         "doubt",
         "driven",
         "endpoint",
-        "log",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "debug",
@@ -4333,9 +4132,7 @@
     {
       "action_triggers": [
         "ecc",
-        "log",
-        "recipes",
-        "telemetry"
+        "recipes"
       ],
       "applicable_phases": [
         "implement",
@@ -4359,8 +4156,6 @@
         "audit",
         "cost",
         "ecc",
-        "log",
-        "telemetry",
         "tools"
       ],
       "applicable_phases": [
@@ -4398,9 +4193,7 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
         "email",
-        "orm",
         "security",
         "validation",
         "verification"
@@ -4462,14 +4255,10 @@
     {
       "action_triggers": [
         "api",
-        "database",
-        "db",
         "endpoint",
         "error",
         "error-handling",
-        "handling",
-        "log",
-        "telemetry"
+        "handling"
       ],
       "applicable_phases": [
         "debug",
@@ -4491,14 +4280,12 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "error",
         "error-handling",
         "handling",
-        "log",
-        "orm",
+        "query",
         "security",
-        "telemetry",
+        "sql",
         "test",
         "testing"
       ],
@@ -4509,7 +4296,10 @@
         "test"
       ],
       "file_patterns": [
+        "*.sql",
         "*_test.*",
+        "*migration*",
+        "*repo*",
         "tests/*"
       ],
       "intent": "Error handling is a part of the overall security of an application",
@@ -4543,11 +4333,9 @@
       "action_triggers": [
         "bench",
         "benchmark",
-        "data-model",
         "eval",
         "harness",
         "optimize",
-        "orm",
         "perf",
         "test",
         "testing"
@@ -4571,10 +4359,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "decimals",
         "evm",
-        "orm",
         "token"
       ],
       "applicable_phases": [
@@ -4594,10 +4380,8 @@
     {
       "action_triggers": [
         "api",
-        "data-model",
         "endpoint",
         "exa",
-        "orm",
         "search",
         "test",
         "testing"
@@ -4642,11 +4426,9 @@
     },
     {
       "action_triggers": [
-        "api",
         "async",
         "auth",
         "concurrency",
-        "endpoint",
         "fastapi",
         "patterns",
         "security",
@@ -4660,8 +4442,6 @@
       "file_patterns": [
         "*.py",
         "*_test.*",
-        "controllers/*",
-        "routes/*",
         "tests/*"
       ],
       "intent": "FastAPI best practices covering project structure, Pydantic v2 schemas, dependency injection, async handlers, authentication, authorization, transactional service layers, and testing with httpx and pytest",
@@ -4680,8 +4460,6 @@
         "audit",
         "auth",
         "concurrency",
-        "database",
-        "db",
         "endpoint",
         "fastapi",
         "security",
@@ -4768,13 +4546,10 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "database",
-        "db",
         "environments",
         "flox",
         "migration",
-        "orm",
         "query",
         "sql"
       ],
@@ -4802,10 +4577,8 @@
         "clean",
         "code",
         "dart",
-        "data-model",
         "flutter",
         "optimize",
-        "orm",
         "perf",
         "refactor",
         "review",
@@ -4828,9 +4601,7 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "forgot",
-        "orm",
         "password",
         "security",
         "test",
@@ -4841,7 +4612,6 @@
         "test"
       ],
       "file_patterns": [
-        "*.go",
         "*_test.*",
         "tests/*"
       ],
@@ -4856,11 +4626,9 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "device",
         "foundation",
-        "models",
-        "orm"
+        "models"
       ],
       "applicable_phases": [
         "implement",
@@ -4917,11 +4685,7 @@
     {
       "action_triggers": [
         "a11y",
-        "data-model",
-        "database",
-        "db",
-        "frontend",
-        "orm"
+        "frontend"
       ],
       "applicable_phases": [
         "implement",
@@ -4939,19 +4703,14 @@
     },
     {
       "action_triggers": [
-        "api",
         "design",
-        "endpoint",
         "frontend"
       ],
       "applicable_phases": [
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "controllers/*",
-        "routes/*"
-      ],
+      "file_patterns": [],
       "intent": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one",
       "micro_rules": [
         "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one"
@@ -4981,10 +4740,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "frontend",
         "optimize",
-        "orm",
         "patterns",
         "perf"
       ],
@@ -5050,9 +4807,7 @@
       "action_triggers": [
         "api",
         "endpoint",
-        "game",
-        "log",
-        "telemetry"
+        "game"
       ],
       "applicable_phases": [
         "implement",
@@ -5074,8 +4829,6 @@
     {
       "action_triggers": [
         "api",
-        "database",
-        "db",
         "endpoint",
         "feel",
         "game"
@@ -5117,11 +4870,9 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "game",
         "optimization",
         "optimize",
-        "orm",
         "perf",
         "performance"
       ],
@@ -5179,9 +4930,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "gateguard",
-        "orm",
         "test",
         "testing"
       ],
@@ -5297,10 +5046,8 @@
       "action_triggers": [
         "audit",
         "github",
-        "log",
         "ops",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "debug",
@@ -5318,18 +5065,14 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "godot",
-        "movement",
-        "orm"
+        "movement"
       ],
       "applicable_phases": [
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Implement 2D kinematic character movement in Godot 4",
       "micro_rules": [
         "Use when scripting a 2D player/enemy that moves and collides: platformer (gravity +",
@@ -5340,18 +5083,14 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "essentials",
-        "godot",
-        "orm"
+        "godot"
       ],
       "applicable_phases": [
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Set up a Godot 4",
       "micro_rules": [
         "Use when starting or fixing a 3D scene: positioning a `Camera3D`, adding lights, setting"
@@ -5368,9 +5107,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Animate in Godot 4",
       "micro_rules": [
         "Use when playing keyframed animations, blending walk/run/idle states, animating a"
@@ -5389,9 +5126,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Play and mix audio in Godot 4",
       "micro_rules": [
         "Use when playing sound effects or music, routing audio to buses (Master/Music/SFX),"
@@ -5408,9 +5143,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Use C#/",
       "micro_rules": [
         "Use when scripting a Godot game in C# (`.cs` + `.csproj`), translating GDScript idioms"
@@ -5427,9 +5160,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Export and build a Godot 4",
       "micro_rules": [
         "Use when producing a shippable build: installing export templates, creating/editing"
@@ -5448,9 +5179,7 @@
         "debug",
         "implement"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Write idiomatic GDScript for Godot 4",
       "micro_rules": [
         "Use when writing or fixing `.gd` files: declaring variables, functions, classes,",
@@ -5474,7 +5203,6 @@
         "test"
       ],
       "file_patterns": [
-        "*.go",
         "*_test.*",
         "tests/*"
       ],
@@ -5498,9 +5226,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Build networked games with Godot 4",
       "micro_rules": [
         "Use when adding networked multiplayer: hosting/joining over ENet, calling RPCs,"
@@ -5520,9 +5246,7 @@
         "debug",
         "implement"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Structure a Godot 4",
       "micro_rules": [
         "Use when structuring `.tscn` scenes, choosing how to break a feature into nodes,",
@@ -5536,9 +5260,7 @@
         "error",
         "error-handling",
         "godot",
-        "log",
         "patterns",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -5549,7 +5271,6 @@
         "test"
       ],
       "file_patterns": [
-        "*.go",
         "*_test.*",
         "tests/*"
       ],
@@ -5564,8 +5285,6 @@
     },
     {
       "action_triggers": [
-        "database",
-        "db",
         "godot",
         "physics"
       ],
@@ -5573,9 +5292,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Use Godot 4",
       "micro_rules": [
         "Use when choosing between body types, setting collision layers/masks so the right"
@@ -5586,17 +5303,13 @@
     {
       "action_triggers": [
         "godot",
-        "log",
-        "resources",
-        "telemetry"
+        "resources"
       ],
       "applicable_phases": [
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Design data-driven Godot 4",
       "micro_rules": [
         "Use when representing items, stats, enemy configs, dialogue lines, or level metadata as"
@@ -5607,9 +5320,7 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
         "godot",
-        "orm",
         "security",
         "shaders"
       ],
@@ -5617,9 +5328,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Write Godot 4",
       "micro_rules": [
         "Use when writing `.gdshader` code or a `ShaderMaterial`: 2D effects (outline, dissolve,"
@@ -5637,9 +5346,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Build event-driven, decoupled Godot 4",
       "micro_rules": [
         "Use when a node needs to tell others \"something happened\" (player died, item picked",
@@ -5659,7 +5366,6 @@
         "test"
       ],
       "file_patterns": [
-        "*.go",
         "*_test.*",
         "tests/*"
       ],
@@ -5681,9 +5387,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Build and edit tile-based 2D levels in Godot 4",
       "micro_rules": [
         "Use when designing 2D levels from a tile grid, configuring a `TileSet` (collision,",
@@ -5695,16 +5399,13 @@
     {
       "action_triggers": [
         "control",
-        "godot",
-        "log",
-        "telemetry"
+        "godot"
       ],
       "applicable_phases": [
         "implement",
         "refactor"
       ],
       "file_patterns": [
-        "*.go",
         "Dockerfile*",
         "compose*.yml"
       ],
@@ -5740,13 +5441,9 @@
       "action_triggers": [
         "bench",
         "benchmark",
-        "data-model",
         "golang",
-        "log",
         "optimize",
-        "orm",
         "perf",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -5771,10 +5468,8 @@
     {
       "action_triggers": [
         "clean",
-        "data-model",
         "google",
         "ops",
-        "orm",
         "refactor",
         "workspace"
       ],
@@ -5782,9 +5477,7 @@
         "plan",
         "review"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Operate across Google Drive, Docs, Sheets, and Slides as one workflow surface for plans, trackers, decks, and shared documents",
       "micro_rules": [
         "User needs to find a doc, sheet, or deck and update it in place",
@@ -5832,9 +5525,9 @@
       "file_patterns": [],
       "intent": "Write growth log entries that extract reusable patterns from completed work — root cause, transferable rule, and a recognizable signal — instead of diary-style event narration, with a 4-8 sentence template and merge-duplicates discipline",
       "micro_rules": [
-        "Next time [similar situation], I will [specific action].",
-        "Signal to recognize: [what observable tells me this pattern is active?]",
-        "Avoid: \"Fixed bug in payment module\" (event, not pattern)"
+        "Avoid: \"Fixed bug in payment module\" (event, not pattern)",
+        "Avoid: Copying the git commit message verbatim (commits describe what changed; logs extract why it matters)",
+        "Avoid: Writing an entry for every commit (only when a pattern emerges)"
       ],
       "name": "growth-log",
       "title": "Growth Log Skill"
@@ -5843,11 +5536,10 @@
       "action_triggers": [
         "api",
         "audit",
-        "data-model",
+        "auth",
         "endpoint",
         "grpc",
         "optimize",
-        "orm",
         "perf",
         "security"
       ],
@@ -5871,9 +5563,7 @@
     {
       "action_triggers": [
         "cdss",
-        "data-model",
         "healthcare",
-        "orm",
         "patterns"
       ],
       "applicable_phases": [
@@ -5917,10 +5607,8 @@
         "eval",
         "harness",
         "healthcare",
-        "log",
         "migration",
         "security",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -5950,13 +5638,11 @@
         "audit",
         "auth",
         "compliance",
-        "data-model",
         "database",
         "endpoint",
         "healthcare",
         "log",
         "migration",
-        "orm",
         "phi",
         "security",
         "telemetry"
@@ -6007,9 +5693,7 @@
         "database",
         "endpoint",
         "hexagonal",
-        "log",
         "migration",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -6019,7 +5703,6 @@
         "test"
       ],
       "file_patterns": [
-        "*.go",
         "*.sql",
         "*_test.*",
         "*migration*",
@@ -6062,10 +5745,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "homelab",
         "network",
-        "orm",
         "readiness"
       ],
       "applicable_phases": [
@@ -6194,10 +5875,8 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "html5",
         "optimize",
-        "orm",
         "perf",
         "security"
       ],
@@ -6217,11 +5896,9 @@
       "action_triggers": [
         "api",
         "audit",
-        "data-model",
         "endpoint",
         "headers",
         "http",
-        "orm",
         "security"
       ],
       "applicable_phases": [
@@ -6278,9 +5955,7 @@
     {
       "action_triggers": [
         "i18n",
-        "log",
-        "sync",
-        "telemetry"
+        "sync"
       ],
       "applicable_phases": [
         "implement",
@@ -6326,10 +6001,8 @@
         "api",
         "audit",
         "auth",
-        "authentication",
         "endpoint",
         "identity",
-        "jwt",
         "patterns",
         "propagation",
         "security"
@@ -6442,10 +6115,8 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "injection",
         "java",
-        "orm",
         "prevention",
         "security"
       ],
@@ -6464,9 +6135,7 @@
     {
       "action_triggers": [
         "input",
-        "log",
-        "systems",
-        "telemetry"
+        "systems"
       ],
       "applicable_phases": [
         "implement",
@@ -6485,9 +6154,7 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
         "input",
-        "orm",
         "query",
         "security",
         "sql",
@@ -6512,11 +6179,9 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
         "direct",
         "insecure",
         "object",
-        "orm",
         "prevention",
         "reference",
         "security"
@@ -6573,9 +6238,7 @@
     {
       "action_triggers": [
         "comms",
-        "data-model",
-        "internal",
-        "orm"
+        "internal"
       ],
       "applicable_phases": [
         "plan",
@@ -6593,9 +6256,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "interview",
-        "orm",
         "test",
         "testing"
       ],
@@ -6680,9 +6341,7 @@
         "endpoint",
         "gen",
         "icon",
-        "ios",
-        "log",
-        "telemetry"
+        "ios"
       ],
       "applicable_phases": [
         "implement",
@@ -6704,9 +6363,7 @@
     {
       "action_triggers": [
         "issue",
-        "log",
-        "review",
-        "telemetry"
+        "review"
       ],
       "applicable_phases": [
         "implement",
@@ -6764,9 +6421,7 @@
     {
       "action_triggers": [
         "baskets",
-        "ito",
-        "log",
-        "telemetry"
+        "ito"
       ],
       "applicable_phases": [
         "plan",
@@ -6862,9 +6517,7 @@
         "auth",
         "endpoint",
         "jaas",
-        "log",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "implement",
@@ -6905,9 +6558,7 @@
       "action_triggers": [
         "audit",
         "java",
-        "log",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "implement",
@@ -6993,13 +6644,9 @@
         "audit",
         "auth",
         "authentication",
-        "data-model",
         "json",
         "jwt",
-        "log",
-        "orm",
         "security",
-        "telemetry",
         "token",
         "web"
       ],
@@ -7034,10 +6681,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "key",
-        "management",
-        "orm"
+        "management"
       ],
       "applicable_phases": [
         "debug",
@@ -7055,10 +6700,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "knowledge",
-        "ops",
-        "orm"
+        "ops"
       ],
       "applicable_phases": [
         "implement",
@@ -7188,8 +6831,6 @@
     {
       "action_triggers": [
         "kotlin",
-        "log",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -7228,8 +6869,9 @@
       "file_patterns": [],
       "intent": "Kubernetes workload patterns, resource management, RBAC, probes, autoscaling, ConfigMap/Secret handling, and kubectl debugging for production-grade deployments",
       "micro_rules": [
-        "name: app",
-        "maxSkew: 1"
+        "Writing Kubernetes manifests (Deployments, Services, Ingress, Jobs)",
+        "Configuring resource requests/limits, liveness/readiness probes",
+        "Setting up RBAC, namespaces, or ServiceAccounts"
       ],
       "name": "kubernetes-patterns",
       "title": "Kubernetes Patterns"
@@ -7285,10 +6927,8 @@
         "data-model",
         "endpoint",
         "laravel",
-        "log",
         "orm",
-        "patterns",
-        "telemetry"
+        "patterns"
       ],
       "applicable_phases": [
         "plan",
@@ -7362,10 +7002,8 @@
       "action_triggers": [
         "api",
         "auth",
-        "data-model",
         "endpoint",
         "laravel",
-        "orm",
         "security",
         "tdd",
         "test",
@@ -7439,8 +7077,6 @@
         "cache",
         "caching",
         "critical",
-        "database",
-        "db",
         "latency",
         "systems"
       ],
@@ -7460,11 +7096,9 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
         "injection",
         "ldap",
         "optimize",
-        "orm",
         "perf",
         "prevention",
         "query",
@@ -7482,9 +7116,8 @@
       ],
       "intent": "The Lightweight Directory Access Protocol (LDAP) allows an application to remotely perform operations such as searching and modifying records in directories",
       "micro_rules": [
-        "( ) . & - _ [ ] ` ~ | @ $ % ^ ? : { } ! '",
-        "( ) \\ NUL",
-        "**Least Privilege**"
+        "**Least Privilege**",
+        "**Allow-List Input Validation**"
       ],
       "name": "ldap-injection-prevention-cheat-sheet",
       "title": "LDAP Injection Prevention Cheat Sheet"
@@ -7510,17 +7143,13 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "database",
         "leanrea",
-        "log",
         "migration",
         "optimize",
-        "orm",
         "perf",
         "query",
-        "sql",
-        "telemetry"
+        "sql"
       ],
       "applicable_phases": [
         "debug",
@@ -7545,11 +7174,9 @@
       "action_triggers": [
         "application",
         "audit",
-        "data-model",
         "legacy",
         "log",
         "management",
-        "orm",
         "security",
         "telemetry"
       ],
@@ -7593,8 +7220,6 @@
     {
       "action_triggers": [
         "api",
-        "database",
-        "db",
         "design",
         "endpoint",
         "glass",
@@ -7622,20 +7247,16 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
         "docs",
         "governance",
         "living",
-        "orm",
         "security"
       ],
       "applicable_phases": [
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Keep a long-lived project's documentation from rotting by assigning existing project docs clear constitution, map, status, and history roles, then wiring the active agent harness to those canonical sources",
       "micro_rules": [
         "The repository has grown past a few modules and its docs are drifting from the code.",
@@ -7648,13 +7269,11 @@
     {
       "action_triggers": [
         "api",
-        "auth",
         "endpoint",
         "injection",
         "llm",
         "prevention",
-        "prompt",
-        "security"
+        "prompt"
       ],
       "applicable_phases": [
         "implement",
@@ -7699,12 +7318,10 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "database",
         "log",
         "logging",
         "migration",
-        "orm",
         "security",
         "telemetry"
       ],
@@ -7729,12 +7346,10 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "error",
         "error-handling",
         "log",
         "logging",
-        "orm",
         "security",
         "telemetry",
         "vocabulary"
@@ -7754,10 +7369,8 @@
     {
       "action_triggers": [
         "exception",
-        "log",
         "logistics",
-        "management",
-        "telemetry"
+        "management"
       ],
       "applicable_phases": [
         "implement",
@@ -7822,8 +7435,6 @@
       "action_triggers": [
         "api",
         "auth",
-        "database",
-        "db",
         "email",
         "endpoint",
         "integration",
@@ -7856,11 +7467,9 @@
     {
       "action_triggers": [
         "better",
-        "data-model",
         "feel",
         "interfaces",
-        "make",
-        "orm"
+        "make"
       ],
       "applicable_phases": [
         "implement",
@@ -7899,12 +7508,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "log",
         "market",
-        "orm",
         "research",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -7928,9 +7533,7 @@
     {
       "action_triggers": [
         "campaign",
-        "data-model",
-        "marketing",
-        "orm"
+        "marketing"
       ],
       "applicable_phases": [
         "plan",
@@ -7949,9 +7552,7 @@
     {
       "action_triggers": [
         "assignment",
-        "log",
-        "mass",
-        "telemetry"
+        "mass"
       ],
       "applicable_phases": [
         "implement",
@@ -8092,8 +7693,6 @@
     },
     {
       "action_triggers": [
-        "database",
-        "db",
         "doc",
         "media",
         "processing"
@@ -8155,13 +7754,11 @@
         "arch",
         "audit",
         "based",
-        "data-model",
         "database",
         "doc",
         "endpoint",
         "microservices",
         "migration",
-        "orm",
         "security"
       ],
       "applicable_phases": [
@@ -8188,9 +7785,7 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
         "microservices",
-        "orm",
         "security"
       ],
       "applicable_phases": [
@@ -8211,9 +7806,7 @@
     {
       "action_triggers": [
         "adoption",
-        "log",
-        "playbook",
-        "telemetry"
+        "playbook"
       ],
       "applicable_phases": [
         "plan",
@@ -8231,9 +7824,7 @@
     },
     {
       "action_triggers": [
-        "log",
         "mle",
-        "telemetry",
         "workflow"
       ],
       "applicable_phases": [
@@ -8256,9 +7847,7 @@
       "action_triggers": [
         "application",
         "audit",
-        "data-model",
         "mobile",
-        "orm",
         "security"
       ],
       "applicable_phases": [
@@ -8284,9 +7873,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "*.go"
-      ],
+      "file_patterns": [],
       "intent": "Establish or maintain a business module's local agent instructions, domain-context links, and interface ownership when implementing a new module or changing its responsibilities",
       "micro_rules": [
         "A mandatory AGENTS/CONTEXT pair for every directory or frontend page.",
@@ -8363,11 +7950,9 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "foundations",
         "motion",
         "optimize",
-        "orm",
         "perf"
       ],
       "applicable_phases": [
@@ -8430,11 +8015,9 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
         "database",
         "migration",
         "multi",
-        "orm",
         "security",
         "tenant"
       ],
@@ -8459,9 +8042,7 @@
         "audit",
         "auth",
         "authentication",
-        "data-model",
         "multifactor",
-        "orm",
         "security"
       ],
       "applicable_phases": [
@@ -8480,10 +8061,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "mybatis",
         "optimize",
-        "orm",
         "patterns",
         "perf",
         "query",
@@ -8509,8 +8088,6 @@
     },
     {
       "action_triggers": [
-        "database",
-        "db",
         "mysql",
         "patterns",
         "query",
@@ -8789,9 +8366,7 @@
       "action_triggers": [
         "container",
         "docker",
-        "log",
         "nodejs",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -8858,7 +8433,6 @@
         "audit",
         "auth",
         "database",
-        "db",
         "migration",
         "nosql",
         "query",
@@ -8890,10 +8464,8 @@
         "api",
         "audit",
         "endpoint",
-        "log",
         "npm",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "implement",
@@ -8913,11 +8485,9 @@
     {
       "action_triggers": [
         "api",
-        "data-model",
         "document",
         "endpoint",
         "nutrient",
-        "orm",
         "processing"
       ],
       "applicable_phases": [
@@ -8939,12 +8509,8 @@
     },
     {
       "action_triggers": [
-        "async",
-        "concurrency",
-        "data-model",
         "nuxt4",
         "optimize",
-        "orm",
         "patterns",
         "perf"
       ],
@@ -8970,15 +8536,11 @@
         "api",
         "audit",
         "auth",
-        "data-model",
         "endpoint",
-        "log",
         "oauth2",
         "optimize",
-        "orm",
         "perf",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "plan",
@@ -8998,14 +8560,12 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "error",
         "error-handling",
         "instrumentation",
         "log",
         "observability",
         "optimize",
-        "orm",
         "perf",
         "telemetry"
       ],
@@ -9246,12 +8806,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "investigation",
-        "log",
-        "orm",
         "osint",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -9297,8 +8853,6 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
-        "orm",
         "passkey",
         "security"
       ],
@@ -9317,11 +8871,9 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
         "database",
         "migration",
         "optimize",
-        "orm",
         "password",
         "perf",
         "security",
@@ -9376,8 +8928,6 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "orm",
         "pdf"
       ],
       "applicable_phases": [
@@ -9394,10 +8944,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "optimization",
         "optimize",
-        "orm",
         "perf",
         "performance"
       ],
@@ -9437,12 +8985,9 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "database",
-        "db",
         "migration",
         "optimize",
-        "orm",
         "perf",
         "perl",
         "query",
@@ -9469,9 +9014,7 @@
     },
     {
       "action_triggers": [
-        "log",
         "perl",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -9497,8 +9040,6 @@
     {
       "action_triggers": [
         "arcade",
-        "data-model",
-        "orm",
         "phaser",
         "physics"
       ],
@@ -9537,12 +9078,8 @@
       "action_triggers": [
         "audit",
         "configuration",
-        "data-model",
-        "log",
-        "orm",
         "php",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "implement",
@@ -9579,8 +9116,6 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
-        "orm",
         "pinning",
         "security"
       ],
@@ -9626,8 +9161,6 @@
     {
       "action_triggers": [
         "canvas",
-        "database",
-        "db",
         "plan"
       ],
       "applicable_phases": [
@@ -9646,12 +9179,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "log",
         "orchestrate",
-        "orm",
-        "plan",
-        "telemetry"
+        "plan"
       ],
       "applicable_phases": [
         "plan",
@@ -9671,13 +9200,9 @@
       "action_triggers": [
         "code",
         "container",
-        "data-model",
         "docker",
-        "log",
-        "orm",
         "plankton",
-        "quality",
-        "telemetry"
+        "quality"
       ],
       "applicable_phases": [
         "plan",
@@ -9719,10 +9244,8 @@
     {
       "action_triggers": [
         "container",
-        "data-model",
         "docker",
         "factory",
-        "orm",
         "platform"
       ],
       "applicable_phases": [
@@ -9744,8 +9267,6 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "orm",
         "platformer"
       ],
       "applicable_phases": [
@@ -9764,8 +9285,6 @@
     {
       "action_triggers": [
         "cryptography",
-        "data-model",
-        "orm",
         "post",
         "quantum",
         "test",
@@ -9887,12 +9406,10 @@
         "data-model",
         "database",
         "db",
-        "log",
         "migration",
         "orm",
         "patterns",
-        "prisma",
-        "telemetry"
+        "prisma"
       ],
       "applicable_phases": [
         "debug",
@@ -10003,10 +9520,6 @@
     },
     {
       "action_triggers": [
-        "api",
-        "data-model",
-        "endpoint",
-        "orm",
         "production",
         "scheduling"
       ],
@@ -10014,10 +9527,7 @@
         "implement",
         "refactor"
       ],
-      "file_patterns": [
-        "controllers/*",
-        "routes/*"
-      ],
+      "file_patterns": [],
       "intent": "Codified expertise for production scheduling, job sequencing, line balancing, changeover optimization, and bottleneck resolution in discrete and batch manufacturing",
       "micro_rules": [
         "Production orders compete for constrained work centers",
@@ -10030,10 +9540,8 @@
     {
       "action_triggers": [
         "flow",
-        "log",
         "ops",
-        "project",
-        "telemetry"
+        "project"
       ],
       "applicable_phases": [
         "implement",
@@ -10075,12 +9583,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "database",
-        "db",
         "optimize",
         "optimizer",
-        "orm",
         "perf",
         "prompt"
       ],
@@ -10118,18 +9622,26 @@
     },
     {
       "action_triggers": [
+        "api",
         "audit",
-        "auth",
+        "endpoint",
         "pollution",
         "prevention",
         "prototype",
-        "security"
+        "security",
+        "test",
+        "testing"
       ],
       "applicable_phases": [
-        "implement",
-        "refactor"
+        "review",
+        "test"
       ],
-      "file_patterns": [],
+      "file_patterns": [
+        "*_test.*",
+        "controllers/*",
+        "routes/*",
+        "tests/*"
+      ],
       "intent": "Prototype Pollution is a critical vulnerability that can allow attackers to manipulate an application's JavaScript objects and properties, leading to serious security issues such as unauthorized access to data, privilege escalation, and even remote code execution",
       "micro_rules": [
         "Prototype Pollution is a critical vulnerability that can allow attackers to manipulate an application's JavaScript objects and properties, leading to serious security issues such as unauthorized access to data, privilege escalation, and even remote code execution"
@@ -10139,9 +9651,7 @@
     },
     {
       "action_triggers": [
-        "log",
-        "puzzle",
-        "telemetry"
+        "puzzle"
       ],
       "applicable_phases": [
         "implement",
@@ -10197,9 +9707,7 @@
     },
     {
       "action_triggers": [
-        "log",
         "python",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -10244,10 +9752,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "nonconformance",
         "optimize",
-        "orm",
         "perf",
         "quality",
         "test",
@@ -10329,11 +9835,9 @@
         "async",
         "audit",
         "concurrency",
-        "log",
         "quarkus",
         "security",
         "tdd",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -10435,9 +9939,7 @@
     {
       "action_triggers": [
         "api",
-        "data-model",
         "endpoint",
-        "orm",
         "patterns",
         "rails"
       ],
@@ -10520,11 +10022,9 @@
         "api",
         "cache",
         "caching",
-        "data-model",
         "endpoint",
         "native",
         "optimize",
-        "orm",
         "patterns",
         "perf",
         "react"
@@ -10550,10 +10050,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "error",
         "error-handling",
-        "orm",
         "patterns",
         "react"
       ],
@@ -10579,10 +10077,8 @@
     {
       "action_triggers": [
         "api",
-        "data-model",
         "endpoint",
         "optimize",
-        "orm",
         "perf",
         "performance",
         "react"
@@ -10721,9 +10217,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "llm",
-        "orm",
         "regex",
         "structured",
         "text"
@@ -10762,9 +10256,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "optimize",
-        "orm",
         "perf",
         "repo",
         "scan"
@@ -10785,9 +10277,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "ops",
-        "orm",
         "research",
         "test",
         "testing"
@@ -10812,9 +10302,7 @@
     {
       "action_triggers": [
         "assessment",
-        "log",
-        "rest",
-        "telemetry"
+        "rest"
       ],
       "applicable_phases": [
         "implement",
@@ -10834,10 +10322,8 @@
         "audit",
         "cache",
         "caching",
-        "data-model",
         "endpoint",
         "optimize",
-        "orm",
         "perf",
         "rest",
         "security"
@@ -10860,14 +10346,10 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
-        "log",
         "logistics",
-        "orm",
         "returns",
         "reverse",
-        "security",
-        "telemetry"
+        "security"
       ],
       "applicable_phases": [
         "debug",
@@ -10906,8 +10388,6 @@
     },
     {
       "action_triggers": [
-        "async",
-        "concurrency",
         "datastores",
         "roblox"
       ],
@@ -11080,11 +10560,9 @@
     },
     {
       "action_triggers": [
-        "log",
         "query",
         "roundhouse",
         "sql",
-        "telemetry",
         "x402"
       ],
       "applicable_phases": [
@@ -11107,11 +10585,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "log",
-        "orm",
-        "rpg",
-        "telemetry"
+        "rpg"
       ],
       "applicable_phases": [
         "implement",
@@ -11129,15 +10603,23 @@
     {
       "action_triggers": [
         "audit",
+        "data-model",
+        "orm",
+        "query",
         "rails",
         "ruby",
-        "security"
+        "security",
+        "sql"
       ],
       "applicable_phases": [
         "implement",
         "refactor"
       ],
-      "file_patterns": [],
+      "file_patterns": [
+        "*.sql",
+        "*migration*",
+        "*repo*"
+      ],
       "intent": "This *Cheatsheet* intends to provide quick basic Ruby on Rails security tips for developers",
       "micro_rules": [
         "This *Cheatsheet* intends to provide quick basic Ruby on Rails security tips for developers"
@@ -11166,11 +10648,9 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "error",
         "error-handling",
         "optimize",
-        "orm",
         "patterns",
         "perf",
         "rust"
@@ -11197,13 +10677,9 @@
         "bench",
         "benchmark",
         "concurrency",
-        "data-model",
-        "log",
         "optimize",
-        "orm",
         "perf",
         "rust",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -11252,8 +10728,6 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
-        "orm",
         "saml",
         "security"
       ],
@@ -11273,8 +10747,6 @@
     },
     {
       "action_triggers": [
-        "database",
-        "db",
         "migrate",
         "next",
         "sandbox"
@@ -11295,8 +10767,6 @@
     },
     {
       "action_triggers": [
-        "database",
-        "db",
         "next",
         "sandbox"
       ],
@@ -11314,8 +10784,6 @@
     },
     {
       "action_triggers": [
-        "database",
-        "db",
         "sandbox",
         "stable"
       ],
@@ -11361,8 +10829,6 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "orm",
         "save",
         "systems"
       ],
@@ -11478,12 +10944,10 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "database",
         "gget",
         "log",
         "migration",
-        "orm",
         "pkg",
         "scientific",
         "telemetry"
@@ -11554,13 +11018,9 @@
     },
     {
       "action_triggers": [
-        "database",
-        "db",
         "evaluation",
-        "log",
         "scholar",
         "scientific",
-        "telemetry",
         "thinking"
       ],
       "applicable_phases": [
@@ -11601,11 +11061,9 @@
         "api",
         "database",
         "endpoint",
-        "log",
         "management",
         "migration",
-        "secrets",
-        "telemetry"
+        "secrets"
       ],
       "applicable_phases": [
         "implement",
@@ -11628,10 +11086,8 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "model",
         "ops",
-        "orm",
         "secure",
         "security"
       ],
@@ -11652,10 +11108,8 @@
         "application",
         "audit",
         "auth",
-        "data-model",
         "development",
         "optimize",
-        "orm",
         "perf",
         "secure",
         "security"
@@ -11677,9 +11131,7 @@
         "architecture",
         "audit",
         "cloud",
-        "data-model",
         "optimize",
-        "orm",
         "perf",
         "secure",
         "security"
@@ -11701,11 +11153,9 @@
         "audit",
         "auth",
         "code",
-        "log",
         "review",
         "secure",
         "security",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -11730,12 +11180,16 @@
       "action_triggers": [
         "audit",
         "coding",
+        "error",
+        "error-handling",
         "secure",
         "security",
         "test",
         "testing"
       ],
       "applicable_phases": [
+        "debug",
+        "implement",
         "review",
         "test"
       ],
@@ -11775,8 +11229,6 @@
         "audit",
         "auth",
         "cascading",
-        "data-model",
-        "orm",
         "securing",
         "security",
         "sheets",
@@ -11912,23 +11364,16 @@
     },
     {
       "action_triggers": [
-        "api",
         "audit",
         "auth",
-        "endpoint",
-        "log",
         "security",
-        "telemetry",
         "terminology"
       ],
       "applicable_phases": [
         "plan",
         "review"
       ],
-      "file_patterns": [
-        "controllers/*",
-        "routes/*"
-      ],
+      "file_patterns": [],
       "intent": "This cheat sheet provides clear definitions and distinctions for security terminology that is often confused, even by experienced developers",
       "micro_rules": [
         "This cheat sheet provides clear definitions and distinctions for security terminology that is often confused, even by experienced developers"
@@ -11957,12 +11402,8 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
-        "database",
-        "db",
         "document",
         "media",
-        "orm",
         "rendering",
         "security",
         "server",
@@ -11983,18 +11424,14 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "forgery",
-        "log",
         "optimize",
-        "orm",
         "perf",
         "prevention",
         "request",
         "security",
         "server",
-        "side",
-        "telemetry"
+        "side"
       ],
       "applicable_phases": [
         "implement",
@@ -12037,10 +11474,8 @@
       "action_triggers": [
         "api",
         "audit",
-        "data-model",
         "endpoint",
         "faas",
-        "orm",
         "security",
         "serverless"
       ],
@@ -12081,9 +11516,7 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
         "management",
-        "orm",
         "security",
         "session"
       ],
@@ -12144,12 +11577,8 @@
     {
       "action_triggers": [
         "api",
-        "data-model",
-        "database",
-        "db",
         "distribution",
         "endpoint",
-        "orm",
         "short",
         "video"
       ],
@@ -12194,9 +11623,7 @@
         "bench",
         "benchmark",
         "creator",
-        "data-model",
         "optimize",
-        "orm",
         "perf",
         "skill",
         "test",
@@ -12239,9 +11666,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "optimize",
-        "orm",
         "perf",
         "scout",
         "skill"
@@ -12317,8 +11742,6 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "orm",
         "publisher",
         "social"
       ],
@@ -12339,17 +11762,12 @@
     {
       "action_triggers": [
         "audit",
-        "auth",
         "cache",
         "caching",
         "chain",
-        "data-model",
-        "log",
-        "orm",
         "security",
         "software",
-        "supply",
-        "telemetry"
+        "supply"
       ],
       "applicable_phases": [
         "implement",
@@ -12366,14 +11784,10 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
         "development",
         "driven",
-        "log",
-        "orm",
         "security",
-        "source",
-        "telemetry"
+        "source"
       ],
       "applicable_phases": [
         "implement",
@@ -12463,11 +11877,9 @@
     {
       "action_triggers": [
         "audit",
-        "log",
         "security",
         "springboot",
         "tdd",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -12525,11 +11937,9 @@
         "api",
         "endpoint",
         "injection",
-        "log",
         "prevention",
         "query",
-        "sql",
-        "telemetry"
+        "sql"
       ],
       "applicable_phases": [
         "implement",
@@ -12608,9 +12018,7 @@
     {
       "action_triggers": [
         "compact",
-        "log",
         "strategic",
-        "telemetry",
         "test",
         "testing"
       ],
@@ -12697,10 +12105,8 @@
     {
       "action_triggers": [
         "concurrency",
-        "data-model",
         "error",
         "error-handling",
-        "orm",
         "swift"
       ],
       "applicable_phases": [
@@ -12754,9 +12160,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "optimize",
-        "orm",
         "patterns",
         "perf",
         "swiftui"
@@ -12795,10 +12199,6 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "database",
-        "db",
-        "orm",
         "taste"
       ],
       "applicable_phases": [
@@ -12942,8 +12342,6 @@
     },
     {
       "action_triggers": [
-        "database",
-        "db",
         "opener",
         "terminal"
       ],
@@ -12989,10 +12387,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "error",
         "error-handling",
-        "orm",
         "patterns",
         "terraform"
       ],
@@ -13079,15 +12475,11 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "database",
         "javascript",
-        "log",
         "management",
         "migration",
-        "orm",
         "party",
-        "telemetry",
         "third"
       ],
       "applicable_phases": [
@@ -13108,14 +12500,10 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "gateway",
         "integration",
-        "log",
-        "orm",
         "party",
         "payment",
-        "telemetry",
         "third"
       ],
       "applicable_phases": [
@@ -13133,10 +12521,8 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "modeling",
         "optimize",
-        "orm",
         "perf",
         "security",
         "threat"
@@ -13212,11 +12598,9 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "database",
         "migration",
         "optimize",
-        "orm",
         "patterns",
         "perf",
         "test",
@@ -13312,8 +12696,6 @@
         "audit",
         "cost",
         "ecc",
-        "log",
-        "telemetry",
         "tools"
       ],
       "applicable_phases": [
@@ -13351,9 +12733,7 @@
       "action_triggers": [
         "auth",
         "authorization",
-        "data-model",
         "optimize",
-        "orm",
         "perf",
         "security",
         "test",
@@ -13399,9 +12779,7 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
         "layer",
-        "orm",
         "security",
         "transport"
       ],
@@ -13420,12 +12798,8 @@
     {
       "action_triggers": [
         "api",
-        "data-model",
         "endpoint",
-        "log",
-        "orm",
         "spin",
-        "telemetry",
         "turnstile"
       ],
       "applicable_phases": [
@@ -13480,8 +12854,6 @@
     {
       "action_triggers": [
         "canvas",
-        "database",
-        "db",
         "test",
         "testing"
       ],
@@ -13545,12 +12917,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "log",
         "max",
-        "orm",
-        "pro",
-        "telemetry"
+        "pro"
       ],
       "applicable_phases": [
         "plan",
@@ -13591,9 +12959,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "memory",
-        "orm",
         "unified"
       ],
       "applicable_phases": [
@@ -13612,10 +12978,8 @@
     },
     {
       "action_triggers": [
-        "log",
         "notifications",
         "ops",
-        "telemetry",
         "unified"
       ],
       "applicable_phases": [
@@ -13653,8 +13017,6 @@
     {
       "action_triggers": [
         "build",
-        "data-model",
-        "orm",
         "pipeline",
         "unity"
       ],
@@ -13731,8 +13093,6 @@
     },
     {
       "action_triggers": [
-        "database",
-        "db",
         "physics",
         "unity"
       ],
@@ -13882,8 +13242,6 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "orm",
         "packaging",
         "test",
         "testing",
@@ -13907,9 +13265,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "forwards",
-        "orm",
         "redirects",
         "unvalidated"
       ],
@@ -13928,8 +13284,6 @@
     {
       "action_triggers": [
         "auth",
-        "data-model",
-        "orm",
         "privacy",
         "protection",
         "security",
@@ -14016,11 +13370,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "editing",
-        "log",
-        "orm",
-        "telemetry",
         "video"
       ],
       "applicable_phases": [
@@ -14039,8 +13389,6 @@
     },
     {
       "action_triggers": [
-        "database",
-        "db",
         "videodb"
       ],
       "applicable_phases": [
@@ -14058,8 +13406,6 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
-        "orm",
         "patching",
         "security",
         "test",
@@ -14083,9 +13429,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "doc",
-        "orm",
         "translate",
         "visa"
       ],
@@ -14109,9 +13453,7 @@
     },
     {
       "action_triggers": [
-        "log",
         "novel",
-        "telemetry",
         "visual"
       ],
       "applicable_phases": [
@@ -14160,10 +13502,8 @@
       "action_triggers": [
         "api",
         "audit",
-        "data-model",
         "endpoint",
         "optimize",
-        "orm",
         "patterns",
         "perf",
         "security",
@@ -14223,13 +13563,9 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "dependency",
-        "log",
         "management",
-        "orm",
         "security",
-        "telemetry",
         "vulnerable"
       ],
       "applicable_phases": [
@@ -14248,8 +13584,6 @@
       "action_triggers": [
         "artifacts",
         "builder",
-        "log",
-        "telemetry",
         "web"
       ],
       "applicable_phases": [
@@ -14270,9 +13604,7 @@
         "auth",
         "cache",
         "caching",
-        "data-model",
         "optimize",
-        "orm",
         "perf",
         "security",
         "web"
@@ -14292,12 +13624,8 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "frontend",
-        "log",
-        "orm",
         "security",
-        "telemetry",
         "web"
       ],
       "applicable_phases": [
@@ -14314,9 +13642,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "optimize",
-        "orm",
         "perf",
         "web"
       ],
@@ -14338,10 +13664,8 @@
       "action_triggers": [
         "api",
         "auditor",
-        "data-model",
         "endpoint",
         "optimize",
-        "orm",
         "perf",
         "performance",
         "web"
@@ -14392,8 +13716,6 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
-        "orm",
         "security",
         "service",
         "web"
@@ -14466,8 +13788,6 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
-        "orm",
         "query",
         "security",
         "sql",
@@ -14491,10 +13811,8 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "desktop",
         "e2e",
-        "orm",
         "test",
         "testing",
         "windows"
@@ -14558,8 +13876,6 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "orm",
         "profiling",
         "workers"
       ],
@@ -14577,9 +13893,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "modes",
-        "orm",
         "test",
         "testing",
         "workflow"
@@ -14606,10 +13920,8 @@
       "action_triggers": [
         "audit",
         "auth",
-        "data-model",
         "federation",
         "identity",
-        "orm",
         "security",
         "test",
         "testing",
@@ -14671,9 +13983,7 @@
       "action_triggers": [
         "api",
         "auth",
-        "data-model",
         "endpoint",
-        "orm",
         "security"
       ],
       "applicable_phases": [
@@ -14697,11 +14007,9 @@
       "action_triggers": [
         "api",
         "clean",
-        "data-model",
         "database",
         "endpoint",
         "migration",
-        "orm",
         "refactor",
         "xlsx"
       ],
@@ -14752,11 +14060,9 @@
     {
       "action_triggers": [
         "audit",
-        "data-model",
         "error",
         "error-handling",
         "optimize",
-        "orm",
         "perf",
         "security",
         "xml"
@@ -14776,11 +14082,11 @@
     {
       "action_triggers": [
         "api",
+        "auth",
         "endpoint",
         "injection",
-        "log",
         "prevention",
-        "telemetry",
+        "security",
         "xpath"
       ],
       "applicable_phases": [
@@ -14800,11 +14106,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
-        "leaks",
-        "log",
-        "orm",
-        "telemetry"
+        "leaks"
       ],
       "applicable_phases": [
         "implement",
@@ -14851,9 +14153,7 @@
     },
     {
       "action_triggers": [
-        "data-model",
         "localization",
-        "orm",
         "test",
         "testing",
         "yoruba"
@@ -14881,10 +14181,8 @@
         "audit",
         "auth",
         "database",
-        "log",
         "migration",
         "security",
-        "telemetry",
         "trust",
         "zero"
       ],

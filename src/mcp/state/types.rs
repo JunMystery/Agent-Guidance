@@ -197,6 +197,7 @@ impl ServerState {
         }
     }
 
+    #[cfg(test)]
     pub fn drain_deferred_authorized_paths(&mut self) -> Vec<String> {
         std::mem::take(&mut self.deferred_authorized_paths)
     }
@@ -226,7 +227,7 @@ impl ServerState {
     pub fn record_modified_file(&mut self, rel_path: &str) {
         let clean = rel_path
             .trim()
-            .trim_start_matches(|c| c == '/' || c == '\\')
+            .trim_start_matches(['/', '\\'])
             .replace('\\', "/");
         if !clean.is_empty() {
             self.ast_cache.invalidate_file(&clean);

@@ -216,3 +216,25 @@ fn test_role_classification() {
     assert_eq!(classify_file_role("src/services/order.rs", AstLanguage::Rust), FileRole::ServiceOrLogic);
     assert_eq!(classify_file_role("src/context/scanner.rs", AstLanguage::Rust), FileRole::Standard);
 }
+
+#[test]
+fn test_ml_section_parses_in_agent_guidance_toml() {
+    let dir = unique_temp_dir("ml_cfg");
+    std::fs::write(
+        dir.join(".agent-guidance.toml"),
+        r#"
+[ml]
+code_embedding_repo = "nijaru/jina-code-int8"
+code_embedding_pooling = "mean"
+code_embedding_prefix = false
+code_embedding_max_length = 1024
+"#,
+    )
+    .unwrap();
+    let cfg = super::config::load_project_config(&dir);
+    assert_eq!(cfg.ml.code_embedding_repo.as_deref(), Some("nijaru/jina-code-int8"));
+    assert_eq!(cfg.ml.code_embedding_pooling.as_deref(), Some("mean"));
+    assert_eq!(cfg.ml.code_embedding_prefix, Some(false));
+    assert_eq!(cfg.ml.code_embedding_max_length, Some(1024));
+    let _ = std::fs::remove_dir_all(&dir);
+}

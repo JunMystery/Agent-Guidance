@@ -41,7 +41,7 @@ pub fn handle_health(state: &WorkerState) -> HealthResponse {
         status: "ok".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         uptime_secs: state.start_time.elapsed().as_secs(),
-        engine: "Candle BERT / In-Memory AGV1".to_string(),
+        engine: "ONNX Int8 / Candle BERT / In-Memory AGV1".to_string(),
         backend: "Rust Native ThreadPool".to_string(),
         total_skills,
         total_sections,
@@ -128,6 +128,7 @@ pub fn handle_search(state: &WorkerState, req: SearchRequest) -> Result<SearchRe
     // Stage 2: Batched Cross-Encoder Reranking (normalized via sigmoid to match cosine range)
     if !candidate_items.is_empty()
         && let Ok(ce) = crate::ml::cross_encoder::cached_cross_encoder()
+        && (ce.is_multilingual() || !crate::ml::llm_selector::query_contains_non_ascii_alpha(&req.query))
     {
         let excerpts: Vec<&str> = candidate_items.iter().map(|c| c.excerpt.as_str()).collect();
         if let Ok(logits) = ce.score_batch(&req.query, &excerpts) {

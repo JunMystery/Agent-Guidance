@@ -10,7 +10,7 @@ Agent Guidance MCP is a **100% Native Rust 2024 Edition** MCP server that gives 
 
 ## Rust Module Map
 
-The codebase follows Clean Architecture, domain/feature cohesion, focused functions (`<= 60 LOC`), and a **300 LOC soft file-size guideline**:
+The codebase follows domain/feature cohesion, focused functions (`<= 52 LOC` calibrated baseline), and **project-adaptive soft cohesion limits** calibrated from `.agent-context/code_graph.db` (`src/context/quality/`):
 
 ```
 src/
@@ -56,6 +56,7 @@ src/
 │   ├── federation/    # Monorepo workspace auto-discovery (Cargo, npm/pnpm, Go) & cross-repo graph traversal
 │   ├── healing/       # Architecture Healing Sentinel (circular dependency DFS & dead/orphan symbol scanner)
 │   ├── distributed/   # Verified GraphRAG snapshot packaging (.agpack with SHA256 & quick_check)
+│   ├── quality/       # Empirical quality calibration (P80/P85), .agent-guidance.toml parser & repo topology hints
 │   ├── search/        # Search precision engine (RRF hybrid FTS5/Vector fusion, Dynamic IDF & Intent Gating)
 │   └── multi_project.rs# Multi-project cross-referencing and read-only secondary db inspection
 ├── dashboard/         # Embedded Web Dashboard Server & REST API
@@ -80,9 +81,9 @@ src/
 │   ├── db/            # SQLite usage.db telemetry logging & daily aggregations
 │   └── mod.rs
 ├── ml/                # Machine Learning & Vector Search Engine
-│   ├── embeddings/    # Candle BERT (multilingual-e5-small) + local warmup cache (~/.agent-guidance/passage_vectors.bin)
+│   ├── embeddings/    # ONNX Int8 / Candle BERT (snowflake-arctic-embed-s), optional code_model.rs & local cache (~/.agent-guidance/passage_vectors.bin)
 │   ├── worker/        # Remote ML worker HTTP daemon (vectors.bin, AGENT_GUIDANCE_API_KEY, non-loopback key enforcement, 1 MB body cap)
-│   ├── cross_encoder.rs# MiniLM cross-encoder reranker (512-token truncation, pair encoding)
+│   ├── cross_encoder/ # MiniLM cross-encoder reranker (Int8 ONNX primary + Candle BERT fallback, 512-token truncation, non-ASCII safety guard)
 │   └── mod.rs
 └── optimizer/         # Token Optimization Engine
     ├── compressor.rs  # Language-aware token compressor & whitespace stripper
@@ -200,9 +201,10 @@ daemon start / connection opened
 
 | Component | Model | Size | Init Time |
 |---|---|---|---|
-| Embedding | `intfloat/multilingual-e5-small` (384-dim) | 118MB | ~560ms (background) |
-| Cross-encoder | `cross-encoder/ms-marco-MiniLM-L-6-v2` | 80MB | ~70ms (background) |
-| Precomputed Cache | 629 skill passage vectors | — | ~0.1ms (instant) |
+| Embedding (Skills + Default Code) | `Snowflake/snowflake-arctic-embed-s` (384-dim, CLS pooling) | 34MB (Int8 ONNX) | ~120ms (background) |
+| Cross-encoder Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` (non-ASCII guard) | 23MB (Int8 ONNX) | ~40ms (background) |
+| Code Embedding *(Optional `[ml]`)* | Configurable ONNX model (e.g. `nijaru/jina-code-int8`) | ~154MB (Int8 ONNX) | Lazy per-project cache |
+| Precomputed Cache | 629 skill passage vectors | ~966KB (embedded) | ~0.1ms (instant) |
 
 ### Cached Passage Embeddings (`PASSAGE_CACHE` & `GPU_SKILL_MATRIX`)
 
@@ -210,42 +212,39 @@ daemon start / connection opened
 pub static PASSAGE_CACHE: OnceLock<RwLock<Vec<PassageCache>>> = OnceLock::new();
 ```
 
-- Embedded and workspace-local skill passage vectors (`intfloat/multilingual-e5-small`) are cached up to `MAX_PASSAGE_CACHE_ENTRIES = 4` (retaining full catalogs `>= 128` skills), protecting `GPU_SKILL_MATRIX` from small candidate-slice overwrites, and persisted locally at `~/.agent-guidance/passage_vectors.bin`
-- Shared across all daemon connections via module-level `OnceLock`
-- Stage 1 (`hybrid_vector_search_with_context`) passes its computed `query_vec` and candidate vectors directly into Stage 1.5 GraphRAG gating with zero duplicate embedding
+- Embedded and workspace-local skill passage vectors (`Snowflake/snowflake-arctic-embed-s`) are cached up to `MAX_PASSAGE_CACHE_ENTRIES = 4` (retaining full catalogs `>= 128` skills), protecting `GPU_SKILL_MATRIX` from small candidate-slice overwrites, and persisted locally at `~/.agent-guidance/passage_vectors.bin` with `model` ID validation (stale E5 caches invalidate automatically).
+- Main AI Agents pass `task` and `query` parameters in concise English (instructed via MCP schemas and `AGENTS.md`/`GEMINI.md`/`task_pipeline` rules) while keeping user replies and `ask_question` labels in the user's language, maximizing English 57 MB Int8 model precision without blocking non-English workflows.
+- Stage 1 (`hybrid_vector_search_with_context`) passes its computed `query_vec` and candidate vectors directly into Stage 1.5 GraphRAG gating with zero duplicate embedding.
 
-### Hybrid Vector Search & Batched Cross-Encoder
+### Hybrid Vector Search & Int8 ONNX Cross-Encoder
 
 ```
-task_pipeline(query)
-  ├─ embed query once: "query: ..." → q_vec (384-dim)
+task_pipeline(task_en)
+  ├─ embed query once (CLS pooling): "Represent this sentence ...: ..." → q_vec (384-dim)
   ├─ score against GPU_SKILL_MATRIX / cached_passage[i] + lexical boosts
   ├─ Stage 1.5 GraphRAG gate (reuses Stage 1 q_vec + candidate vectors)
-  └─ Stage 2 CrossEncoder::score_batch() on resolve_optimal_device() → LLMSelector::rerank()
+  └─ Stage 2 CrossEncoder::score_batch() [Int8 ONNX primary → Candle fallback; bypassed if English-only + non-ASCII] → LLMSelector::rerank()
 ```
 
-### Cross-Encoder Reranker
+### Cross-Encoder Reranker (`src/ml/cross_encoder/`)
 
-Second-stage re-ranking using a single-output regression cross-encoder (`src/ml/cross_encoder.rs`):
+Second-stage re-ranking using `cross-encoder/ms-marco-MiniLM-L-6-v2` (23 MB Int8 ONNX primary engine with dynamic `token_type_ids` detection + pure-Rust Candle BERT FP32 fallback, or custom multilingual/BGE reranker via `AGENT_GUIDANCE_RERANKER_ONNX_PATH`):
 
-```rust
-pub(crate) struct CrossEncoder {
-    model: BertModel,          // MiniLM-L-6 backbone on resolve_optimal_device()
-    classifier: Linear,        // [1, 384] single-output head (not 2-class)
-}
-```
+- Input encoding: native tokenizer batched sentence-pair encoding (`score_batch`) with padding (`pad_token_id` detected from tokenizer) and mandatory 512-token truncation (`max_length: 512`)
+- Scores: supports `[B, 1]`, `[B]`, and `[B, 2]` logit outputs normalized via sigmoid alongside `SkillItem::to_search_passage()`
+- Safety & Fallback: skips English-only cross-encoders cleanly on non-ASCII queries; falls back to keyword-frequency ranking if unavailable
 
-- Input encoding: native tokenizer batched sentence-pair encoding (`score_batch`) with padding and mandatory 512-token truncation (`max_length: 512`)
-- Scores: relevance logits from `narrow(1, 0, 1)`; normalized via sigmoid alongside `SkillItem::to_search_passage()` in the Remote ML Worker
-- Fallback: keyword-frequency ranking if cross-encoder fails
-
-### `--setup` Pre-download
+### `--setup` & `--download-models` Pre-download
 
 ```bash
-agent-guidance --setup
+agent-guidance --setup   # or --download-models (skips IDE config edits)
   ├─ Configure MCP clients in IDE configs
   └─ download_models()
-      ├─ hf_hub: intfloat/multilingual-e5-small → ~/.cache/huggingface/
+      ├─ hf_hub: Snowflake/snowflake-arctic-embed-s (onnx/model_int8.onnx ~34MB)
+      ├─ hf_hub: cross-encoder/ms-marco-MiniLM-L-6-v2 (onnx/model_quint8_avx2.onnx / arm64 ~23MB)
+      ├─ [only if compatible ORT v1.22+ dylib absent (`ORT_DYLIB_PATH`, `<exe_dir>`, `~/.agent-guidance/lib/`, ignoring Windows inbox v1.17) or `AGENT_GUIDANCE_DOWNLOAD_FP32=1`] → FP32 model.safetensors (~224MB total)
+      └─ [optional AGENT_GUIDANCE_CODE_EMBEDDING_REPO] → quantized code ONNX weights
+```
       └─ hf_hub: cross-encoder/ms-marco-MiniLM-L-6-v2 → ~/.cache/huggingface/
 ```
 
@@ -429,6 +428,7 @@ agent-guidance --setup
 | `--retention-days <N>` | Retention window in days for detail logs (default: 7, clamped to >= 1) |
 | `--reindex` | Reindex code graph and update GraphRAG communities for project |
 | `--reindex-skills` | Precompute and build rich semantic vector index for all skills |
+| `--download-models` | Download lightweight Int8 ONNX ML models without modifying IDE configs |
 | `--build-manifest` | Build semantic skill index manifest without embedding computation |
 | `--session-start`, `--re-gate` | Pass priority gate and initialize session (for hooks) |
 | `--daemon`, `--force-daemon` | Start as background shared daemon (skip auto-detect) |

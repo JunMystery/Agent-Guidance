@@ -11,7 +11,7 @@ use tokenizers::Tokenizer;
 use tracing::info;
 
 use super::device::resolve_optimal_device;
-use super::model::resolve_repo_paths;
+use super::model::{PromptStyle, format_embedding_input, resolve_repo_paths};
 
 pub struct CandleBertInner {
     pub model: BertModel,
@@ -19,9 +19,24 @@ pub struct CandleBertInner {
     pub device: Device,
 }
 
+fn load_bert_model_on_device(
+    weights_filename: &std::path::Path,
+    config: &Config,
+    device: &Device,
+) -> Result<BertModel> {
+    let vb = unsafe {
+        VarBuilder::from_mmaped_safetensors(
+            &[weights_filename],
+            candle_core::DType::F32,
+            device,
+        )?
+    };
+    Ok(BertModel::load(vb, config)?)
+}
+
 impl CandleBertInner {
     pub fn load_or_download() -> Result<Self> {
-        let (device, dev_name) = resolve_optimal_device();
+        let (mut device, mut dev_name) = resolve_optimal_device();
         let paths = resolve_repo_paths(
             super::model::DEFAULT_EMBEDDING_HF_REPO,
             &["config.json", "tokenizer.json", "model.safetensors"],
@@ -45,14 +60,20 @@ impl CandleBertInner {
             }))
             .map_err(|e| anyhow::anyhow!("Tokenizer truncation config error: {}", e))?;
 
-        let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(
-                &[weights_filename],
-                candle_core::DType::F32,
-                &device,
-            )?
+        let model = match load_bert_model_on_device(weights_filename, &config, &device) {
+            Ok(m) => m,
+            Err(e) if !matches!(device, Device::Cpu) => {
+                tracing::warn!(
+                    "Candle BERT load failed on {} ({}); falling back to CPU (RAM)",
+                    dev_name,
+                    e
+                );
+                device = Device::Cpu;
+                dev_name = "CPU";
+                load_bert_model_on_device(weights_filename, &config, &device)?
+            }
+            Err(e) => return Err(e),
         };
-        let model = BertModel::load(vb, &config)?;
 
         info!("CandleBertInner loaded successfully on {}.", dev_name);
         Ok(Self {
@@ -62,7 +83,6 @@ impl CandleBertInner {
         })
     }
 
-    #[allow(dead_code)]
     pub fn device_name(&self) -> &'static str {
         match self.device {
             Device::Cpu => "Candle CPU",
@@ -75,6 +95,7 @@ impl CandleBertInner {
         super::model::DEFAULT_EMBEDDING_MODEL_ID
     }
 
+    #[cfg(test)]
     pub(crate) fn pool_and_normalize_tensor(
         embeddings: &Tensor,
         attention_mask: &Tensor,
@@ -97,12 +118,18 @@ impl CandleBertInner {
         Ok(normalized)
     }
 
+    pub(crate) fn pool_cls_and_normalize_tensor(embeddings: &Tensor) -> Result<Tensor> {
+        let cls = embeddings.narrow(1, 0, 1)?.squeeze(1)?;
+        let norm = cls
+            .sqr()?
+            .sum_keepdim(1)?
+            .sqrt()?
+            .clamp(1e-9f32, f32::MAX)?;
+        Ok(cls.broadcast_div(&norm)?)
+    }
+
     pub fn embed_text(&self, text: &str, prefix: Option<&str>) -> Result<Vec<f32>> {
-        let formatted = match prefix {
-            Some("query") => format!("query: {}", text),
-            Some("passage") => format!("passage: {}", text),
-            _ => text.to_string(),
-        };
+        let formatted = format_embedding_input(text, prefix, PromptStyle::ArcticQuery);
 
         let encoding = self
             .tokenizer
@@ -120,7 +147,7 @@ impl CandleBertInner {
             .model
             .forward(&input_ids, &token_type_ids, Some(&attention_mask_tensor))?;
 
-        let normalized = Self::pool_and_normalize_tensor(&embeddings, &attention_mask_tensor)?;
+        let normalized = Self::pool_cls_and_normalize_tensor(&embeddings)?;
         let vector = normalized.squeeze(0)?.to_vec1::<f32>()?;
         Ok(vector)
     }
@@ -141,11 +168,7 @@ impl CandleBertInner {
         for chunk in texts.chunks(chunk_size) {
             let formatted_chunk: Vec<String> = chunk
                 .iter()
-                .map(|t| match prefix {
-                    Some("query") => format!("query: {}", t),
-                    Some("passage") => format!("passage: {}", t),
-                    _ => t.to_string(),
-                })
+                .map(|t| format_embedding_input(t, prefix, PromptStyle::ArcticQuery))
                 .collect();
 
             let encodings = self
@@ -185,7 +208,7 @@ impl CandleBertInner {
                 .model
                 .forward(&input_ids, &token_type_ids, Some(&attention_mask))?;
 
-            let normalized = Self::pool_and_normalize_tensor(&embeddings, &attention_mask)?;
+            let normalized = Self::pool_cls_and_normalize_tensor(&embeddings)?;
             let batch_vectors = normalized.to_vec2::<f32>()?;
             results.extend(batch_vectors);
         }
@@ -215,5 +238,22 @@ mod tests {
                 assert_eq!(*val, 0.0);
             }
         }
+    }
+
+    #[test]
+    fn test_pool_cls_and_normalize_uses_token_zero() {
+        let device = Device::Cpu;
+        // 2 items, 2 tokens, hidden dim = 2. Token 0 is [3, 4], Token 1 is ignored [99, 99].
+        let embeddings = Tensor::from_vec(
+            vec![3.0f32, 4.0, 99.0, 99.0, 0.0, 0.0, 5.0, 6.0],
+            (2, 2, 2),
+            &device,
+        )
+        .unwrap();
+        let normalized = CandleBertInner::pool_cls_and_normalize_tensor(&embeddings).unwrap();
+        let rows = normalized.to_vec2::<f32>().unwrap();
+        assert!((rows[0][0] - 0.6).abs() < 1e-5);
+        assert!((rows[0][1] - 0.8).abs() < 1e-5);
+        assert_eq!(rows[1], vec![0.0, 0.0]);
     }
 }

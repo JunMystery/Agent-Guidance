@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::mcp::state::ServerState;
-use super::helpers::{embed_query, ensure_indexed};
+use super::helpers::{embed_query_for_project, ensure_indexed};
 
 pub(crate) fn handle_search(
     query: &str,
@@ -26,7 +26,7 @@ pub(crate) fn handle_search(
             query,
             intent,
             10,
-            |q| embed_query(q),
+            |q| embed_query_for_project(proj_path, q),
         );
         source = exec.source;
         detected_intent = exec.intent;
@@ -109,12 +109,14 @@ pub(crate) fn handle_search(
         && word_count >= 2
         && query.trim().len() >= 4;
 
-    if can_auto_learn {
-        if let (Some(db), Some((top_path, top_sym, top_line, top_score, top_src))) = (&db_opt, &top_hit) {
-            if *top_score >= 0.70 && *top_src != "alias_cache" && !top_path.trim().is_empty() {
-                let _ = db.upsert_alias(query, top_path, top_sym.as_deref(), Some(*top_line));
-            }
-        }
+    if can_auto_learn
+        && let (Some(db), Some((top_path, top_sym, top_line, top_score, top_src))) =
+            (&db_opt, &top_hit)
+        && *top_score >= 0.70
+        && *top_src != "alias_cache"
+        && !top_path.trim().is_empty()
+    {
+        let _ = db.upsert_alias(query, top_path, top_sym.as_deref(), Some(*top_line));
     }
 
     let intent_tag = match detected_intent {
@@ -166,126 +168,119 @@ pub(crate) fn handle_navigate(
 
     if let Some(ref db) = db_opt {
         // 1. Alias section
-        if matches!(scope, "all" | "symbols" | "files") {
-            if let Ok(aliases) = db.lookup_aliases(trimmed_query, 5) {
-                if !aliases.is_empty() {
-                    let lines: Vec<String> = aliases
-                        .iter()
-                        .map(|a| {
-                            format!(
-                                "- {}:L{} → `{}` (confidence: {:.2})",
-                                a.resolved_path,
-                                a.resolved_line.unwrap_or(1),
-                                a.resolved_symbol.as_deref().unwrap_or("—"),
-                                a.confidence
-                            )
-                        })
-                        .collect();
-                    sections.push(format!("## From Alias Cache (Instant)\n\n{}", lines.join("\n")));
-                }
-            }
+        if matches!(scope, "all" | "symbols" | "files")
+            && let Ok(aliases) = db.lookup_aliases(trimmed_query, 5)
+            && !aliases.is_empty()
+        {
+            let lines: Vec<String> = aliases
+                .iter()
+                .map(|a| {
+                    format!(
+                        "- {}:L{} → `{}` (confidence: {:.2})",
+                        a.resolved_path,
+                        a.resolved_line.unwrap_or(1),
+                        a.resolved_symbol.as_deref().unwrap_or("—"),
+                        a.confidence
+                    )
+                })
+                .collect();
+            sections.push(format!("## From Alias Cache (Instant)\n\n{}", lines.join("\n")));
         }
 
         // 2. File index section
-        if scope == "all" || scope == "files" {
-            if let Ok(files) = db.search_files(trimmed_query, 15) {
-                if !files.is_empty() {
-                    let lines: Vec<String> = files
-                        .iter()
-                        .map(|f| {
-                            if f.top_symbols.is_empty() {
-                                format!("- {}", f.path)
-                            } else {
-                                format!("- {} (symbols: {})", f.path, f.top_symbols.join(", "))
-                            }
-                        })
-                        .collect();
-                    sections.push(format!("## From File Index\n\n{}", lines.join("\n")));
-                }
-            }
+        if (scope == "all" || scope == "files")
+            && let Ok(files) = db.search_files(trimmed_query, 15)
+            && !files.is_empty()
+        {
+            let lines: Vec<String> = files
+                .iter()
+                .map(|f| {
+                    if f.top_symbols.is_empty() {
+                        format!("- {}", f.path)
+                    } else {
+                        format!("- {} (symbols: {})", f.path, f.top_symbols.join(", "))
+                    }
+                })
+                .collect();
+            sections.push(format!("## From File Index\n\n{}", lines.join("\n")));
         }
 
         // 3. Symbol FTS section
-        if scope == "all" || scope == "symbols" {
-            if let Ok(syms) = db.search_symbols(trimmed_query, 5) {
-                if !syms.is_empty() {
-                    let lines: Vec<String> = syms
-                        .iter()
-                        .map(|(p, n, l)| format!("- {}:L{} → `{}`", p, l, n))
-                        .collect();
-                    sections.push(format!("## From Symbol Index (FTS5)\n\n{}", lines.join("\n")));
-                }
-            }
+        if (scope == "all" || scope == "symbols")
+            && let Ok(syms) = db.search_symbols(trimmed_query, 5)
+            && !syms.is_empty()
+        {
+            let lines: Vec<String> = syms
+                .iter()
+                .map(|(p, n, l)| format!("- {}:L{} → `{}`", p, l, n))
+                .collect();
+            sections.push(format!("## From Symbol Index (FTS5)\n\n{}", lines.join("\n")));
         }
 
         // 4. Content FTS section
-        if scope == "all" || scope == "content" {
-            if let Ok(content_hits) = db.search_content_fts(trimmed_query, 5) {
-                if !content_hits.is_empty() {
-                    let lines: Vec<String> = content_hits
-                        .iter()
-                        .map(|(p, s, e, snip)| {
-                            format!("- {}:L{}-{} → `{}`", p, s, e, snip.replace('\n', " "))
-                        })
-                        .collect();
-                    sections.push(format!("## From Content Full-Text (FTS5)\n\n{}", lines.join("\n")));
-                }
-            }
+        if (scope == "all" || scope == "content")
+            && let Ok(content_hits) = db.search_content_fts(trimmed_query, 5)
+            && !content_hits.is_empty()
+        {
+            let lines: Vec<String> = content_hits
+                .iter()
+                .map(|(p, s, e, snip)| {
+                    format!("- {}:L{}-{} → `{}`", p, s, e, snip.replace('\n', " "))
+                })
+                .collect();
+            sections.push(format!("## From Content Full-Text (FTS5)\n\n{}", lines.join("\n")));
         }
 
         // 5. Vector Semantic section (only embed when vector scopes are requested)
-        if matches!(scope, "all" | "symbols" | "content") {
-            if let Some(qv) = embed_query(trimmed_query) {
-                if scope == "all" || scope == "symbols" {
-                    if let Ok(sym_vecs) = db.vector_search_symbols(&qv, 5, 0.65) {
-                        if !sym_vecs.is_empty() {
-                            let lines: Vec<String> = sym_vecs
-                                .iter()
-                                .map(|v| {
-                                    format!(
-                                        "- {}:L{} → `{}` (cosine: {:.2})",
-                                        v.file_path, v.start_line, v.name, v.score
-                                    )
-                                })
-                                .collect();
-                            sections.push(format!("## From Symbol Semantic Vector\n\n{}", lines.join("\n")));
-                        }
-                    }
-                }
+        if matches!(scope, "all" | "symbols" | "content")
+            && let Some(qv) = embed_query_for_project(proj_path, trimmed_query)
+        {
+            if (scope == "all" || scope == "symbols")
+                && let Ok(sym_vecs) = db.vector_search_symbols(&qv, 5, 0.65)
+                && !sym_vecs.is_empty()
+            {
+                let lines: Vec<String> = sym_vecs
+                    .iter()
+                    .map(|v| {
+                        format!(
+                            "- {}:L{} → `{}` (cosine: {:.2})",
+                            v.file_path, v.start_line, v.name, v.score
+                        )
+                    })
+                    .collect();
+                sections.push(format!("## From Symbol Semantic Vector\n\n{}", lines.join("\n")));
+            }
 
-                if scope == "all" || scope == "content" {
-                    if let Ok(chunk_vecs) = db.vector_search_chunks(&qv, 5, 0.60) {
-                        if !chunk_vecs.is_empty() {
-                            let lines: Vec<String> = chunk_vecs
-                                .iter()
-                                .map(|c| {
-                                    format!(
-                                        "- {}:L{}-{} (cosine: {:.2})",
-                                        c.file_path, c.start_line, c.end_line, c.score
-                                    )
-                                })
-                                .collect();
-                            sections.push(format!(
-                                "## From RAG Code Chunk Semantic Vector\n\n{}",
-                                lines.join("\n")
-                            ));
-                        }
-                    }
-                }
+            if (scope == "all" || scope == "content")
+                && let Ok(chunk_vecs) = db.vector_search_chunks(&qv, 5, 0.60)
+                && !chunk_vecs.is_empty()
+            {
+                let lines: Vec<String> = chunk_vecs
+                    .iter()
+                    .map(|c| {
+                        format!(
+                            "- {}:L{}-{} (cosine: {:.2})",
+                            c.file_path, c.start_line, c.end_line, c.score
+                        )
+                    })
+                    .collect();
+                sections.push(format!(
+                    "## From RAG Code Chunk Semantic Vector\n\n{}",
+                    lines.join("\n")
+                ));
             }
         }
 
         // 6. Related Graph Edges
-        if scope == "all" || scope == "edges" {
-            if let Ok(related) = db.search_related_symbols(trimmed_query) {
-                if !related.is_empty() {
-                    let lines: Vec<String> = related
-                        .iter()
-                        .map(|(s1, edge, s2)| format!("- `{}` --[{}]--> `{}`", s1, edge, s2))
-                        .collect();
-                    sections.push(format!("## Related Graph Symbols (DAG)\n\n{}", lines.join("\n")));
-                }
-            }
+        if (scope == "all" || scope == "edges")
+            && let Ok(related) = db.search_related_symbols(trimmed_query)
+            && !related.is_empty()
+        {
+            let lines: Vec<String> = related
+                .iter()
+                .map(|(s1, edge, s2)| format!("- `{}` --[{}]--> `{}`", s1, edge, s2))
+                .collect();
+            sections.push(format!("## Related Graph Symbols (DAG)\n\n{}", lines.join("\n")));
         }
     }
 

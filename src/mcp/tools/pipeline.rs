@@ -77,17 +77,18 @@ pub(crate) fn handle(
         state.push_recent_task(task);
 
         let target_paths = super::gate_edit::extract_target_paths(&arguments);
-        if !target_paths.is_empty() {
-            if super::gate_edit::enforce_edit_boundaries(&proj_path, &target_paths, false, state).is_none() {
-                let _ = super::gate_edit_batch::handle_batch_authorize(
-                    &proj_path,
-                    &target_paths,
-                    task,
-                    &detected_arch,
-                    false,
-                    state,
-                );
-            }
+        if !target_paths.is_empty()
+            && super::gate_edit::enforce_edit_boundaries(&proj_path, &target_paths, false, state)
+                .is_none()
+        {
+            let _ = super::gate_edit_batch::handle_batch_authorize(
+                &proj_path,
+                &target_paths,
+                task,
+                &detected_arch,
+                false,
+                state,
+            );
         }
 
         let _ = state.save_to_dir(&proj_path);
@@ -201,7 +202,12 @@ pub(crate) fn handle(
     let core_rules_checklist = crate::catalog::rules::get_phase_rules(&phase);
 
     let dynamic_blueprint = crate::catalog::blueprint::generate_dynamic_blueprint(&proj_path, &effective_task, &detected_arch);
-    let relevant_learnings = crate::mcp::learnings::get_semantic_relevant_learnings(&proj_path, &effective_task, 3, 0.82);
+    let relevant_learnings = crate::mcp::learnings::get_semantic_relevant_learnings(
+        &proj_path,
+        &effective_task,
+        3,
+        crate::mcp::learnings::DEFAULT_LEARNINGS_SIMILARITY_THRESHOLD,
+    );
 
     let learnings_section = if relevant_learnings.is_empty() {
         String::new()

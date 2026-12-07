@@ -4,7 +4,82 @@
 //! or NVIDIA CUDA, with zero-cost AVX2/SIMD CPU baseline fallback.
 
 use anyhow::Result;
+use std::path::PathBuf;
 use tracing::info;
+
+#[cfg(target_os = "windows")]
+fn platform_ort_dylib_name() -> &'static str {
+    "onnxruntime.dll"
+}
+
+#[cfg(target_os = "macos")]
+fn platform_ort_dylib_name() -> &'static str {
+    "libonnxruntime.dylib"
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn platform_ort_dylib_name() -> &'static str {
+    "libonnxruntime.so"
+}
+
+/// Resolves an explicit or local ONNX Runtime shared library path without probing OS system dirs.
+pub fn resolve_onnx_dylib_path_with_override(env_override: Option<&str>) -> Option<PathBuf> {
+    if let Some(env_path) = env_override {
+        let trimmed = env_path.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+
+    let dylib = platform_ort_dylib_name();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let local = dir.join(dylib);
+        if local.is_file() {
+            return Some(local);
+        }
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        let user_lib = home.join(".agent-guidance").join("lib").join(dylib);
+        if user_lib.is_file() {
+            return Some(user_lib);
+        }
+    }
+
+    None
+}
+
+/// Resolves an explicit or local ONNX Runtime shared library path without probing OS system dirs.
+pub fn resolve_onnx_dylib_path() -> Option<PathBuf> {
+    let env_path = std::env::var("ORT_DYLIB_PATH").ok();
+    resolve_onnx_dylib_path_with_override(env_path.as_deref())
+}
+
+/// Ensures a compatible ONNX Runtime is available before creating sessions.
+/// On Windows, avoids probing `C:\Windows\System32\onnxruntime.dll` (inbox v1.17 fails ORT v1.22+ API check).
+pub fn ensure_onnx_runtime_ready() -> bool {
+    if let Some(path) = resolve_onnx_dylib_path() {
+        if let Ok(builder) = ort::init_from(&path) {
+            let _ = builder.commit();
+        }
+        return ort::session::Session::builder().is_ok();
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        false
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        ort::session::Session::builder().is_ok()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionProvider {
@@ -22,62 +97,86 @@ impl ExecutionProvider {
         }
     }
 
-    #[allow(dead_code)]
     pub fn is_gpu(&self) -> bool {
         matches!(self, Self::DirectML { .. } | Self::Cuda { .. })
     }
+
+    pub fn is_compiled(self) -> bool {
+        match self {
+            Self::Cpu => true,
+            Self::Cuda { .. } => cfg!(any(feature = "cuda", feature = "onnx-cuda")),
+            Self::DirectML { .. } => cfg!(feature = "directml"),
+        }
+    }
 }
 
-/// Detects the optimal execution provider respecting hardware capabilities
-/// and `AGENT_GUIDANCE_DEVICE` environment overrides.
-pub fn detect_optimal_provider() -> (ExecutionProvider, &'static str) {
-    let env_override = std::env::var("AGENT_GUIDANCE_DEVICE")
-        .unwrap_or_else(|_| "auto".to_string())
-        .trim()
-        .to_lowercase();
+/// Resolves an ordered VGA/VRAM-first ONNX provider fallback chain for a device override string.
+pub fn resolve_provider_candidates_for_override(raw_override: &str) -> Vec<ExecutionProvider> {
+    let env_override = raw_override.trim().to_lowercase();
 
     if env_override == "cpu" {
-        info!("ONNX execution provider forced to CPU via AGENT_GUIDANCE_DEVICE=cpu");
-        return (ExecutionProvider::Cpu, ExecutionProvider::Cpu.name());
+        return vec![ExecutionProvider::Cpu];
     }
 
     if env_override == "cuda" {
-        return (
-            ExecutionProvider::Cuda { device_id: 0 },
-            ExecutionProvider::Cuda { device_id: 0 }.name(),
+        let cuda = ExecutionProvider::Cuda { device_id: 0 };
+        if cuda.is_compiled() {
+            return vec![cuda, ExecutionProvider::Cpu];
+        }
+        tracing::warn!(
+            "AGENT_GUIDANCE_DEVICE=cuda requested, but binary was built without CUDA/onnx-cuda support; falling back to CPU (RAM)"
         );
+        return vec![ExecutionProvider::Cpu];
     }
 
     if env_override == "directml" || env_override == "dml" {
-        return (
-            ExecutionProvider::DirectML { device_id: 0 },
-            ExecutionProvider::DirectML { device_id: 0 }.name(),
+        let dml = ExecutionProvider::DirectML { device_id: 0 };
+        if dml.is_compiled() {
+            return vec![dml, ExecutionProvider::Cpu];
+        }
+        tracing::warn!(
+            "AGENT_GUIDANCE_DEVICE=directml requested, but binary was built without DirectML support; falling back to CPU (RAM)"
         );
+        return vec![ExecutionProvider::Cpu];
     }
 
+    let mut candidates = Vec::with_capacity(3);
+    #[cfg(any(feature = "cuda", feature = "onnx-cuda"))]
+    {
+        candidates.push(ExecutionProvider::Cuda { device_id: 0 });
+    }
     #[cfg(feature = "directml")]
     {
-        info!("Opportunistic ONNX Acceleration: Microsoft DirectML active (Device 0)");
-        return (
-            ExecutionProvider::DirectML { device_id: 0 },
-            "Microsoft DirectML (Int8 Quantized)",
-        );
+        candidates.push(ExecutionProvider::DirectML { device_id: 0 });
     }
+    candidates.push(ExecutionProvider::Cpu);
+    candidates
+}
 
-    #[cfg(feature = "cuda")]
-    {
-        info!("Opportunistic ONNX Acceleration: NVIDIA CUDA active (Device 0)");
-        return (
-            ExecutionProvider::Cuda { device_id: 0 },
-            "NVIDIA CUDA (Int8 Quantized)",
-        );
-    }
+/// Resolves the ordered ONNX provider fallback chain respecting `AGENT_GUIDANCE_DEVICE`.
+pub fn resolve_provider_candidates() -> Vec<ExecutionProvider> {
+    let env_override = std::env::var("AGENT_GUIDANCE_DEVICE").unwrap_or_else(|_| "auto".to_string());
+    resolve_provider_candidates_for_override(&env_override)
+}
 
-    #[allow(unreachable_code)]
-    {
-        info!("ONNX execution provider initialized on CPU baseline");
-        (ExecutionProvider::Cpu, ExecutionProvider::Cpu.name())
+/// Detects the primary execution provider respecting compiled hardware features
+/// and `AGENT_GUIDANCE_DEVICE` environment overrides.
+#[cfg(test)]
+pub fn detect_optimal_provider() -> (ExecutionProvider, &'static str) {
+    let candidates = resolve_provider_candidates();
+    let primary = candidates.into_iter().next().unwrap_or(ExecutionProvider::Cpu);
+    match primary {
+        ExecutionProvider::Cuda { .. } => {
+            info!("Opportunistic ONNX Acceleration: NVIDIA CUDA prioritized (Device 0)");
+        }
+        ExecutionProvider::DirectML { .. } => {
+            info!("Opportunistic ONNX Acceleration: Microsoft DirectML prioritized (Device 0)");
+        }
+        ExecutionProvider::Cpu => {
+            info!("ONNX execution provider initialized on CPU baseline");
+        }
     }
+    (primary, primary.name())
 }
 
 /// Configures session builder with GraphOptimizationLevel::Level3 and execution provider.
@@ -101,18 +200,72 @@ pub fn configure_session_builder(
                     .map_err(|e| anyhow::anyhow!("DirectML provider registration failed: {}", e))?;
                 info!("Registered DirectML Execution Provider (Device {})", _id);
             }
+            #[cfg(not(feature = "directml"))]
+            {
+                anyhow::bail!("DirectML feature not enabled in this build");
+            }
         }
         ExecutionProvider::Cuda { device_id: _id } => {
-            #[cfg(feature = "cuda")]
+            #[cfg(any(feature = "cuda", feature = "onnx-cuda"))]
             {
                 b = b
                     .with_execution_providers([ort::ep::CUDA::default().build()])
                     .map_err(|e| anyhow::anyhow!("CUDA provider registration failed: {}", e))?;
                 info!("Registered CUDA Execution Provider (Device {})", _id);
             }
+            #[cfg(not(any(feature = "cuda", feature = "onnx-cuda")))]
+            {
+                anyhow::bail!("CUDA feature not enabled in this build");
+            }
         }
         ExecutionProvider::Cpu => {}
     }
 
     Ok(b)
+}
+
+/// Loads an ONNX model session trying VGA/VRAM providers first and falling back to CPU (RAM).
+pub fn load_onnx_session_with_fallback(
+    onnx_path: &std::path::Path,
+) -> Result<(ort::session::Session, ExecutionProvider)> {
+    let candidates = resolve_provider_candidates();
+    let mut gpu_failed = false;
+
+    for provider in candidates {
+        let attempt = (|| -> Result<ort::session::Session> {
+            let builder = ort::session::Session::builder()
+                .map_err(|e| anyhow::anyhow!("Session builder error: {}", e))?;
+            let mut configured = configure_session_builder(builder, provider)?;
+            configured
+                .commit_from_file(onnx_path)
+                .map_err(|e| anyhow::anyhow!("ONNX commit error ({:?}): {}", onnx_path, e))
+        })();
+
+        match attempt {
+            Ok(session) => {
+                if gpu_failed && !provider.is_gpu() {
+                    info!(
+                        "ONNX session loaded on {} (RAM fallback) after GPU init failure",
+                        provider.name()
+                    );
+                }
+                return Ok((session, provider));
+            }
+            Err(e) => {
+                if provider.is_gpu() {
+                    gpu_failed = true;
+                    tracing::warn!(
+                        "ONNX GPU provider {} failed for {:?} ({}); falling back to next provider",
+                        provider.name(),
+                        onnx_path,
+                        e
+                    );
+                } else {
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    anyhow::bail!("No ONNX execution provider succeeded for {:?}", onnx_path)
 }

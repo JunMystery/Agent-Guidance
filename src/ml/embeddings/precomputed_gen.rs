@@ -101,7 +101,7 @@ pub fn generate_precomputed_cache() -> Result<()> {
         "catalog_fingerprint": fp,
         "count": candidates.len(),
         "dimension": dim,
-        "model": "intfloat/multilingual-e5-small",
+        "model": super::model::DEFAULT_EMBEDDING_HF_REPO,
         "created_at": SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -166,7 +166,7 @@ pub fn generate_manifest_only() -> Result<()> {
         "catalog_fingerprint": fp,
         "count": candidates.len(),
         "dimension": 384,
-        "model": "intfloat/multilingual-e5-small",
+        "model": super::model::DEFAULT_EMBEDDING_HF_REPO,
         "created_at": SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()

@@ -25,6 +25,7 @@ pub struct SafetyReport {
 }
 
 impl SafetyReport {
+    #[cfg(test)]
     pub fn has_blockers(&self) -> bool {
         self.findings.iter().any(|f| f.severity == SafetySeverity::Block)
     }
@@ -45,7 +46,7 @@ impl SafetyReport {
         let matched: Vec<&SafetyFinding> = self
             .findings
             .iter()
-            .filter(|f| filter.map_or(true, |sev| f.severity == sev))
+            .filter(|f| filter.is_none_or(|sev| f.severity == sev))
             .collect();
         if matched.is_empty() {
             return None;

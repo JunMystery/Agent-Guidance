@@ -114,6 +114,13 @@ pub fn load_precomputed_cache(skills: &[SkillItem]) -> Option<Vec<Vec<f32>>> {
     }
 
     let manifest_fp = manifest.get("catalog_fingerprint").and_then(|v| v.as_u64());
+    let manifest_model = manifest.get("model").and_then(|v| v.as_str());
+    if let Some(m) = manifest_model
+        && m != super::model::DEFAULT_EMBEDDING_HF_REPO
+        && m != super::model::DEFAULT_EMBEDDING_MODEL_ID
+    {
+        return None;
+    }
     let current_fp = catalog_fingerprint(skills);
 
     // Fast path: exact match in length and catalog fingerprint
@@ -177,6 +184,7 @@ pub fn save_passage_cache(vectors: &[Vec<f32>], skills: &[SkillItem]) {
     let manifest = serde_json::json!({
         "catalog_fingerprint": fp,
         "count": skills.len(),
+        "model": super::model::DEFAULT_EMBEDDING_MODEL_ID,
         "created_at": SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -195,6 +203,10 @@ pub fn save_passage_cache(vectors: &[Vec<f32>], skills: &[SkillItem]) {
 pub fn load_passage_cache(skills: &[SkillItem]) -> Option<Vec<Vec<f32>>> {
     let manifest_str = std::fs::read_to_string(manifest_path()).ok()?;
     let manifest: serde_json::Value = serde_json::from_str(&manifest_str).ok()?;
+    let cached_model = manifest.get("model").and_then(|v| v.as_str())?;
+    if cached_model != super::model::DEFAULT_EMBEDDING_MODEL_ID {
+        return None;
+    }
     let cached_fp = manifest.get("catalog_fingerprint")?.as_u64()?;
     let current_fp = catalog_fingerprint(skills);
     if cached_fp != current_fp {
@@ -202,10 +214,10 @@ pub fn load_passage_cache(skills: &[SkillItem]) -> Option<Vec<Vec<f32>>> {
     }
 
     let data = std::fs::read(passage_vectors_path()).ok()?;
-    if let Ok(vb) = super::binary_format::VectorBinary::deserialize(&data) {
-        if vb.count as usize == skills.len() {
-            return Some(vb.vectors);
-        }
+    if let Ok(vb) = super::binary_format::VectorBinary::deserialize(&data)
+        && vb.count as usize == skills.len()
+    {
+        return Some(vb.vectors);
     }
 
     None

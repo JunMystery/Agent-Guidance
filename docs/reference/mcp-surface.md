@@ -16,7 +16,7 @@ One-stop context preparation, Turn 1 skill discovery, and priority gate unlocker
 
 ```python
 task_pipeline(
-    task: str,                         # required — description of work
+    task: str,                         # required — concise English task description (translate non-English prompts first)
     project_path: str,                 # required — absolute path of active working repository
     phase: str,                        # required — active development phase: "plan" | "build" | "implement" | "test" | "debug" | "review" | "refactor"
     is_minor: bool = False,            # optional — Minor Task Fast-Path Exemption (typos, comments, docs, single-file patches)
@@ -99,7 +99,7 @@ guidance(
 
 | Operation | Required Args | Description |
 |---|---|---|
-| `search` | `query` | 2-stage Candle BERT vector search + Cross-Encoder re-ranking across skills catalog. Fast shallow language profile matching (< 2ms). |
+| `search` | `query` | 2-stage `Snowflake/snowflake-arctic-embed-s` Int8 vector search + `ms-marco-MiniLM-L-6-v2` Int8 Cross-Encoder re-ranking (with non-ASCII guard) across skills catalog. Fast shallow language profile matching (< 2ms). |
 | `get` | `identifier` \| `topic` | Retrieve compressed body of an embedded, staged (`~/.agent-guidance/staging/skills/`), or local workspace skill (`.agents/skills`) via `resolve_skill` with markdown path/slug lookup. |
 | `list` | -- | List all registered skills in embedded catalog and workspace (`.agents/skills`). |
 | `docs` | `query` \| `identifier` | Search technical documentation cheat-sheets with token-bounded markdown slicing (< 400 tokens). |
@@ -170,7 +170,7 @@ project_context(
 | `architecture` | -- | Detects and generates Mermaid layer flowchart of project architecture pattern. |
 | `navigate` | `query` | Semantic vector graph traversal across symbols, chunks, and edges simultaneously. |
 | `learn_alias` | `alias_term`, `relative_path` | Store natural language alias mapping in SQLite with automated 30/90-day decay. |
-| `reindex` | -- | Force full AST re-parse and queue background Multilingual-E5 vector embedding for symbols and chunks. |
+| `reindex` | -- | Force full AST re-parse and queue background Int8 vector embedding for symbols and chunks (`Snowflake/snowflake-arctic-embed-s` default, or project `.agent-guidance.toml` `[ml]` code model; auto-reembeds mismatched `model_version`). |
 | `enrich_graph` | `edges` \| `summaries` | Push agent-discovered semantic edges and domain summaries into `.agent-context/code_graph.db` (Alias: `enrich`). |
 | `semantic_query`| `query` | Query agent domain summaries and semantic edges via vector search (Alias: `semantic`). |
 | `data_flow` | `query` | Bidirectional intra-procedural taint flow and dynamic dispatch trace backed by read-only `code_graph.db` queries (Aliases: `dataflow`, `taint`, `flow`). |

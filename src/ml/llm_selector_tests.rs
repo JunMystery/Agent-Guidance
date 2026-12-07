@@ -111,3 +111,40 @@
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].1.name, "git-advanced-workflows");
     }
+
+    #[test]
+    fn test_query_contains_non_ascii_alpha() {
+        assert!(!query_contains_non_ascii_alpha("optimize rust async code 123"));
+        assert!(!query_contains_non_ascii_alpha("src/main.rs -> cargo test --all"));
+        assert!(query_contains_non_ascii_alpha("tối ưu hiệu năng rust"));
+        assert!(query_contains_non_ascii_alpha("fix bug đăng nhập"));
+        assert!(query_contains_non_ascii_alpha("認証フローを修正"));
+    }
+
+    #[test]
+    fn test_rerank_non_ascii_stopword_query_returns_empty_even_with_inflated_score() {
+        use crate::catalog::language_detector::ProjectLanguageProfile;
+
+        let selector = LLMSelector::new();
+        let candidates = vec![(
+            0.97,
+            SkillItem {
+                name: "skill-stocktake".to_string(),
+                relative_path: "skill-stocktake/SKILL.md".to_string(),
+                source: SkillSource::Embedded,
+                content: "---\nname: skill-stocktake\ndescription: Audit installed skills.\n---\nAudit skills.".to_string(),
+            },
+        )];
+        let profile = ProjectLanguageProfile::default();
+        let res = selector.rerank(
+            "Sửa lại đề xuất của 'select_skill' nếu không có skill nào liên quan đến action thì hoàn toàn không gợi ý lên, tránh làm phiền user.",
+            candidates,
+            &profile,
+            5,
+        );
+        assert!(
+            res.is_empty(),
+            "Stopword-only non-ASCII query must not trigger skill proposals even if base score was boosted: {:?}",
+            res.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
+        );
+    }

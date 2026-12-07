@@ -2,6 +2,7 @@ pub mod backend;
 pub mod binary_format;
 pub mod candle_bert;
 pub mod cache;
+pub mod code_model;
 pub mod compactor;
 pub mod compiler;
 pub mod device;

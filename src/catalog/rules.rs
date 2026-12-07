@@ -21,17 +21,18 @@ pub fn get_phase_rules(phase: &str) -> &'static str {
         "build" | "skills" | "implement" | "code" => {
             "## Code Construction Mandates\n\
             - Batch `workflow_gate(action=\"authorize_edit\", relative_paths=[...])`; follow repo sibling conventions & adaptive cohesion limits.\n\
+            - Add/update focused tests for new logic or public APIs (skip new tests for docs/configs/already-covered refactors).\n\
             - No `unwrap()` or empty catch in prod; atomic writes + empty-payload guards; isolate test data."
         }
         "fix" | "debug" | "bugfix" => {
             "## Defect Remediation Mandates\n\
             - Isolate root cause; touch only broken code (extract helpers when functions exceed complexity/size targets).\n\
-            - Verify via `guidance(operation=\"verify\")` + linter in isolated temp/in-memory sandbox."
+            - Add a regression test reproducing the bug when feasible; verify via `guidance(operation=\"verify\")` + linter in isolated temp/in-memory sandbox."
         }
         "test" | "verify" | "test_recheck" => {
             "## Verification Mandates\n\
-            - Run real tests + static linters via `guidance(operation=\"verify\")`; isolate tests from live user/prod data.\n\
-            - Prefer `patch.object`/DI over string-path mocks with call assertions."
+            - Run real tests + static linters via `guidance(operation=\"verify\")`; add new tests only for new logic/bug fixes (exempt docs/configs/covered refactors).\n\
+            - Isolate tests from live user/prod data; prefer `patch.object`/DI over string-path mocks with call assertions."
         }
         "review" | "audit" | "refactor" | "decompose" => {
             "## Code Review & Refactoring Mandates\n\
@@ -42,5 +43,24 @@ pub fn get_phase_rules(phase: &str) -> &'static str {
             "## Core Execution Mandates\n\
             - Inspect via `project_context`, authorize via `workflow_gate`, respect project-adaptive cohesion & complexity targets."
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::get_phase_rules;
+
+    #[test]
+    fn test_phase_rules_enforce_tiered_testing_policy() {
+        let build = get_phase_rules("build");
+        assert!(build.contains("focused tests for new logic"));
+        assert!(build.contains("skip new tests for docs"));
+
+        let fix = get_phase_rules("fix");
+        assert!(fix.contains("regression test"));
+
+        let test = get_phase_rules("test");
+        assert!(test.contains("new logic/bug fixes"));
+        assert!(test.contains("exempt docs/configs/covered refactors"));
     }
 }

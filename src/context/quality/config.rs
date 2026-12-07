@@ -15,6 +15,17 @@ const QUALITY_CACHE_FILE: &str = "quality_profile.json";
 pub struct ProjectQualityFileConfig {
     pub quality: QualitySectionConfig,
     pub read: ReadSectionConfig,
+    pub ml: MlSectionConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MlSectionConfig {
+    pub code_embedding_path: Option<String>,
+    pub code_embedding_repo: Option<String>,
+    pub code_embedding_prefix: Option<bool>,
+    pub code_embedding_pooling: Option<String>,
+    pub code_embedding_max_length: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

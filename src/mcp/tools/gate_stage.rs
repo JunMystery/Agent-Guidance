@@ -32,10 +32,9 @@ pub(crate) fn collect_post_edit_quality_advisories(
             file_rel,
             db.as_ref(),
             arch,
-        ) {
-            if let Some(adv) = report.format_advisory(file_rel) {
-                advisories.push(adv);
-            }
+        ) && let Some(adv) = report.format_advisory(file_rel)
+        {
+            advisories.push(adv);
         }
     }
     advisories
@@ -62,6 +61,39 @@ pub(crate) fn collect_post_edit_safety_findings(
         }
     }
     (blockers, advisories)
+}
+
+pub(crate) fn collect_missing_test_advisory(
+    proj_path: &Path,
+    state: &ServerState,
+) -> Option<String> {
+    let modified_prod_sources: Vec<&String> = state
+        .modified_files
+        .iter()
+        .filter(|f| !is_exempt_from_loc_limit(f) && !crate::context::ast::metrics::is_test_file_path(f))
+        .collect();
+    if modified_prod_sources.is_empty() {
+        return None;
+    }
+
+    let has_test_file = state
+        .modified_files
+        .iter()
+        .any(|f| crate::context::ast::metrics::is_test_file_path(f));
+    let has_inline_rust_tests = modified_prod_sources.iter().any(|f| {
+        f.ends_with(".rs")
+            && std::fs::read_to_string(proj_path.join(f))
+                .map(|src| src.contains("#[cfg(test)]") || src.contains("#[test]"))
+                .unwrap_or(false)
+    });
+    if has_test_file || has_inline_rust_tests {
+        return None;
+    }
+
+    Some(
+        "- Test Coverage Advisory (Soft): Modified production source file(s) without test changes. Add/update focused tests for new logic or bug fixes (skip if pure refactor covered by existing tests)."
+            .to_string(),
+    )
 }
 
 pub(crate) fn is_proposal_or_review_stage(stage: &str) -> bool {
@@ -122,6 +154,9 @@ pub(crate) fn check_proposal_exit_gates(
             "\n\n## Test-Safety & Data-Boundary Advisories\n{}",
             safety_advisories.join("\n")
         ));
+    }
+    if let Some(test_adv) = collect_missing_test_advisory(proj_path, state) {
+        out.push_str(&format!("\n\n## Test Coverage Advisory\n{}", test_adv));
     }
     Ok(out)
 }
@@ -216,15 +251,16 @@ pub(crate) fn handle_advance(
         .unwrap_or(false);
 
     let will_be_approved = state.plan_approved || (will_be_edit_stage && inline_approved);
-    if !paths.is_empty() && will_be_edit_stage && will_be_approved {
-        if let Some(blocked_msg) =
+    if !paths.is_empty()
+        && will_be_edit_stage
+        && will_be_approved
+        && let Some(blocked_msg) =
             super::gate_edit::enforce_edit_boundaries(proj_path, &paths, allow_cross, state)
-        {
-            if !state.plan_approved {
-                let _ = state.auto_checkpoint(proj_path);
-            }
-            return blocked_msg;
+    {
+        if !state.plan_approved {
+            let _ = state.auto_checkpoint(proj_path);
         }
+        return blocked_msg;
     }
 
     if will_be_edit_stage && inline_approved {

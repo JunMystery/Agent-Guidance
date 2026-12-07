@@ -9,7 +9,7 @@ pub fn get_tools_list() -> Value {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "task": { "type": "string", "description": "The task description or goal" },
+                        "task": { "type": "string", "description": "Concise English task description or goal (if user wrote in another language, translate into concise English for fast vector search while keeping your replies and ask_question options in the user's language)" },
                         "project_path": { "type": "string", "description": "Absolute path of your active working repository (e.g. 'E:/Github/Device-Ping')" },
                         "conversation_id": { "type": "string", "description": "Optional native conversation or session UUID from host IDE/Agent to bind session state" },
                         "phase": { "type": "string", "enum": ["plan", "build", "implement", "fix", "test", "debug", "review", "refactor"], "description": "Active development phase for per-phase context reset" },
@@ -31,7 +31,7 @@ pub fn get_tools_list() -> Value {
                         },
                         "task": {
                             "type": "string",
-                            "description": "Optional active task description to trigger semantic slicing and extract top relevant skill sections (saving ~70% tokens)"
+                            "description": "Optional active task description in concise English to trigger semantic slicing and extract top relevant skill sections (saving ~70% tokens)"
                         },
                         "project_path": {
                             "type": "string",
@@ -64,7 +64,7 @@ pub fn get_tools_list() -> Value {
                             "enum": ["search", "list", "get", "docs", "workflow", "ui_ux", "precode", "verify", "analytics", "reindex"],
                             "description": "Operation to perform: 'search' (hybrid candidate selection + LLM cross-encoder rerank), 'list' (list all skills), 'get' (fetch skill content), 'docs' (framework & library reference docs), 'workflow' (development workflow guides), 'ui_ux' (UI/UX design principles), 'precode' (pre-coding blueprint & contract check), 'verify' (anti-hallucination verification contract), 'analytics' (project skill usage analytics), or 'reindex' (regenerate local passage vector index)"
                         },
-                        "query": { "type": "string", "description": "Search query or keyword for 'search' operation" },
+                        "query": { "type": "string", "description": "Concise English search query or keyword for 'search' operation (translate non-English user prompts first)" },
                         "topic": { "type": "string", "description": "Topic, skill name, or optional filter for 'get', 'docs', 'workflow', or 'list' operation" },
                         "limit": { "type": "integer", "description": "Maximum number of results to return for 'list' or 'search' operations" },
                         "files": { "type": "array", "items": { "type": "string" }, "description": "Files intended to modify for 'precode' check" },
@@ -88,7 +88,7 @@ pub fn get_tools_list() -> Value {
                         },
                         "mode": { "type": "string", "enum": ["global", "local", "drift", "basic"], "description": "Query mode for 'graph_rag' operation: 'global' (community summaries), 'local' (entity fan-out), 'drift' (dual-route), or 'basic'" },
                         "project_path": { "type": "string", "description": "Absolute path of your active working repository" },
-                        "query": { "type": "string", "description": "Search keyword, symbol name, natural language query, or pattern" },
+                        "query": { "type": "string", "description": "Concise English search keyword, symbol name, or natural language query (translate non-English phrases first)" },
                         "intent": { "type": "string", "enum": ["auto", "logic", "guidance"], "description": "Search intent gating: 'auto' (heuristic classifier), 'logic' (boost source code, suppress markdown), or 'guidance' (boost documentation and skills, down-rank AST symbols)" },
                         "relative_path": { "type": "string", "description": "Relative file path within project (e.g. 'src/main.rs')" },
                         "relative_paths": { "type": "array", "items": { "type": "string" }, "description": "Batch clustered read: array of relative file paths to inspect together in a single turn" },

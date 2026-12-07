@@ -1,10 +1,13 @@
 //! Batched symbol and code chunk embedding with content-addressable caching.
 
 use anyhow::Result;
+use std::path::Path;
 use crate::context::db::CodeGraphDb;
+use crate::ml::embeddings::code_model::{active_code_embedding_model_id, try_code_embedding_model};
 use super::compute_hash;
 
-pub const DEFAULT_EMBEDDING_MODEL_VERSION: &str = "multilingual-e5-small";
+pub const DEFAULT_EMBEDDING_MODEL_VERSION: &str =
+    crate::ml::embeddings::model::DEFAULT_EMBEDDING_MODEL_ID;
 pub const CHUNK_PASSAGE_MAX_CHARS: usize = 1500;
 
 /// Formats a symbol passage, preserving exact legacy text when parent and receiver are absent.
@@ -47,9 +50,49 @@ pub fn active_embedding_model_version() -> String {
         .unwrap_or_else(|| DEFAULT_EMBEDDING_MODEL_VERSION.to_string())
 }
 
+fn resolve_lookup_version(proj_path: Option<&Path>, explicit_model: Option<&str>) -> String {
+    if let Some(m) = explicit_model {
+        return m.to_string();
+    }
+    match proj_path {
+        Some(p) => active_code_embedding_model_id(p),
+        None => active_embedding_model_version(),
+    }
+}
+
+fn run_embed_batch(
+    proj_path: Option<&Path>,
+    texts: &[&str],
+    batch_size: usize,
+) -> Result<Option<(String, Vec<Vec<f32>>)>> {
+    let b_size = if batch_size == 0 { 32 } else { batch_size };
+    if let Some(p) = proj_path
+        && let Some(code_model) = try_code_embedding_model(p)
+    {
+        let vectors = code_model.embed_batch(texts, Some("passage"), b_size)?;
+        return Ok(Some((code_model.model_id().to_string(), vectors)));
+    }
+    let Some(model_guard) = crate::ml::embeddings::try_cached_model() else {
+        return Ok(None);
+    };
+    let vectors = model_guard.embed_batch(texts, Some("passage"), b_size)?;
+    Ok(Some((model_guard.model_id().to_string(), vectors)))
+}
+
 /// Embeds symbols without vectors in batches, checking content-addressable cache first.
+#[cfg(test)]
 pub fn embed_symbols_batched(db: &CodeGraphDb, limit: usize, batch_size: usize) -> Result<usize> {
-    embed_symbols_batched_inner(db, limit, batch_size, None)
+    embed_symbols_batched_inner(db, None, limit, batch_size, None)
+}
+
+/// Embeds symbols using project-specific `[ml]` ONNX config (falling back to primary model).
+pub fn embed_symbols_batched_for_project(
+    db: &CodeGraphDb,
+    proj_path: &Path,
+    limit: usize,
+    batch_size: usize,
+) -> Result<usize> {
+    embed_symbols_batched_inner(db, Some(proj_path), limit, batch_size, None)
 }
 
 /// Embeds symbols without vectors using an explicit model version for cache isolation.
@@ -60,23 +103,26 @@ pub fn embed_symbols_batched_with_model(
     batch_size: usize,
     model_version: &str,
 ) -> Result<usize> {
-    embed_symbols_batched_inner(db, limit, batch_size, Some(model_version))
+    embed_symbols_batched_inner(db, None, limit, batch_size, Some(model_version))
 }
 
 fn embed_symbols_batched_inner(
     db: &CodeGraphDb,
+    proj_path: Option<&Path>,
     limit: usize,
     batch_size: usize,
     explicit_model: Option<&str>,
 ) -> Result<usize> {
-    let unindexed = db.get_symbols_without_vectors_with_context(limit)?;
+    let lookup_version = resolve_lookup_version(proj_path, explicit_model);
+    let unindexed = if proj_path.is_some() {
+        db.get_symbols_without_vectors_for_model(limit, &lookup_version)?
+    } else {
+        db.get_symbols_without_vectors_with_context(limit)?
+    };
     if unindexed.is_empty() {
         return Ok(0);
     }
 
-    let lookup_version = explicit_model
-        .map(str::to_string)
-        .unwrap_or_else(active_embedding_model_version);
     let mut cache_hits = 0;
     let mut misses = Vec::new();
 
@@ -103,15 +149,11 @@ fn embed_symbols_batched_inner(
         return Ok(cache_hits);
     }
 
-    let model_guard = match crate::ml::embeddings::try_cached_model() {
-        Some(m) => m,
-        None => return Ok(cache_hits),
-    };
-
-    let active_version = explicit_model.unwrap_or_else(|| model_guard.model_id());
     let texts: Vec<&str> = misses.iter().map(|m| m.2.as_str()).collect();
-    let b_size = if batch_size == 0 { 32 } else { batch_size };
-    let vectors = model_guard.embed_batch(&texts, Some("passage"), b_size)?;
+    let Some((detected_version, vectors)) = run_embed_batch(proj_path, &texts, batch_size)? else {
+        return Ok(cache_hits);
+    };
+    let active_version = explicit_model.unwrap_or(&detected_version);
 
     let mut fresh_embedded = 0;
     for ((id, p_hash, _), vec) in misses.iter().zip(vectors.iter()) {
@@ -124,8 +166,19 @@ fn embed_symbols_batched_inner(
 }
 
 /// Embeds code chunks without vectors in batches, checking content-addressable cache first.
+#[cfg(test)]
 pub fn embed_chunks_batched(db: &CodeGraphDb, limit: usize, batch_size: usize) -> Result<usize> {
-    embed_chunks_batched_inner(db, limit, batch_size, None)
+    embed_chunks_batched_inner(db, None, limit, batch_size, None)
+}
+
+/// Embeds chunks using project-specific `[ml]` ONNX config (falling back to primary model).
+pub fn embed_chunks_batched_for_project(
+    db: &CodeGraphDb,
+    proj_path: &Path,
+    limit: usize,
+    batch_size: usize,
+) -> Result<usize> {
+    embed_chunks_batched_inner(db, Some(proj_path), limit, batch_size, None)
 }
 
 /// Embeds code chunks without vectors using an explicit model version for cache isolation.
@@ -136,23 +189,26 @@ pub fn embed_chunks_batched_with_model(
     batch_size: usize,
     model_version: &str,
 ) -> Result<usize> {
-    embed_chunks_batched_inner(db, limit, batch_size, Some(model_version))
+    embed_chunks_batched_inner(db, None, limit, batch_size, Some(model_version))
 }
 
 fn embed_chunks_batched_inner(
     db: &CodeGraphDb,
+    proj_path: Option<&Path>,
     limit: usize,
     batch_size: usize,
     explicit_model: Option<&str>,
 ) -> Result<usize> {
-    let unindexed = db.get_chunks_without_vectors(limit)?;
+    let lookup_version = resolve_lookup_version(proj_path, explicit_model);
+    let unindexed = if proj_path.is_some() {
+        db.get_chunks_without_vectors_for_model(limit, &lookup_version)?
+    } else {
+        db.get_chunks_without_vectors(limit)?
+    };
     if unindexed.is_empty() {
         return Ok(0);
     }
 
-    let lookup_version = explicit_model
-        .map(str::to_string)
-        .unwrap_or_else(active_embedding_model_version);
     let mut cache_hits = 0;
     let mut misses = Vec::new();
 
@@ -172,15 +228,11 @@ fn embed_chunks_batched_inner(
         return Ok(cache_hits);
     }
 
-    let model_guard = match crate::ml::embeddings::try_cached_model() {
-        Some(m) => m,
-        None => return Ok(cache_hits),
-    };
-
-    let active_version = explicit_model.unwrap_or_else(|| model_guard.model_id());
     let texts: Vec<&str> = misses.iter().map(|m| m.2.as_str()).collect();
-    let b_size = if batch_size == 0 { 32 } else { batch_size };
-    let vectors = model_guard.embed_batch(&texts, Some("passage"), b_size)?;
+    let Some((detected_version, vectors)) = run_embed_batch(proj_path, &texts, batch_size)? else {
+        return Ok(cache_hits);
+    };
+    let active_version = explicit_model.unwrap_or(&detected_version);
 
     let mut fresh_embedded = 0;
     for ((chunk_id, p_hash, _), vec) in misses.iter().zip(vectors.iter()) {

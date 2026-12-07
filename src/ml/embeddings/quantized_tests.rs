@@ -1,40 +1,73 @@
-use super::providers::{ExecutionProvider, detect_optimal_provider};
+use super::model::PoolingMode;
+use super::providers::{
+    ExecutionProvider, detect_optimal_provider, ensure_onnx_runtime_ready,
+    resolve_onnx_dylib_path_with_override, resolve_provider_candidates_for_override,
+};
 use super::quantized::OnnxQuantizedModel;
 
 #[test]
 fn test_detect_optimal_provider_env_overrides() {
-    unsafe {
-        std::env::set_var("AGENT_GUIDANCE_DEVICE", "cpu");
-    }
-    let (prov, name) = detect_optimal_provider();
-    assert_eq!(prov, ExecutionProvider::Cpu);
-    assert_eq!(name, "CPU (AVX2/SIMD Baseline)");
-    assert!(!prov.is_gpu());
+    let cpu_chain = resolve_provider_candidates_for_override("cpu");
+    assert_eq!(cpu_chain, vec![ExecutionProvider::Cpu]);
 
-    unsafe {
-        std::env::set_var("AGENT_GUIDANCE_DEVICE", "directml");
-    }
-    let (prov_dml, name_dml) = detect_optimal_provider();
-    assert_eq!(prov_dml, ExecutionProvider::DirectML { device_id: 0 });
-    assert!(name_dml.contains("DirectML"));
-    assert!(prov_dml.is_gpu());
+    let dml_chain = resolve_provider_candidates_for_override("directml");
+    #[cfg(feature = "directml")]
+    assert_eq!(
+        dml_chain,
+        vec![ExecutionProvider::DirectML { device_id: 0 }, ExecutionProvider::Cpu]
+    );
+    #[cfg(not(feature = "directml"))]
+    assert_eq!(dml_chain, vec![ExecutionProvider::Cpu]);
 
-    unsafe {
-        std::env::set_var("AGENT_GUIDANCE_DEVICE", "cuda");
-    }
-    let (prov_cuda, name_cuda) = detect_optimal_provider();
-    assert_eq!(prov_cuda, ExecutionProvider::Cuda { device_id: 0 });
-    assert!(name_cuda.contains("CUDA"));
-    assert!(prov_cuda.is_gpu());
+    let cuda_chain = resolve_provider_candidates_for_override("cuda");
+    #[cfg(any(feature = "cuda", feature = "onnx-cuda"))]
+    assert_eq!(
+        cuda_chain,
+        vec![ExecutionProvider::Cuda { device_id: 0 }, ExecutionProvider::Cpu]
+    );
+    #[cfg(not(any(feature = "cuda", feature = "onnx-cuda")))]
+    assert_eq!(cuda_chain, vec![ExecutionProvider::Cpu]);
 
-    unsafe {
-        std::env::set_var("AGENT_GUIDANCE_DEVICE", "auto");
-    }
     let (prov_auto, _) = detect_optimal_provider();
     assert!(matches!(
         prov_auto,
         ExecutionProvider::Cpu | ExecutionProvider::DirectML { .. } | ExecutionProvider::Cuda { .. }
     ));
+}
+
+#[test]
+fn test_resolve_provider_candidates_priority_and_cpu_fallback() {
+    assert_eq!(
+        resolve_provider_candidates_for_override("cpu"),
+        vec![ExecutionProvider::Cpu]
+    );
+
+    for mode in ["auto", "cuda", "directml", "dml"] {
+        let chain = resolve_provider_candidates_for_override(mode);
+        assert!(
+            !chain.is_empty(),
+            "Provider candidate chain for '{}' must not be empty",
+            mode
+        );
+        assert_eq!(
+            chain.last().copied(),
+            Some(ExecutionProvider::Cpu),
+            "Provider candidate chain for '{}' must end with CPU RAM fallback",
+            mode
+        );
+    }
+
+    let auto_chain = resolve_provider_candidates_for_override("auto");
+    let first_cpu_idx = auto_chain
+        .iter()
+        .position(|p| matches!(p, ExecutionProvider::Cpu))
+        .expect("CPU fallback must exist");
+    for (idx, prov) in auto_chain.iter().enumerate() {
+        if idx < first_cpu_idx {
+            assert!(prov.is_gpu(), "GPU providers must precede CPU fallback");
+            assert!(prov.is_compiled(), "Auto candidates must be compiled");
+        }
+    }
 }
 
 #[test]
@@ -125,5 +158,69 @@ fn test_model_discovery_precedence() {
     assert!(discovered.to_string_lossy().contains("bge-small-en-v1.5-q8.onnx"));
 
     // Cleanup
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_pool_and_normalize_cls_mode() {
+    let shape = [2i64, 2, 2];
+    // Item 0: CLS [3, 4], Tok1 [99, 99] -> [0.6, 0.8]
+    // Item 1: CLS [0, 5], Tok1 [99, 99] -> [0.0, 1.0]
+    let data = [3.0f32, 4.0, 99.0, 99.0, 0.0, 5.0, 99.0, 99.0];
+    let mask = [1i64, 1, 1, 1];
+
+    let res = OnnxQuantizedModel::pool_and_normalize_with_mode(
+        &shape,
+        &data,
+        &mask,
+        2,
+        2,
+        PoolingMode::Cls,
+    )
+    .unwrap();
+    assert_eq!(res.len(), 2);
+    assert!((res[0][0] - 0.6).abs() < 1e-5);
+    assert!((res[0][1] - 0.8).abs() < 1e-5);
+    assert!((res[1][0] - 0.0).abs() < 1e-5);
+    assert!((res[1][1] - 1.0).abs() < 1e-5);
+}
+
+#[test]
+fn test_discover_model_file_checks_onnx_subdir() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_onnx_subdir_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let onnx_dir = temp_dir.join("onnx");
+    std::fs::create_dir_all(&onnx_dir).unwrap();
+    std::fs::write(onnx_dir.join("model_int8.onnx"), b"dummy").unwrap();
+
+    let (discovered, is_quantized) = OnnxQuantizedModel::discover_model_file(&temp_dir).unwrap();
+    assert!(is_quantized);
+    assert!(discovered.ends_with("model_int8.onnx"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_resolve_onnx_dylib_path_ignores_missing_and_detects_real_file() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_ort_dylib_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let missing_file = temp_dir.join("nonexistent_onnxruntime.dll");
+    assert_ne!(
+        resolve_onnx_dylib_path_with_override(missing_file.to_str()).as_deref(),
+        Some(missing_file.as_path())
+    );
+
+    let dummy_dylib = temp_dir.join("dummy_onnxruntime.dll");
+    std::fs::write(&dummy_dylib, b"not-a-real-dll").unwrap();
+    assert_eq!(
+        resolve_onnx_dylib_path_with_override(dummy_dylib.to_str()).as_deref(),
+        Some(dummy_dylib.as_path())
+    );
+
+    // Should never panic or crash even when checking system availability
+    let _ = ensure_onnx_runtime_ready();
+
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

@@ -33,7 +33,8 @@ pub(super) fn write_file_atomically(path: &Path, content: &str) -> Result<()> {
 
 pub mod matching;
 pub use matching::{
-    generate_session_diff_summary, get_semantic_relevant_learnings, write_handoff_summary,
+    DEFAULT_LEARNINGS_SIMILARITY_THRESHOLD, generate_session_diff_summary,
+    get_semantic_relevant_learnings, write_handoff_summary,
 };
 
 #[cfg(test)]
@@ -86,8 +87,8 @@ pub(crate) fn parse_learnings_file(proj_path: &Path) -> Vec<LearningItem> {
                 current_pinned = false;
                 current_cat = header.to_string();
             }
-        } else if trimmed.starts_with("- ") {
-            let entry = trimmed[2..].trim().to_string();
+        } else if let Some(rest) = trimmed.strip_prefix("- ") {
+            let entry = rest.trim().to_string();
             if !entry.is_empty() {
                 items.push(LearningItem {
                     category: current_cat.clone(),
@@ -199,25 +200,25 @@ pub fn record_project_learning(
         duplicate_found = true;
     }
 
-    // 2. Semantic Deduplication check via ML vector similarity (Cosine >= 0.92 for recent category items)
-    if !duplicate_found {
-        if let Some(model) = crate::ml::embeddings::try_cached_model() {
-            let new_text = format!("{}: {}", clean_cat, sanitized_learning);
-            if let Ok(new_vec) = model.embed_text(&new_text, Some("passage")) {
-                for existing in items.iter_mut().rev().take(10) {
-                    if existing.category == clean_cat {
-                        let existing_text = format!("{}: {}", existing.category, existing.content);
-                        if let Ok(ex_vec) = model.embed_text(&existing_text, Some("passage")) {
-                            let sim = crate::ml::embeddings::cosine_similarity(&new_vec, &ex_vec);
-                            if sim >= 0.92 {
-                                existing.content = sanitized_learning.clone();
-                                if is_pinned {
-                                    existing.is_pinned = true;
-                                }
-                                duplicate_found = true;
-                                info!("Semantic duplicate learning updated (Cosine: {:.2}): '{}'", sim, sanitized_learning);
-                                break;
+    // 2. Semantic Deduplication check via ML vector similarity (Cosine >= 0.88 for recent category items)
+    if !duplicate_found
+        && let Some(model) = crate::ml::embeddings::try_cached_model()
+    {
+        let new_text = format!("{}: {}", clean_cat, sanitized_learning);
+        if let Ok(new_vec) = model.embed_text(&new_text, Some("passage")) {
+            for existing in items.iter_mut().rev().take(10) {
+                if existing.category == clean_cat {
+                    let existing_text = format!("{}: {}", existing.category, existing.content);
+                    if let Ok(ex_vec) = model.embed_text(&existing_text, Some("passage")) {
+                        let sim = crate::ml::embeddings::cosine_similarity(&new_vec, &ex_vec);
+                        if sim >= 0.88 {
+                            existing.content = sanitized_learning.clone();
+                            if is_pinned {
+                                existing.is_pinned = true;
                             }
+                            duplicate_found = true;
+                            info!("Semantic duplicate learning updated (Cosine: {:.2}): '{}'", sim, sanitized_learning);
+                            break;
                         }
                     }
                 }
