@@ -12,7 +12,7 @@ All code inspection, modification, and execution tools require `task_pipeline` t
 
 ### 1. `task_pipeline` -- Call First (Unlocks Priority Gate)
 
-One-stop context preparation, Turn 1 skill discovery, and priority gate unlocker. Initializes workspace boundaries, detects project architectural patterns, auto-bundles skill search proposals (`phase="plan"`), synthesizes domain/feature blueprints (300 LOC soft cohesion limit & AST complexity targets), and injects memorized project learnings in a single token-bounded response (eliminating a separate `guidance(operation="search")` roundtrip).
+One-stop context preparation, Turn 1 skill discovery, and priority gate unlocker. Initializes workspace boundaries, detects real project directory topology and architectural patterns, auto-bundles skill search proposals (`phase="plan"`), synthesizes repo-native blueprints (calibrated adaptive soft cohesion limits & AST complexity targets), and injects memorized project learnings in a single token-bounded response (eliminating a separate `guidance(operation="search")` roundtrip).
 
 ```python
 task_pipeline(
@@ -26,7 +26,7 @@ task_pipeline(
 **Returns formatted markdown containing:**
 - `Task`, `Active Phase`, and `Project` summary (with total indexed file count).
 - `Project Memorized Learnings` — semantically relevant past session learnings from `.agent-context/learnings.md`.
-- `Dynamic Split Blueprint` — upfront domain/feature blueprint tailored to detected architecture (Clean Architecture, Layered Architecture, Package by Feature, CLI Pipeline, Flat Library, Orchestrator) and review candidates (`> 300 LOC`).
+- `Dynamic Split Blueprint` — upfront domain/feature blueprint grounded in real repo directories, detected architecture (Clean Architecture, Layered Architecture, Package by Feature, CLI Pipeline, Flat Library, Orchestrator), calibrated quality baseline, and review candidates exceeding their adaptive soft limit.
 - `Architecture Guidance` & `Core Phase Rules` — targeted execution mandates for active phase.
 - `Priority Gate: PASSED` — confirms unlock for subsequent MCP tool calls.
 - `-> NEXT STEP` — clear directive guiding next tool execution.
@@ -104,7 +104,7 @@ guidance(
 | `list` | -- | List all registered skills in embedded catalog and workspace (`.agents/skills`). |
 | `docs` | `query` \| `identifier` | Search technical documentation cheat-sheets with token-bounded markdown slicing (< 400 tokens). |
 | `workflow` | `identifier` (stage) | Load stage workflow guide (`plan`, `context`, `build`, `test`, `review`). |
-| `precode` | `query` | Structured pre-code checklist (Domain Cohesion, 300 LOC Soft Limit, AST Complexity Targets & Static Linter Hints, Language Rules, Symbol Grounding, Error Boundaries). |
+| `precode` | `query` | Structured pre-code checklist (Real Repo Topology, Adaptive Quality Thresholds, AST Complexity Targets & Static Linter Hints, Language Rules, Symbol Grounding, Error Boundaries). |
 | `verify` | `verification_command`, `expected_output_keyword` | Register empirical verification contract to satisfy anti-hallucination mandate. |
 | `ui_ux` | `query` | Retrieve UI/UX guidelines and modern design standards. |
 | `reindex_skills` | -- | Force refresh semantic vector index for skills and rebuild local passage cache (`~/.agent-guidance/passage_vectors.bin`). (Alias: `reindex`). |
@@ -122,7 +122,7 @@ guidance(operation="verify", verification_command="cargo test --bin agent-guidan
 
 ### 4. `project_context` -- Code Graph, AST & Semantic Search Engine
 
-Read, search, navigate code graphs, and explore project files with built-in token budgets (300-line token read budget), AST analysis, and persistent SQLite storage.
+Read, search, navigate code graphs, and explore project files with function-aware token budgets (default `400L` whole-file / up to `800L` per symbol, configurable in `.agent-guidance.toml`), AST analysis, and persistent SQLite storage.
 
 ```python
 project_context(
@@ -136,7 +136,7 @@ project_context(
     loc_budget: int = 250,             # LOC budget for subgraph_bundle (default: 250, clamped: 50..=500)
     max_depth: int = 3,                # max directory depth for tree operation (default: 3, max: 5)
     start_line: int | None = None,     # 1-indexed start line for read slice
-    end_line: int | None = None,       # 1-indexed end line for read slice (max 300 LOC range)
+    end_line: int | None = None,       # 1-indexed end line for read slice (400L default, expands up to 800L for a single enclosing fn)
     view_mode: str = "full",           # read mode: "full" | "skeleton" | "zoom" | "slice"
     mode: str = "drift",               # GraphRAG query mode: "global" | "local" | "drift" | "basic"
     scope: str = "all",                # scope for navigate: "symbols" | "files" | "edges" | "content"
@@ -157,7 +157,7 @@ project_context(
 | `search` | `query` | 6-Phase Instant Cascade (<100ms): Alias Cache (<1ms) → Symbol FTS5 (<5ms) → Content FTS5 (<5ms) → Symbol Vectors (<50ms) → RAG Content Vectors (<100ms) → Linked Sibling Projects. Blends multi-result hits across cascade, bypasses alias cache short-circuiting on code syntax queries, and restricts auto-learning to natural multi-word phrases. |
 | `subgraph_bundle` | `target_symbol` (or `query` / `symbol`) | Single-turn multi-file context pack: Target symbol definition + 1-hop caller snippets + 1-hop callee snippets under token budget (default 250 LOC, clamped 50..=500). Supports URI spec syntax (`path#symbol`), direct/deferred edit authorization (`authorize=True`), and full dependency authorization (`authorize_all=True`). (Alias: `bundle`). |
 | `tree` | -- | Repository directory tree scan. Accepts `max_depth` (default: 3, range: 1..=5). |
-| `read` | `relative_path` \| `relative_paths` | Bounded file read enforcing a 300-line token read budget (distinct from the file-size soft limit), bypassing markdown compression to preserve source formatting, and blocking external absolute paths by default (`allow_cross_workspace=False`). In single-file or multi-file cluster mode, supports universal Target Path Specs (`path#symbol`, `path:start-end`), pending new file declarations (`[NEW FILE - Pending Creation]`), direct/deferred edit authorization (`authorize=True`), and Session-Bounded AST Response Caching (30s TTL + disk `mtime` invalidation). Supports dedicated aliases `cluster_read`, `read_cluster`, `read_and_authorize`, and `read_auth`. |
+| `read` | `relative_path` \| `relative_paths` | Function-aware bounded file read (default `400L` whole-file / `1600L` cluster budget, expanding up to `800L` for `target_symbol`/`#symbol` and single-function ranges, configurable via `.agent-guidance.toml` `[read]`), bypassing markdown compression to preserve source formatting, and blocking external absolute paths by default (`allow_cross_workspace=False`). In single-file or multi-file cluster mode, supports universal Target Path Specs (`path#symbol`, `path:start-end`), pending new file declarations (`[NEW FILE - Pending Creation]`), direct/deferred edit authorization (`authorize=True`), and Session-Bounded AST Response Caching (30s TTL + disk `mtime` invalidation). Supports dedicated aliases `cluster_read`, `read_cluster`, `read_and_authorize`, and `read_auth`. |
 | `symbols` | `relative_path` | Extract functions, structs, enums, classes, and traits across 6+ languages (Alias: `structure`). |
 | `references` | `query` | Instant symbol usage lookup across codebase (<5ms SQLite FTS5 index). |
 | `callers` | `query` | Graph query traversing AST call edges to identify all functions/modules that call target symbol (Alias: `incoming_calls`). |
@@ -194,7 +194,7 @@ project_context(operation="graph_rag", project_path="E:/Github/MyApp", query="au
 
 ### 5. `workflow_gate` -- Governance & Stage State Machine
 
-Manage active workflow stages, authorize file edits (AST complexity & 300 LOC soft cohesion advisories, domain cohesion checks), approve implementation plans, record test verifications, or restore rollback snapshots.
+Manage active workflow stages, authorize file edits (project-adaptive AST complexity & cohesion advisories, domain cohesion checks), approve implementation plans, record test verifications, or restore rollback snapshots.
 
 ```python
 workflow_gate(
@@ -222,7 +222,7 @@ workflow_gate(
 | `status` | Display full workflow state: active stage, plan approval flag, fix attempt count, edit authorization status. |
 | `set_stage` | Manually transition workflow stage (`Context`, `Plan`, `Ask_Revise`, `Build`, `Test_Recheck`, `Fix`, `Proposal`, `Review`). |
 | `set_architecture` | Detect, lock, and persist architectural pattern in `.agent-context/architecture.json`. |
-| `authorize_edit` | Authorize editing a file. Attaches non-blocking AST quality advisories (`SOFT_FILE_LOC_LIMIT = 300`, `MAX_FUNCTION_LOC = 60`, `MAX_CYCLOMATIC = 10`, `MAX_COGNITIVE = 15`, `MAX_NESTING_DEPTH = 4`), `DOMAIN_COHESION_ADVISORY`, and cross-directory co-change hints, triggers zero-turn transition (`Plan -> Build` if approved), creates rollback snapshot, and unlocks write permission. |
+| `authorize_edit` | Authorize editing a file. Attaches non-blocking project-adaptive AST quality advisories (calibrated P80/P85 + file role + `.agent-guidance.toml` overrides with repo-native split targets), `DOMAIN_COHESION_ADVISORY`, and cross-directory co-change hints, triggers zero-turn transition (`Plan -> Build` if approved), creates rollback snapshot, and unlocks write permission. |
 | `advance` | Composite check, approval, and stage transition in a single call. Emits non-blocking post-edit quality and AST complexity advisories with static linter hints when advancing to `Proposal`/`Review`. (Alias: `advance_stage`). |
 | `approve_plan` | Record explicit plan approval (requires `user_confirmed=True` or approval keyword), clear Fast-Path flags, and transition to `Build`. Supports **Server-Side Auto-Auth**: automatically extracts target files from `implementation_plan.md` (or custom `artifact_path`), combines them with `relative_paths` and queued `deferred_authorized_paths`, and batch pre-authorizes them in 1 turn with soft domain cohesion and AST quality advisories. (Alias: `approve`). |
 | `pass_verification` | Validate `verification_output` against registered `expected_output_keyword` (when set), record empirical verification pass, and reset fix attempt counter. |
@@ -235,7 +235,7 @@ $$\text{Context} \longrightarrow \text{Plan} \longrightarrow \text{Ask\_Revise} 
 * **Build Gate**: Transitioning to `Build` or editing files requires `plan_approved = true`.
 * **Fix Circuit Breaker**: Exceeding 3 consecutive fix attempts trips the circuit breaker, resetting stage to `Ask_Revise`, resetting `plan_approved = false`, and requiring user intervention.
 * **Domain Cohesion Advisory (New Files)**: Emits non-blocking `DOMAIN_COHESION_ADVISORY` warnings when a new file uses plural container suffixes (`*utils`, `*helpers`, `*services`, etc.) or multi-component justifications to encourage grouping by domain/feature.
-* **300 LOC Soft Limit & Built-in AST Complexity Analyzer**: Emits non-blocking warnings when a non-exempt file exceeds `SOFT_FILE_LOC_LIMIT = 300` or any function exceeds `MAX_FUNCTION_LOC = 60` (target 15-40), `MAX_CYCLOMATIC = 10` (flat `match`/`switch` arms = `+1`), `MAX_COGNITIVE = 15` (flat `else if` chains and `condition` nodes kept at parent nesting depth), or `MAX_NESTING_DEPTH = 4`. Exempts dedicated test paths, `#[cfg(test)]`/`#[test]`, docs, configs, data, assets, and `.mdc` rule files (`gate_exemptions.rs`).
+* **Project-Adaptive Soft Cohesion & Built-in AST Complexity Analyzer**: Auto-calibrates soft file/function thresholds from `code_graph.db` (P80/P85) with language cold-start fallbacks, file-role multipliers, and optional `.agent-guidance.toml` (`[quality]`, `[quality.roles.*]`, `[[quality.overrides]]`) overrides. Uses cohesion-first multi-signal checks (suppressing noisy LOC-only notices on cohesive files) and recommends split targets matching the repo's real sibling conventions. Exempts dedicated test paths, `#[cfg(test)]`/`#[test]`, docs, configs, data, assets, and `.mdc` rule files (`gate_exemptions.rs`).
 * **Rule Precedence Hierarchy**: User's main rules (`AGENTS.md`, `RULES.md`, system prompt) strictly take precedence over injected tool micro-rules. Tool micro-rules appear as `[!NOTE]` advisories.
 * **Critical Hub Guard**: Files with $> 8$ dependents require `justification` with $\ge 10$ characters.
 

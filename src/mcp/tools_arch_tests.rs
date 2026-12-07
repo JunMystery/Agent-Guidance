@@ -165,3 +165,18 @@ fn test_architectural_decomposition_pattern_guidance() {
     assert!(cli.contains("CLI_Pipeline"));
     assert!(cli.contains("commands/"));
 }
+
+#[test]
+fn test_detect_architecture_ignores_skills_directory() {
+    let temp_dir = std::env::temp_dir().join(format!("arch_ignore_skills_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("skills/clean-architecture")).unwrap();
+    std::fs::write(temp_dir.join("skills/clean-architecture/domain.rs"), "pub struct S;").unwrap();
+    std::fs::create_dir_all(temp_dir.join("src/commands")).unwrap();
+    std::fs::write(temp_dir.join("src/commands/run.rs"), "pub fn run() {}").unwrap();
+
+    let detected = detect_project_architecture(&temp_dir);
+    assert_eq!(detected, "CLI_Pipeline");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

@@ -1,61 +1,51 @@
 use std::path::Path;
 #[cfg(test)]
 use crate::catalog::store::SkillItem;
+use crate::context::ast::AstLanguage;
 use crate::context::db::CodeGraphDb;
+use crate::context::quality::{resolve_file_thresholds, resolve_project_quality_profile};
 
-/// Generates an upfront architectural split blueprint based on the active repository code graph.
-/// Analyzes existing file sizes to detect candidates for splitting (>= 200 LOC) and proposes
-/// target sub-module structures aligned with the detected architectural pattern.
+/// Generates an upfront architectural split blueprint based on the active repository code graph,
+/// calibrated adaptive quality thresholds, and real repository directory topology.
 pub fn generate_dynamic_blueprint(proj_path: &Path, task: &str, arch_pattern: &str) -> String {
     let mut large_files = Vec::new();
-
     let db_path = proj_path.join(".agent-context").join("code_graph.db");
-    if db_path.exists() {
-        if let Ok(db) = CodeGraphDb::open_read_only(&db_path) {
-            // Extract keywords from task for relevance lookup
-            let words: Vec<&str> = task
-                .split_whitespace()
-                .filter(|w| w.len() > 3)
-                .collect();
+    let db_opt = if db_path.exists() {
+        CodeGraphDb::open_read_only(&db_path).ok()
+    } else {
+        None
+    };
+    let profile = resolve_project_quality_profile(proj_path, db_opt.as_ref());
 
-            for word in words {
-                if let Ok(syms) = db.search_symbols(word, 5) {
-                    for (file_path, sym_name, _line) in syms {
-                        let p_lower = file_path.to_lowercase();
-                        if p_lower.starts_with("skills/")
-                            || p_lower.starts_with("skills\\")
-                            || p_lower.starts_with(".agents")
-                            || p_lower.starts_with(".claude")
-                            || p_lower.starts_with(".opencode")
-                            || p_lower.ends_with("_test.rs")
-                            || p_lower.ends_with("_tests.rs")
-                            || p_lower.ends_with(".test.ts")
-                            || p_lower.ends_with(".spec.ts")
-                            || p_lower.ends_with(".test.js")
-                            || crate::mcp::tools::gate_edit::is_exempt_from_loc_limit(&file_path)
-                        {
+    if let Some(ref db) = db_opt {
+        let words: Vec<&str> = task.split_whitespace().filter(|w| w.len() > 3).collect();
+        for word in words {
+            if let Ok(syms) = db.search_symbols(word, 5) {
+                for (file_path, sym_name, _line) in syms {
+                    if crate::context::quality::calibration::is_excluded_calibration_path(&file_path) {
+                        continue;
+                    }
+                    let lang = AstLanguage::from_path(&file_path);
+                    let eff = resolve_file_thresholds(&profile, &file_path, lang);
+
+                    // Fast metadata check: skip tiny files before reading from disk
+                    if let Ok(Some((_hash, size, _mod))) = db.get_file_metadata(&file_path) {
+                        if (size as usize) < eff.soft_file_loc.saturating_mul(16) {
                             continue;
                         }
+                    }
 
-                        // Fast metadata check: if file size < 5KB, it cannot exceed 200 LOC
-                        if let Ok(Some((_hash, size, _mod))) = db.get_file_metadata(&file_path) {
-                            if size < 5000 {
-                                continue;
-                            }
-                        }
-
-                        let rel = Path::new(&file_path);
-                        if rel.is_absolute()
-                            || rel.components().any(|c| matches!(c, std::path::Component::ParentDir))
-                        {
-                            continue;
-                        }
-                        let full = proj_path.join(rel);
-                        if let Ok(content) = std::fs::read_to_string(&full) {
-                            let loc = content.lines().count();
-                            if loc > 300 && !large_files.iter().any(|(p, _, _)| p == &file_path) {
-                                large_files.push((file_path, sym_name, loc));
-                            }
+                    let rel = Path::new(&file_path);
+                    if rel.is_absolute()
+                        || rel.components().any(|c| matches!(c, std::path::Component::ParentDir))
+                    {
+                        continue;
+                    }
+                    let full = proj_path.join(rel);
+                    if let Ok(content) = std::fs::read_to_string(&full) {
+                        let loc = content.lines().count();
+                        if loc > eff.soft_file_loc && !large_files.iter().any(|(p, _, _, _)| p == &file_path) {
+                            large_files.push((file_path, sym_name, loc, eff.soft_file_loc));
                         }
                     }
                 }
@@ -66,24 +56,42 @@ pub fn generate_dynamic_blueprint(proj_path: &Path, task: &str, arch_pattern: &s
     let mut blueprint = String::new();
 
     if !large_files.is_empty() {
-        blueprint.push_str("### Cohesion Review Candidates (> 300 LOC soft limit):\n");
-        for (file, sym, loc) in &large_files {
+        blueprint.push_str("### Cohesion Review Candidates (> adaptive soft limit):\n");
+        for (file, sym, loc, limit) in &large_files {
             blueprint.push_str(&format!(
-                "- `{}` ({} LOC, `{}`) — check cohesion / extract fns >60L.\n",
-                file, loc, sym
+                "- `{}` ({} LOC > {} soft, `{}`) — check cohesion / extract complex fns.\n",
+                file, loc, limit, sym
             ));
         }
     }
 
-    let layout = match arch_pattern {
-        "Clean_Architecture" => "`domain/` | `usecase/` | `infrastructure/` | `entrypoint/`",
-        "Layered_Architecture" => "`controllers/` | `services/` | `models/` | `repository/`",
-        "Package_By_Feature" => "`<feature>/handlers.*` | `service.*` | `types.*`",
-        "CLI_Pipeline" => "`main.rs` | `commands/` | `core/`",
-        "Flat_Library" => "`lib.rs` | `internal/`",
-        _ => "thin entrypoint | domain-grouped feature modules",
+    let layout = if !profile.top_source_dirs.is_empty() {
+        profile
+            .top_source_dirs
+            .iter()
+            .map(|d| format!("`{}`", d))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    } else {
+        match arch_pattern {
+            "Clean_Architecture" => "`domain/` | `usecase/` | `infrastructure/` | `entrypoint/`".to_string(),
+            "Layered_Architecture" => "`controllers/` | `services/` | `models/` | `repository/`".to_string(),
+            "Package_By_Feature" => "`<feature>/handlers.*` | `service.*` | `types.*`".to_string(),
+            "CLI_Pipeline" => "`main.rs` | `commands/` | `core/`".to_string(),
+            "Flat_Library" => "`lib.rs` | `internal/`".to_string(),
+            _ => "thin entrypoint | domain-grouped feature modules".to_string(),
+        }
     };
     blueprint.push_str(&format!("Blueprint [{}]: {}\n", arch_pattern, layout));
+    blueprint.push_str(&format!(
+        "Quality Baseline [{}]: ~{}L soft file | <={}L fn | cyc <={} | cog <={} | nest <={}\n",
+        profile.base.source_label,
+        profile.base.soft_file_loc,
+        profile.base.max_fn_loc,
+        profile.base.max_cyclomatic,
+        profile.base.max_cognitive,
+        profile.base.max_nesting
+    ));
 
     blueprint
 }
@@ -201,16 +209,26 @@ mod tests {
 
     #[test]
     fn test_generate_dynamic_blueprint_patterns() {
-        let path = Path::new(".");
-        let bp_clean = generate_dynamic_blueprint(path, "manage inventory", "Clean_Architecture");
+        // Greenfield temp dir falls back to architectural layout hints
+        let greenfield = std::env::temp_dir().join(format!("bp_greenfield_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&greenfield);
+        std::fs::create_dir_all(&greenfield).unwrap();
+        let bp_clean = generate_dynamic_blueprint(&greenfield, "manage inventory", "Clean_Architecture");
         assert!(bp_clean.contains("Clean_Architecture"));
         assert!(bp_clean.contains("domain/"));
         assert!(bp_clean.contains("usecase/"));
+        assert!(bp_clean.contains("Quality Baseline"));
 
-        let bp_cli = generate_dynamic_blueprint(path, "cli parser", "CLI_Pipeline");
+        let bp_cli = generate_dynamic_blueprint(&greenfield, "cli parser", "CLI_Pipeline");
         assert!(bp_cli.contains("CLI_Pipeline"));
         assert!(bp_cli.contains("main.rs"));
         assert!(bp_cli.contains("commands/"));
+        let _ = std::fs::remove_dir_all(&greenfield);
+
+        // Existing repo surfaces its real top source directories instead of generic placeholders
+        let repo_bp = generate_dynamic_blueprint(Path::new("."), "manage context", "CLI_Pipeline");
+        assert!(repo_bp.contains("src/mcp/") || repo_bp.contains("src/context/"), "Got: {}", repo_bp);
+        assert!(repo_bp.contains("Quality Baseline"));
     }
 
     #[test]

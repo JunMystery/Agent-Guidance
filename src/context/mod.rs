@@ -10,6 +10,7 @@ pub mod healing;
 pub mod indexer;
 pub mod lsp;
 pub mod multi_project;
+pub mod quality;
 pub mod scanner;
 pub mod search;
 pub mod watcher;

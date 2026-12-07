@@ -39,45 +39,37 @@ pub fn detect_project_architecture(proj_path: &Path) -> String {
     }
 
     let files = scan_project(proj_path, 8);
-    let paths: Vec<String> = files.into_iter().map(|f| f.path.to_lowercase()).collect();
+    let source_dir_segments: Vec<Vec<String>> = files
+        .into_iter()
+        .map(|f| f.path.replace('\\', "/").to_lowercase())
+        .filter(|p| {
+            !crate::context::quality::topology::has_noise_directory_segment(p)
+                && !crate::mcp::tools::gate_exemptions::is_exempt_from_loc_limit(p)
+        })
+        .map(|p| {
+            let mut segs: Vec<String> = p.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect();
+            if !segs.is_empty() {
+                segs.pop(); // exclude filename; match directory segments only
+            }
+            segs
+        })
+        .collect();
 
-    let detected = if paths.iter().any(|p| {
-        p.contains("domain")
-            || p.contains("usecase")
-            || p.contains("use_case")
-            || p.contains("infrastructure")
-            || p.contains("infra")
-            || p.contains("entities")
-            || p.contains("entity")
-    }) {
+    let has_dir_seg = |targets: &[&str]| -> bool {
+        source_dir_segments
+            .iter()
+            .any(|segs| segs.iter().any(|s| targets.contains(&s.as_str())))
+    };
+
+    let detected = if has_dir_seg(&["domain", "usecase", "usecases", "use_case", "use_cases", "infrastructure", "infra", "entities", "entity"]) {
         "Clean_Architecture".to_string()
-    } else if paths.iter().any(|p| {
-        p.contains("controller")
-            || p.contains("service")
-            || p.contains("model")
-            || p.contains("viewmodel")
-            || p.contains("repository")
-            || p.contains("dao")
-            || p.contains("database")
-    }) {
+    } else if has_dir_seg(&["controller", "controllers", "service", "services", "model", "models", "viewmodel", "viewmodels", "repository", "repositories", "dao", "database"]) {
         "Layered_Architecture".to_string()
-    } else if paths.iter().any(|p| {
-        p.contains("feature")
-            || p.contains("module")
-            || p.contains("screens")
-            || p.contains("pages")
-    }) {
+    } else if has_dir_seg(&["feature", "features", "module", "modules", "screens", "pages"]) {
         "Package_By_Feature".to_string()
-    } else if paths.iter().any(|p| {
-        p.contains("commands")
-            || p.contains("command")
-            || p.contains("cli")
-            || p.contains("cmd")
-            || p.contains("args")
-            || p.contains("opt")
-    }) {
+    } else if has_dir_seg(&["commands", "command", "cli", "cmd", "args", "opt"]) {
         "CLI_Pipeline".to_string()
-    } else if paths.len() <= 12 {
+    } else if source_dir_segments.len() <= 12 {
         "Flat_Library".to_string()
     } else {
         "Orchestrator".to_string()

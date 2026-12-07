@@ -1,7 +1,66 @@
 use std::path::Path;
 
+use crate::context::db::CodeGraphDb;
+
+/// Checks whether a new file name or justification suggests cross-domain bundling,
+/// respecting established sibling conventions in the target directory.
+pub(crate) fn validate_new_file_modularity_in_project(
+    proj_path: &Path,
+    rel_path: &str,
+    justification: &str,
+    db: Option<&CodeGraphDb>,
+) -> Option<String> {
+    if crate::context::ast::metrics::is_test_file_path(rel_path) {
+        return None;
+    }
+
+    let file_path = Path::new(rel_path);
+    let file_name = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let file_stem = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+    let clean_stem = file_stem.replace('-', "_");
+
+    for suffix in COMPOUND_SUFFIXES {
+        if clean_stem == *suffix
+            || clean_stem.ends_with(&format!("_{}", suffix))
+            || (clean_stem.len() > suffix.len() && clean_stem.ends_with(suffix))
+        {
+            if crate::context::quality::topology::parent_dir_uses_plural_convention(
+                proj_path,
+                rel_path,
+                suffix,
+                db,
+            ) {
+                continue;
+            }
+            let rec = crate::context::quality::topology::infer_split_recommendation(
+                proj_path,
+                rel_path,
+                db,
+                "Auto",
+            );
+            return Some(format!(
+                "**DOMAIN_COHESION_ADVISORY**: New file `{}` (`{}`) uses container suffix `*{}`. Verify it serves ONE cohesive domain/use case (repo sibling convention: `{}` -> `{}`).",
+                rel_path, file_name, suffix, rec.sibling_style, rec.suggested_target_pattern
+            ));
+        }
+    }
+
+    check_multi_component_justification(rel_path, justification)
+}
+
+const COMPOUND_SUFFIXES: &[&str] = &[
+    "modals", "dialogs", "drawers", "forms", "tables", "cards", "panels", "widgets",
+    "components", "views", "screens", "pages",
+    "services", "handlers", "controllers", "managers", "repositories", "endpoints",
+    "routes", "actions", "mutations", "queries", "reducers",
+    "helpers", "utils", "utilities", "models", "entities", "adapters", "transformers", "listeners",
+    "providers", "subscribers", "factories", "builders", "validators", "converters",
+    "processors", "resolvers", "types",
+];
+
 /// Checks whether a new file name or justification suggests cross-domain bundling,
 /// returning a soft domain/feature cohesion advisory instead of a hard block.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn validate_new_file_modularity(rel_path: &str, justification: &str) -> Option<String> {
     if crate::context::ast::metrics::is_test_file_path(rel_path) {
         return None;
@@ -12,19 +71,8 @@ pub(crate) fn validate_new_file_modularity(rel_path: &str, justification: &str) 
     let file_stem = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
     let clean_stem = file_stem.replace('-', "_");
 
-    // 1. Language-agnostic plural container suffixes (e.g. *utils, *helpers, *services)
-    let compound_suffixes = [
-        "modals", "dialogs", "drawers", "forms", "tables", "cards", "panels", "widgets",
-        "components", "views", "screens", "pages",
-        "services", "handlers", "controllers", "managers", "repositories", "endpoints",
-        "routes", "actions", "mutations", "queries", "reducers",
-        "helpers", "utils", "utilities", "models", "entities", "adapters", "transformers", "listeners",
-        "providers", "subscribers", "factories", "builders", "validators", "converters",
-        "processors", "resolvers", "types",
-    ];
-
-    for suffix in compound_suffixes {
-        if clean_stem == suffix
+    for suffix in COMPOUND_SUFFIXES {
+        if clean_stem == *suffix
             || clean_stem.ends_with(&format!("_{}", suffix))
             || (clean_stem.len() > suffix.len() && clean_stem.ends_with(suffix))
         {
@@ -35,7 +83,10 @@ pub(crate) fn validate_new_file_modularity(rel_path: &str, justification: &str) 
         }
     }
 
-    // 2. Multi-component justification check
+    check_multi_component_justification(rel_path, justification)
+}
+
+fn check_multi_component_justification(rel_path: &str, justification: &str) -> Option<String> {
     let j_lower = justification.to_lowercase();
     let has_conjunction = j_lower.contains(" and ") || j_lower.contains(" & ") || j_lower.contains(" cùng ") || j_lower.contains(" và ") || j_lower.contains(",");
     let has_action = j_lower.contains("create") || j_lower.contains("add") || j_lower.contains("implement") || j_lower.contains("build") || j_lower.contains("introduce");

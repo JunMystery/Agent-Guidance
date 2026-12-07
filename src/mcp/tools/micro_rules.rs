@@ -227,7 +227,14 @@ mod tests {
             "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.",
         );
         let upgraded = ToolRulesConfig::upgrade_legacy_rule("project_context", &legacy);
-        assert!(upgraded.rule.contains("soft cohesion check"));
+        assert!(upgraded.rule.contains("function-aware"), "Got: {}", upgraded.rule);
+
+        let v205_legacy = ToolRuleItem::new(
+            true,
+            "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.",
+        );
+        let upgraded_v205 = ToolRulesConfig::upgrade_legacy_rule("project_context", &v205_legacy);
+        assert!(upgraded_v205.rule.contains("function-aware"), "Got: {}", upgraded_v205.rule);
 
         let custom = ToolRuleItem::new(true, "My custom project rule");
         let preserved = ToolRulesConfig::upgrade_legacy_rule("project_context", &custom);

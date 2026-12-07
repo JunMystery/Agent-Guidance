@@ -1,5 +1,6 @@
 //! AST parsing and symbol extraction module using Tree-Sitter & Polyglot Engine.
 
+pub mod cohesion;
 pub mod database;
 pub mod dataflow_def;
 pub mod dataflow_walker;
@@ -20,7 +21,9 @@ pub mod zoom;
 
 pub use dataflow_walker::extract_dataflow;
 pub use engine::AstEngine;
+#[allow(unused_imports)]
 pub use metrics::analyze_file_path;
+pub use metrics::analyze_file_path_for_project;
 pub use test_safety::{analyze_safety_path, analyze_verification_command};
 pub use trait_walker::extract_trait_bindings;
 pub use types::AstLanguage;

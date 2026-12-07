@@ -1,7 +1,7 @@
 # Agent Guidance MCP Server
 
 [![Releases](https://img.shields.io/github/v/release/JunMystery/Agent-Guidance?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases)
-[![Version](https://img.shields.io/badge/Version-v2.0.5-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.0.5)
+[![Version](https://img.shields.io/badge/Version-v2.0.6-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.0.5)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
 ![Agent Guidance Hero Banner](docs/images/hero-banner.png)
@@ -32,12 +32,12 @@
 
 AI coding agents frequently struggle on real repositories (5k–50k+ LOC): they dump huge source files into context, generate sprawling monolithic modules, repeat verbose boilerplate across turns, and get stuck in blind edit-fail loops. Agent Guidance replaces ad-hoc prompting with structural engineering guardrails:
 
-| Capability | Without Agent Guidance | With Agent Guidance (v2.0.5) |
+| Capability | Without Agent Guidance | With Agent Guidance (v2.0.6) |
 | :--- | :--- | :--- |
-| **Modularity & Function Quality** | Agents write 800–1,500 LOC monoliths mixing persistence, routing, and UI logic in one file. | **300 LOC Soft Cohesion Limit + Polyglot AST Analyzer** (target functions 15–40 LOC, warn > 60 LOC, cyclomatic <= 10, cognitive <= 15, nesting <= 4) paired with detected architecture blueprints. |
-| **Domain & Feature Cohesion** | Junk-drawer files (`utils.ts`, `helpers.py`, `services.go`) accumulate unrelated logic. | **Domain Cohesion Advisories** (`DOMAIN_COHESION_ADVISORY`) flag cross-domain container bags and suggest feature/domain colocation. |
+| **Modularity & Function Quality** | Agents write 800–1,500 LOC monoliths mixing persistence, routing, and UI logic in one file. | **Project-Adaptive Soft Cohesion & Polyglot AST Analyzer** (calibrated P80/P85 from `code_graph.db`, role multipliers, `.agent-guidance.toml` overrides, cohesion-first suppression, and repo-native split targets). |
+| **Domain & Feature Cohesion** | Junk-drawer files (`utils.ts`, `helpers.py`, `services.go`) accumulate unrelated logic. | **Domain Cohesion Advisories** (`DOMAIN_COHESION_ADVISORY`) respect established directory conventions and suggest feature/domain colocation matching sibling layout. |
 | **Codebase Onboarding** | Agents spend dozens of turns reading files linearly to guess call chains. | **Hierarchical GraphRAG + LSP + Data-Flow**: Level 0/1/2 community summaries, 1-hop `subgraph_bundle` (< 250 LOC), symbol definitions, and intra-procedural taint/dispatch tracing. |
-| **MCP Token Budget & Compaction** | Tool responses repeat static rules, raw JSON templates, and full 500-line skill docs every turn. | **Token Compaction Engine (v2.0.4+)**: Session-deduped `[Rule:...]` banners and authorization tips, telegraphic templates, AST skeleton folding (> 300 LOC), and token-aware skill slicing. |
+| **MCP Token Budget & Compaction** | Tool responses repeat static rules, raw JSON templates, and full 500-line skill docs every turn. | **Token Compaction Engine + Function-Aware Reads**: Session-deduped `[Rule:...]` banners, telegraphic templates, AST skeleton folding (`400L` default / up to `800L` per symbol), and token-aware skill slicing. |
 | **Skill Precision** | Unrelated checklists crowd the system prompt or dilute task instructions. | **Two-Stage Hybrid Vector + Cross-Encoder Retrieval** (`intfloat/multilingual-e5-small`) over **629 embedded skills** + local/staged overrides with mandatory user confirmation gates. |
 | **Test & Data Safety** | Blind test commands touch live user configs or production databases; repair loops spin indefinitely. | **Empirical Verification Contracts (`guidance verify`)**, `TEST_SAFETY_VIOLATION` blockers, pre-edit rollback snapshots, and a **3-attempt Fix Circuit Breaker**. |
 | **Runtime Footprint** | Running local neural models in every IDE window consumes gigabytes of RAM. | **Dual-Role Topology**: Thin local MCP client with SQLite FTS5 fallback + optional shared **Remote ML Worker** (`--server`, port `11998`) and shared **Daemon/Proxy** mode. |
@@ -151,7 +151,7 @@ Traditional coding agents waste large portions of their context window scanning 
   - `global`: High-level cross-module architectural reasoning.
   - `local`: Targeted symbol search with 1-hop and 2-hop dependency fan-out.
 - **Subgraph Bundling (`operation="subgraph_bundle"`)**: Packs the target symbol definition together with its 1-hop inbound callers and 1-hop outbound callees into a single LOC-bounded snippet (default `loc_budget=250`, clamped `50..500`).
-- **Bounded & Clustered Reads (`read`, `cluster_read`, `read_and_authorize`)**: Reads up to 8 files and 1,000 total lines in one turn (`300` lines per file cap). Files exceeding 300 LOC automatically switch to an **AST Structural Skeleton** unless a `target_symbol` or `start_line`/`end_line` slice is requested, backed by a session-scoped AST response cache (30s TTL).
+- **Bounded & Clustered Reads (`read`, `cluster_read`, `read_and_authorize`)**: Reads up to 8 files and 1,600 total lines in one turn (`400L` default cap; expands up to `800L` for `target_symbol`/`#symbol` and ranges covering a single enclosing AST function, configurable in `.agent-guidance.toml`). Whole-file reads exceeding the read cap switch to an **AST Structural Skeleton** unless a symbol or range is requested, backed by a session-scoped AST response cache (30s TTL).
 - **6-Stage Search Cascade (`operation="search"`)**: Queries file matches, natural-language aliases (`learn_alias` / auto-learn), BM25 symbol FTS, vector symbols, full-text/RAG content, and **linked multi-project workspaces** (`linked:<project>/<path>`).
 - **Intra-Procedural Data-Flow & Trait Dispatch (`operation="data_flow"`)**: Traces forward variable sinks, backward parameter sources, `implements_trait`, `implements_method`, and `dynamic_dispatch` edges.
 - **LSP Precision (`definition`, `type_definition`, `references`)**: Delegates symbol lookup to configured language servers when available, with automatic fallback to Tree-sitter + FTS5.
@@ -183,7 +183,7 @@ Agent Guidance enforces an explicit, recoverable engineering lifecycle rather th
          v
   +---------------+
   |  Build Stage  | ---> Batch authorize_edit + Pre-Edit Snapshots
-  | workflow_gate | ---> Soft 300 LOC Cohesion & AST Complexity Alerts
+  | workflow_gate | ---> Project-Adaptive Cohesion & AST Complexity Alerts
   +------+--------+
          |
          v
@@ -201,7 +201,26 @@ Agent Guidance enforces an explicit, recoverable engineering lifecycle rather th
 ### Guardrails Enforced by the Server
 
 1. **Plan Approval Integrity**: `workflow_gate(action="approve_plan")` rejects unconfirmed self-approvals, explicit user negations, and `ask_question` survey answers mistaken for plan approvals (`FALSE_PLAN_APPROVAL_PROHIBITED`). When approved, it automatically parses target file paths from `implementation_plan.md` and drains queued deferred read authorizations in a single turn.
-2. **Soft 300 LOC Cohesion & Polyglot AST Metrics**: Files over 300 LOC trigger a non-blocking cohesion review question (*does this file mix unrelated responsibilities?*), keeping cohesive modules intact while flagging functions over `60` LOC, `cyclomatic > 10`, `cognitive > 15`, or `nesting > 4` across Rust, TypeScript/JavaScript, Python, Go, and Kotlin/Java.
+2. **Project-Adaptive Cohesion & Polyglot AST Metrics**: Auto-calibrates soft file/function thresholds from `code_graph.db` (P80/P85) with language cold-start defaults, file-role multipliers (`UiComponent`, `RouterOrDispatch`, `SchemaOrTypes`, `Entrypoint`), and optional `.agent-guidance.toml` overrides. Cohesive files with clean functions skip noisy LOC-only warnings, while mixed-responsibility or complex modules (`cyclomatic`, `cognitive`, `nesting`) receive split suggestions grounded in real repo directories and sibling conventions across Rust, TypeScript/JavaScript, Python, Go, and Kotlin/Java:
+
+```toml
+# Optional project-root .agent-guidance.toml
+[quality]
+soft_file_loc = 400
+max_fn_loc = 70
+
+[quality.roles.ui_component]
+soft_file_loc = 480
+
+[[quality.overrides]]
+glob = "src/dashboard_src/js/**"
+soft_file_loc = 520
+
+[read]
+default_read_cap = 400
+max_symbol_read_cap = 800
+cluster_line_budget = 1600
+```
 3. **Workspace & Blast-Radius Protection**: Blocks path traversal (`..`, NUL bytes), protects cross-workspace paths unless `allow_cross_workspace=true`, warns on Critical Hub files (`> 8` callers), surfaces git co-change coupling alerts, and creates rollback snapshots under `.agent-context/snapshots/`.
 4. **Test-Safety & Empirical Verification**: `guidance(operation="verify")` registers a command + expected output keyword, blocks `TEST_SAFETY_VIOLATION` issues (such as mock target mismatches or production-mutating test commands), reminds agents to run static linters (`cargo clippy`, `eslint`, `ruff`, `golangci-lint`), and emits live-data sandboxing advisories.
 5. **Fix Circuit Breaker**: After 3 consecutive failed fix attempts, `workflow_gate` locks further edits and prompts rollback/human review.

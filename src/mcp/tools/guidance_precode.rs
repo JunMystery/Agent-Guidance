@@ -170,29 +170,57 @@ pub(crate) fn handle_precode(
     let lang_rules = rules_vec.join("\n   ");
     let linter_hint = linters_vec.join(" ; ");
 
-    let arch_blueprint = match active_arch.as_str() {
-        "Clean_Architecture" => {
-            "- Domain/Feature Grouping: Colocate files by domain (`domain/`, `usecase/`, `infrastructure/`, `entrypoint/`) so changes stay localized."
-        }
-        "Layered_Architecture" => {
-            "- Domain/Feature Grouping: Group cohesive use cases across `controllers/`, `services/`, `models/`."
-        }
-        "Package_By_Feature" => {
-            "- Domain/Feature Grouping: Keep feature entry, handlers, service, and types colocated under `<feature>/`."
-        }
-        "CLI_Pipeline" => {
-            "- Domain/Feature Grouping: Keep `main` as thin CLI dispatcher, group sub-commands in `commands/`, and core logic in `core/`."
-        }
-        "Flat_Library" => {
-            "- Domain/Feature Grouping: Keep public API facade clean and group internal modules by domain."
-        }
-        _ => {
-            "- Domain/Feature Grouping: Group files serving the same use case or domain close together to minimize cross-module side effects."
+    let db_path = proj_path.join(".agent-context").join("code_graph.db");
+    let db_opt = if db_path.exists() {
+        crate::context::db::CodeGraphDb::open_read_only(&db_path).ok()
+    } else {
+        None
+    };
+    let profile = crate::context::quality::resolve_project_quality_profile(&proj_path, db_opt.as_ref());
+
+    let arch_blueprint = if !profile.top_source_dirs.is_empty() {
+        format!(
+            "- Domain/Feature Grouping: Follow existing repo layout ({}) so changes stay localized.",
+            profile.top_source_dirs.join(", ")
+        )
+    } else {
+        match active_arch.as_str() {
+            "Clean_Architecture" => {
+                "- Domain/Feature Grouping: Colocate files by domain (`domain/`, `usecase/`, `infrastructure/`, `entrypoint/`) so changes stay localized.".to_string()
+            }
+            "Layered_Architecture" => {
+                "- Domain/Feature Grouping: Group cohesive use cases across `controllers/`, `services/`, `models/`.".to_string()
+            }
+            "Package_By_Feature" => {
+                "- Domain/Feature Grouping: Keep feature entry, handlers, service, and types colocated under `<feature>/`.".to_string()
+            }
+            "CLI_Pipeline" => {
+                "- Domain/Feature Grouping: Keep `main` as thin CLI dispatcher, group sub-commands in `commands/`, and core logic in `core/`.".to_string()
+            }
+            "Flat_Library" => {
+                "- Domain/Feature Grouping: Keep public API facade clean and group internal modules by domain.".to_string()
+            }
+            _ => {
+                "- Domain/Feature Grouping: Group files serving the same use case or domain close together to minimize cross-module side effects.".to_string()
+            }
         }
     };
 
     format!(
-        "# Pre-Code Verification Checklist\n\n- Primary Language: {}\n- Architecture Pattern: {}\n\n1. **Domain Cohesion & Soft Quality Thresholds**:\n   {}\n   - *Soft 300 LOC Limit*: Treat 300 LOC as a review prompt (is this file mixing unrelated responsibilities?), not a hard wall. Prioritize small functions (15-40 LOC; warn > 60 LOC, cyclomatic <= 10, cognitive <= 15, nesting <= 4).\n2. **Language Rules & Static Linter**:\n   {}\n   - *Static Analysis*: Run `{}` alongside tests to catch complexity and nesting early.\n3. **Symbol & API Grounding**:\n   - Verify symbol signatures using `project_context(operation=\"symbols\")` or search before modifying callers.\n4. **Error Handling Integrity**:\n   - Preserve existing error boundaries. Never use unwrap() or empty catch blocks in production paths.\n5. **Test Isolation & Data-Boundary Safety**:\n   - Isolate tests into temp/in-memory sandboxes (never write to live APPDATA/~/.config/prod DB); prefer `patch.object`/DI over string-path mocks with call assertions, and use narrow atomic writes + empty-payload guards on production storage/backups.",
-        primary_lang, active_arch, arch_blueprint, lang_rules, linter_hint
+        "# Pre-Code Verification Checklist\n\n- Primary Language: {}\n- Architecture Pattern: {}\n\n1. **Domain Cohesion & Adaptive Quality Thresholds ({})**:\n   {}\n   - *Adaptive Soft Cohesion*: ~{} LOC soft file baseline (extreme: {}, role/glob-adjustable via `.agent-guidance.toml`). Prioritize small functions ({}-{} LOC; warn > {} LOC, cyclomatic <= {}, cognitive <= {}, nesting <= {}).\n2. **Language Rules & Static Linter**:\n   {}\n   - *Static Analysis*: Run `{}` alongside tests to catch complexity and nesting early.\n3. **Symbol & API Grounding**:\n   - Verify symbol signatures using `project_context(operation=\"symbols\")` or search before modifying callers.\n4. **Error Handling Integrity**:\n   - Preserve existing error boundaries. Never use unwrap() or empty catch blocks in production paths.\n5. **Test Isolation & Data-Boundary Safety**:\n   - Isolate tests into temp/in-memory sandboxes (never write to live APPDATA/~/.config/prod DB); prefer `patch.object`/DI over string-path mocks with call assertions, and use narrow atomic writes + empty-payload guards on production storage/backups.",
+        primary_lang,
+        active_arch,
+        profile.base.source_label,
+        arch_blueprint,
+        profile.base.soft_file_loc,
+        profile.base.extreme_file_loc,
+        profile.base.target_fn_min,
+        profile.base.target_fn_max,
+        profile.base.max_fn_loc,
+        profile.base.max_cyclomatic,
+        profile.base.max_cognitive,
+        profile.base.max_nesting,
+        lang_rules,
+        linter_hint
     )
 }

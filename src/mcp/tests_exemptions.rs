@@ -51,7 +51,7 @@ mod tests {
         let temp_dir = std::env::temp_dir().join(format!("doc_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&temp_dir);
         let large_md = temp_dir.join("01_large_plan.md");
-        let content = (1..=400).map(|i| format!("# Section {}: Details", i)).collect::<Vec<_>>().join("\n");
+        let content = (1..=450).map(|i| format!("# Section {}: Details", i)).collect::<Vec<_>>().join("\n");
         let _ = std::fs::write(&large_md, &content);
 
         let mut state = ServerState::new();
@@ -86,7 +86,7 @@ mod tests {
         );
         assert!(read_res.is_ok());
         let read_text = read_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-        assert!(!read_text.contains("Code Quality Note (Soft Limit > 300 LOC)"));
+        assert!(!read_text.contains("Code Quality Note"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

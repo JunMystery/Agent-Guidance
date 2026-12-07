@@ -193,7 +193,7 @@ impl ToolRulesConfig {
             "task_pipeline".to_string(),
             ToolRuleItem::new(
                 true,
-                "CALL FIRST before coding. Reset phase state, detect architecture, group by domain/feature, and treat 300 LOC as a soft cohesion limit (prioritize functions <= 60 LOC, cyclomatic <= 10, cognitive <= 15, nesting <= 4).",
+                "CALL FIRST before coding. Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
             ),
         );
         m.insert(
@@ -214,14 +214,14 @@ impl ToolRulesConfig {
             "project_context".to_string(),
             ToolRuleItem::new(
                 true,
-                "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.",
+                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
             ),
         );
         m.insert(
             "workflow_gate".to_string(),
             ToolRuleItem::new(
                 true,
-                "Batch-authorize file edits upfront. 300 LOC is a soft warning—review cohesion, function size/complexity, and domain grouping instead of splitting blindly.",
+                "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
             ),
         );
         m.insert(
@@ -241,13 +241,22 @@ impl ToolRulesConfig {
     /// Auto-upgrades unmodified legacy default rule strings saved in older configs.
     pub fn upgrade_legacy_rule(tool_name: &str, item: &ToolRuleItem) -> ToolRuleItem {
         let legacy: &[&str] = match tool_name {
-            "task_pipeline" => &["CALL FIRST before coding. Reset phase state, detect architecture, and verify modularity blueprint (<300 LOC cap across all phases)."],
+            "task_pipeline" => &[
+                "CALL FIRST before coding. Reset phase state, detect architecture, and verify modularity blueprint (<300 LOC cap across all phases).",
+                "CALL FIRST before coding. Reset phase state, detect architecture, group by domain/feature, and treat 300 LOC as a soft cohesion limit (prioritize functions <= 60 LOC, cyclomatic <= 10, cognitive <= 15, nesting <= 4).",
+            ],
             "guidance" => &[
                 "Lookup architecture standards, official docs, and run empirical verification commands before claiming success.",
                 "Lookup architecture standards, official docs, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
             ],
-            "project_context" => &["Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code."],
-            "workflow_gate" => &["Always authorize file edits (prefer batch). Files >= 300 LOC require paired batch auth with new sub-module file(s) (< 150 LOC)."],
+            "project_context" => &[
+                "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.",
+                "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.",
+            ],
+            "workflow_gate" => &[
+                "Always authorize file edits (prefer batch). Files >= 300 LOC require paired batch auth with new sub-module file(s) (< 150 LOC).",
+                "Batch-authorize file edits upfront. 300 LOC is a soft warning—review cohesion, function size/complexity, and domain grouping instead of splitting blindly.",
+            ],
             _ => &[],
         };
         if legacy.iter().any(|old_text| item.rule.trim() == *old_text) {

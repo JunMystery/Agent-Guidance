@@ -118,7 +118,7 @@ fn test_precode_upfront_split_blueprint() {
     );
     assert!(res.is_ok());
     let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("Domain Cohesion & Soft Quality Thresholds"));
+    assert!(text.contains("Domain Cohesion & Adaptive Quality Thresholds"), "Got: {}", text);
     assert!(text.contains("CLI_Pipeline"));
     assert!(text.contains("cargo clippy"));
 }

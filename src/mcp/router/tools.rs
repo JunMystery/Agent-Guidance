@@ -77,7 +77,7 @@ pub fn get_tools_list() -> Value {
             },
             {
                 "name": "project_context",
-                "description": "MANDATORY code reader & GraphRAG engine for large repositories (5k-50k LOC). Combines lexical index, symbol index, and call graph. Replaces full-file dumps with bounded reads (capped at 300 lines) and AST skeletons.",
+                "description": "MANDATORY code reader & GraphRAG engine for large repositories (5k-50k LOC). Combines lexical index, symbol index, and call graph. Replaces full-file dumps with function-aware bounded reads (default 400L whole-file / up to 800L per symbol, configurable via .agent-guidance.toml) and AST skeletons.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -131,7 +131,7 @@ pub fn get_tools_list() -> Value {
                             "description": "Array of domain summaries for enrich_graph: [{module_path, title, summary, tags}]"
                         },
                         "scope": { "type": "string", "enum": ["all", "files", "symbols", "edges", "content", "linked"], "description": "Scope filter for navigate operation: 'all' (default), 'files', 'symbols', 'edges', 'content', or 'linked'" },
-                        "view_mode": { "type": "string", "enum": ["auto", "full", "skeleton", "zoom", "slice"], "description": "View mode for 'read' operation: 'auto' (default: skeleton >300 LOC, full <=300 LOC), 'full' (capped 300 LOC), 'skeleton' (AST structural outline), 'zoom'/'slice' (focused implementation with folded siblings)" },
+                        "view_mode": { "type": "string", "enum": ["auto", "full", "skeleton", "zoom", "slice"], "description": "View mode for 'read' operation: 'auto' (default: skeleton above read cap, full within cap), 'full' (bounded by read cap, expands for single-symbol reads), 'skeleton' (AST structural outline), 'zoom'/'slice' (focused implementation with folded siblings)" },
                         "authorize": { "type": "boolean", "description": "Also request or queue edit authorization for the read target file(s)" },
                         "line_numbers": { "type": "boolean", "description": "Include L-prefixed line numbers in read output" },
                         "justification": { "type": "string", "description": "Reason and test mitigation plan when authorize=true" },

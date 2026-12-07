@@ -138,7 +138,7 @@ fn test_workflow_gate_soft_warns_300_loc_and_complex_functions() {
     let _ = std::fs::create_dir_all(&temp_dir);
 
     let target_file = temp_dir.join("LargeService.kt");
-    let lines: Vec<String> = (1..=350).map(|i| format!("// Line {}", i)).collect();
+    let lines: Vec<String> = (1..=560).map(|i| format!("// Line {}", i)).collect();
     std::fs::write(&target_file, lines.join("\n")).unwrap();
 
     let mut state = ServerState::new();
@@ -160,8 +160,8 @@ fn test_workflow_gate_soft_warns_300_loc_and_complex_functions() {
     let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(text.contains("Status: PASSED"));
     assert!(!text.contains("BLOCKED"));
-    assert!(text.contains("Soft File LOC Notice"));
-    assert!(text.contains("unrelated responsibilities"));
+    assert!(text.contains("Soft File LOC Notice"), "Got: {}", text);
+    assert!(text.contains("adaptive soft limit"), "Got: {}", text);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
@@ -243,7 +243,7 @@ fn test_workflow_gate_blocks_missing_relative_path() {
     let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(text.contains("BLOCKED (RELATIVE_PATH_REQUIRED)"));
     assert!(text.contains("RELATIVE_PATH_REQUIRED"));
-    assert!(text.contains("300 LOC"));
+    assert!(text.contains("cohesion check"));
 }
 
 #[test]
@@ -271,7 +271,8 @@ fn test_workflow_gate_new_file_modular_architecture_mandate() {
     let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(text.contains("Status: PASSED"));
     assert!(text.contains("[NEW FILE]"));
-    assert!(text.contains("300 LOC soft limit"));
+    assert!(text.contains("Quality Target ("), "Got: {}", text);
+    assert!(text.contains("LOC soft"), "Got: {}", text);
     assert!(text.contains("Layered_Architecture Architecture"));
 
     let _ = std::fs::remove_dir_all(&temp_dir);

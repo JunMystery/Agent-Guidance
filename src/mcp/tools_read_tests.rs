@@ -171,7 +171,7 @@ fn test_read_single_relative_paths_missing_symbol_and_out_of_range() {
     let mut big_lines = Vec::new();
     big_lines.push("use crate::other::ghost_sym;".to_string());
     big_lines.push("// comment mentioning ghost_sym".to_string());
-    for i in 1..=350 {
+    for i in 1..=460 {
         big_lines.push(format!("pub fn fn_{}() {{ let _v = {}; }}", i, i));
     }
     std::fs::write(temp_dir.join("big.rs"), big_lines.join("\n")).unwrap();
@@ -191,7 +191,7 @@ fn test_read_single_relative_paths_missing_symbol_and_out_of_range() {
     )
     .unwrap();
     let t1 = r1["content"][0]["text"].as_str().unwrap();
-    assert!(t1.contains("# Bounded File Content: big.rs (Lines 5-10 of 352)"), "Got: {}", t1);
+    assert!(t1.contains("# Bounded File Content: big.rs (Lines 5-10 of 462)"), "Got: {}", t1);
 
     let r2 = handle_tool_call(
         "project_context",
@@ -246,12 +246,118 @@ fn test_read_single_relative_paths_missing_symbol_and_out_of_range() {
             "project_path": temp_dir.to_str().unwrap(),
             "relative_path": "big.rs",
             "start_line": 1,
-            "end_line": 340
+            "end_line": 440
         }),
         &mut state,
     )
     .unwrap();
     assert!(capped["content"][0]["text"].as_str().unwrap().contains("was_capped=true"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_read_large_function_symbol_not_truncated_under_ceiling() {
+    let temp_dir = std::env::temp_dir().join(format!("read_large_fn_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let mut lines = vec!["pub fn huge_workflow(x: i32) -> i32 {".to_string()];
+    for i in 1..=448 {
+        lines.push(format!("    let step_{} = x + {};", i, i));
+    }
+    lines.push("    step_448".to_string());
+    lines.push("}".to_string());
+    std::fs::write(temp_dir.join("workflow.rs"), lines.join("\n")).unwrap();
+
+    let mut state = ServerState::new();
+    let res = handle_tool_call(
+        "project_context",
+        json!({
+            "operation": "read",
+            "project_path": temp_dir.to_str().unwrap(),
+            "relative_path": "workflow.rs",
+            "target_symbol": "huge_workflow"
+        }),
+        &mut state,
+    )
+    .unwrap();
+    let text = res["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Target Symbol Extracted: 'huge_workflow'"), "Got: {}", text);
+    assert!(text.contains("step_448"), "450-line function must not be truncated at 300/400L");
+    assert!(!text.contains("was_capped=true"), "Should not be capped under 800L ceiling: {}", text);
+
+    let range_res = handle_tool_call(
+        "project_context",
+        json!({
+            "operation": "read",
+            "project_path": temp_dir.to_str().unwrap(),
+            "relative_path": "workflow.rs",
+            "start_line": 1,
+            "end_line": 451
+        }),
+        &mut state,
+    )
+    .unwrap();
+    let range_text = range_res["content"][0]["text"].as_str().unwrap();
+    assert!(range_text.contains("step_448"), "Range covering single function should expand cleanly");
+    assert!(!range_text.contains("was_capped=true"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_read_huge_function_symbol_caps_at_ceiling_with_continuation_and_toml_override() {
+    let temp_dir = std::env::temp_dir().join(format!("read_ceiling_fn_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let mut lines = vec!["pub fn mega_fn(x: i32) -> i32 {".to_string()];
+    for i in 1..=898 {
+        lines.push(format!("    let v_{} = x + {};", i, i));
+    }
+    lines.push("    v_898".to_string());
+    lines.push("}".to_string());
+    std::fs::write(temp_dir.join("mega.rs"), lines.join("\n")).unwrap();
+
+    let mut state = ServerState::new();
+    let res = handle_tool_call(
+        "project_context",
+        json!({
+            "operation": "read",
+            "project_path": temp_dir.to_str().unwrap(),
+            "relative_path": "mega.rs",
+            "target_symbol": "mega_fn"
+        }),
+        &mut state,
+    )
+    .unwrap();
+    let text = res["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Symbol Read Cap Applied (`was_capped=true`)"), "Got: {}", text);
+    assert!(text.contains("Continue with `start_line=801`"), "Got: {}", text);
+    assert!(!text.contains("v_898"));
+
+    // Custom .agent-guidance.toml read cap override lifts ceiling to 950
+    std::fs::write(
+        temp_dir.join(".agent-guidance.toml"),
+        "[read]\ndefault_read_cap = 450\nmax_symbol_read_cap = 950\n",
+    )
+    .unwrap();
+    let mut state2 = ServerState::new();
+    let res2 = handle_tool_call(
+        "project_context",
+        json!({
+            "operation": "read",
+            "project_path": temp_dir.to_str().unwrap(),
+            "relative_path": "mega.rs",
+            "target_symbol": "mega_fn"
+        }),
+        &mut state2,
+    )
+    .unwrap();
+    let text2 = res2["content"][0]["text"].as_str().unwrap();
+    assert!(text2.contains("v_898"), "Custom max_symbol_read_cap=950 should return full 900L function");
+    assert!(!text2.contains("was_capped=true"));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

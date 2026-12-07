@@ -4,7 +4,7 @@ use crate::context::db::CodeGraphDb;
 use crate::mcp::impact::{assess_file_risk, create_file_snapshot, RiskLevel};
 use crate::mcp::state::ServerState;
 use super::gate_edit::is_exempt_from_loc_limit;
-use super::gate_edit_modularity::validate_new_file_modularity;
+use super::gate_edit_modularity::validate_new_file_modularity_in_project;
 use super::gate_stage::count_file_lines;
 use super::helpers::validate_path_scoped_normalized;
 
@@ -47,7 +47,7 @@ pub(crate) fn evaluate_single_file_auth_with_db(
     proj_path: &Path,
     rel_path: &str,
     justification: &str,
-    _arch_pattern: &str,
+    arch_pattern: &str,
     allow_cross: bool,
     state: &mut ServerState,
     db: Option<&CodeGraphDb>,
@@ -96,10 +96,17 @@ pub(crate) fn evaluate_single_file_auth_with_db(
 
     let is_exempt = is_exempt_from_loc_limit(&norm_rel_path);
     if outcome.is_new && !is_exempt {
-        outcome.quality_advisory = validate_new_file_modularity(&norm_rel_path, justification);
+        outcome.quality_advisory =
+            validate_new_file_modularity_in_project(proj_path, &norm_rel_path, justification, db);
     } else if !outcome.is_new && !is_exempt {
-        let ast_adv = crate::context::ast::analyze_file_path(&full_target_path, &norm_rel_path)
-            .and_then(|report| report.format_advisory(&norm_rel_path));
+        let ast_adv = crate::context::ast::analyze_file_path_for_project(
+            proj_path,
+            &full_target_path,
+            &norm_rel_path,
+            db,
+            arch_pattern,
+        )
+        .and_then(|report| report.format_advisory(&norm_rel_path));
         let safety_adv = crate::context::ast::analyze_safety_path(&full_target_path, &norm_rel_path)
             .and_then(|report| report.format_all(&norm_rel_path));
         outcome.quality_advisory = match (ast_adv, safety_adv) {

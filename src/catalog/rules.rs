@@ -9,23 +9,23 @@ pub fn get_phase_rules(phase: &str) -> &'static str {
     match phase.trim().to_lowercase().as_str() {
         "context" | "search" | "read" | "explore" => {
             "## Exploration & Context Mandates\n\
-            - Verify facts via `project_context` (bounded <=300L/read); no raw FS dumps.\n\
+            - Verify facts via `project_context` (function-aware bounded reads: 400L default / up to 800L per symbol); no raw FS dumps.\n\
             - `/generative_ui`: NEVER call `ask_question`; emit HTML artifact + `<agent-embed>`."
         }
         "plan" | "architecture" | "design" | "init" => {
             "## Planning & Architecture Mandates\n\
-            - Minimum code solving the task; group by domain, keep fns 15-40L (warn >60L, cyc <=10, cog <=15, nest <=4), 300L soft limit.\n\
+            - Minimum code solving the task; align with repo topology, keep fns focused, and respect project-adaptive soft cohesion limits.\n\
             - Complete `/grill-me` `ask_question` turns BEFORE `implementation_plan.md` (`SIMULTANEOUS_PLAN_AND_QUESTION_PROHIBITED`, `FALSE_PLAN_APPROVAL_PROHIBITED`).\n\
             - `/generative_ui`: NEVER call `ask_question`; emit HTML artifact (`UserFacing: true`) + `<agent-embed>`."
         }
         "build" | "skills" | "implement" | "code" => {
             "## Code Construction Mandates\n\
-            - Batch `workflow_gate(action=\"authorize_edit\", relative_paths=[...])`; keep fns <=60L (300L soft cohesion limit).\n\
+            - Batch `workflow_gate(action=\"authorize_edit\", relative_paths=[...])`; follow repo sibling conventions & adaptive cohesion limits.\n\
             - No `unwrap()` or empty catch in prod; atomic writes + empty-payload guards; isolate test data."
         }
         "fix" | "debug" | "bugfix" => {
             "## Defect Remediation Mandates\n\
-            - Isolate root cause; touch only broken code (extract helpers if >60L or nest >4).\n\
+            - Isolate root cause; touch only broken code (extract helpers when functions exceed complexity/size targets).\n\
             - Verify via `guidance(operation=\"verify\")` + linter in isolated temp/in-memory sandbox."
         }
         "test" | "verify" | "test_recheck" => {
@@ -35,12 +35,12 @@ pub fn get_phase_rules(phase: &str) -> &'static str {
         }
         "review" | "audit" | "refactor" | "decompose" => {
             "## Code Review & Refactoring Mandates\n\
-            - Keep cohesive >300L files intact; split only mixed domains or complex fns (>60L, cyc >10, cog >15, nest >4).\n\
+            - Keep cohesive files intact; split only mixed domains or complex functions matching repo topology.\n\
             - Group related domain files together; verify with static linters."
         }
         _ => {
             "## Core Execution Mandates\n\
-            - Inspect via `project_context`, authorize via `workflow_gate`, keep fns <=60L (300L soft limit)."
+            - Inspect via `project_context`, authorize via `workflow_gate`, respect project-adaptive cohesion & complexity targets."
         }
     }
 }

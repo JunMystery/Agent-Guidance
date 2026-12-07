@@ -1,9 +1,10 @@
 //! Unit tests for AST complexity metrics, anti-noise rules, and test-file exemptions.
 
-use super::metrics::{analyze_file_quality, is_test_file_path};
+use super::metrics::{analyze_file_quality, analyze_file_quality_with_thresholds, is_test_file_path};
+use crate::context::quality::{QualityThresholds, SplitRecommendation};
 
 #[test]
-fn test_clean_340_line_file_triggers_only_soft_loc_notice() {
+fn test_cohesive_340_line_file_suppresses_noisy_soft_loc_notice() {
     let mut lines = Vec::new();
     for i in 1..=20 {
         lines.push(format!("pub fn step_{}(x: i32) -> i32 {{", i));
@@ -18,11 +19,70 @@ fn test_clean_340_line_file_triggers_only_soft_loc_notice() {
 
     let report = analyze_file_quality(&content, "src/domain/order_steps.rs");
     assert!(report.file_loc_exceeded);
+    assert!(report.cohesion.looks_cohesive);
+    assert!(!report.should_warn_file_loc, "Cohesive file <= extreme cap must suppress noisy LOC notice");
     assert!(report.flagged_functions.is_empty(), "Small clean functions must not be flagged: {:?}", report.flagged_functions);
-    let adv = report.format_advisory("src/domain/order_steps.rs").unwrap();
+    assert!(report.format_advisory("src/domain/order_steps.rs").is_none());
+}
+
+#[test]
+fn test_mixed_responsibility_340_line_file_triggers_advisory_with_split_target() {
+    let mut lines = vec![
+        "pub struct BillingEngine { pub id: i32 }".to_string(),
+        "pub struct AuthSession { pub token: String }".to_string(),
+        "pub struct ReportExporter { pub path: String }".to_string(),
+    ];
+    for prefix in ["bill", "auth", "export"] {
+        for i in 1..=7 {
+            lines.push(format!("pub fn {}_{}(x: i32) -> i32 {{", prefix, i));
+            for j in 1..=12 {
+                lines.push(format!("    let v_{} = x + {};", j, j));
+            }
+            lines.push("    v_12".to_string());
+            lines.push("}".to_string());
+        }
+    }
+    let content = lines.join("\n");
+    assert!(content.lines().count() > 300);
+
+    let split_rec = SplitRecommendation {
+        parent_dir: "src/orders".to_string(),
+        sibling_style: "prefix-family (order_*.rs)".to_string(),
+        suggested_target_pattern: "src/orders/order_<subconcern>.rs".to_string(),
+        community_hint: None,
+    };
+    let report = analyze_file_quality_with_thresholds(
+        &content,
+        "src/orders/monolith.rs",
+        QualityThresholds::default(),
+        Some(split_rec),
+    );
+    assert!(!report.cohesion.looks_cohesive);
+    assert!(report.should_warn_file_loc);
+    let adv = report.format_advisory("src/orders/monolith.rs").unwrap();
     assert!(adv.contains("Soft File LOC Notice"));
-    assert!(adv.contains("unrelated responsibilities"));
-    assert!(!adv.contains("Function `"));
+    assert!(adv.contains("src/orders/order_<subconcern>.rs"), "Got: {}", adv);
+}
+
+#[test]
+fn test_adaptive_thresholds_allow_larger_clean_file_and_function() {
+    let mut lines = vec!["pub fn render_widget(x: i32) -> i32 {".to_string()];
+    for i in 1..=65 {
+        lines.push(format!("    let row_{} = x + {};", i, i));
+    }
+    lines.push("    row_65".to_string());
+    lines.push("}".to_string());
+    let content = lines.join("\n");
+
+    let custom = QualityThresholds {
+        soft_file_loc: 450,
+        extreme_file_loc: 675,
+        max_fn_loc: 80,
+        source_label: ".agent-guidance.toml".to_string(),
+        ..QualityThresholds::default()
+    };
+    let report = analyze_file_quality_with_thresholds(&content, "src/ui/Widget.tsx", custom, None);
+    assert!(!report.has_warnings(), "68L function under max_fn_loc=80 must pass cleanly");
 }
 
 #[test]

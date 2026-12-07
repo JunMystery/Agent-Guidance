@@ -79,7 +79,7 @@ fn test_context_cluster_read_large_file_skeleton() {
     let tmp_dir = std::env::temp_dir().join(format!("cluster_test_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp_dir);
     let large_file = tmp_dir.join("large.rs");
-    let content = (1..=320)
+    let content = (1..=420)
         .map(|i| format!("fn test_fn_{}() {{ println!(\"{}\"); }}", i, i))
         .collect::<Vec<_>>()
         .join("\n");
@@ -102,7 +102,7 @@ fn test_context_cluster_read_large_file_skeleton() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(text.contains("AST Structural Skeleton") || text.contains("300 LOC Exceeded"));
+    assert!(text.contains("AST Structural Skeleton") || text.contains("Token Read Cap"));
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
@@ -181,9 +181,41 @@ fn test_cluster_read_warns_over_8_caps_exempt_and_supports_linked() {
     )
     .unwrap();
     let mix_text = res_exempt_and_linked["content"][0]["text"].as_str().unwrap();
-    assert!(mix_text.contains("Exempt file capped at 300 of 450 lines"), "Got: {}", mix_text);
-    assert!(!mix_text.contains("pkg_440"), "Lockfile should be capped at 300 lines");
+    assert!(mix_text.contains("Exempt file capped at 400 of 450 lines"), "Got: {}", mix_text);
+    assert!(!mix_text.contains("pkg_440"), "Lockfile should be capped at 400 lines");
     assert!(mix_text.contains("pub fn linked_util()"), "Got: {}", mix_text);
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn test_cluster_read_symbol_exceeds_default_cap_without_truncation() {
+    let tmp_dir = std::env::temp_dir().join(format!("cluster_big_fn_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+
+    let mut lines = vec!["pub fn big_fn(x: i32) -> i32 {".to_string()];
+    for i in 1..=448 {
+        lines.push(format!("    let item_{} = x + {};", i, i));
+    }
+    lines.push("    item_448".to_string());
+    lines.push("}".to_string());
+    std::fs::write(tmp_dir.join("big.rs"), lines.join("\n")).unwrap();
+
+    let mut state = ServerState::new();
+    let res = handle_tool_call(
+        "project_context",
+        json!({
+            "operation": "read",
+            "project_path": tmp_dir.to_str().unwrap(),
+            "relative_paths": ["big.rs#big_fn"]
+        }),
+        &mut state,
+    )
+    .unwrap();
+    let text = res["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("item_448"), "Cluster symbol read must return full 450L function");
+    assert!(!text.contains("Symbol capped at"));
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }

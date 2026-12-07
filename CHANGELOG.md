@@ -2,6 +2,20 @@
 
 All notable changes to Agent Guidance Rust MCP Server will be documented in this file.
 
+## [2.0.6] - 2026-12-07
+
+### Project-Adaptive Quality Profile & Empirical Calibration (`src/context/quality/`)
+- **Hybrid Calibration & Caching (`src/context/quality/calibration.rs`, `config.rs`, `mod.rs`)**: Replaced fixed `300 LOC` / `60 fn LOC` constants with an empirical project quality profile calibrated from `code_graph.db` (P80 file LOC clamped `220..550`, P85 function LOC clamped `45..90`, excluding tests, exempt files, and `skills/`/`vendor/` directories) and cached in `.agent-context/quality_profile.json`. Falls back to language-aware cold-start baselines when fewer than 10 source files are indexed, and applies role multipliers (`UiComponent`, `RouterOrDispatch`, `SchemaOrTypes`, `Entrypoint`, `ServiceOrLogic`, `Standard`).
+- **Team Config Overrides (`.agent-guidance.toml`)**: Added support for optional project-root `.agent-guidance.toml` configuring `[quality]`, `[quality.roles.<role>]`, `[[quality.overrides]]` glob rules, and `[read]` read-budget limits.
+
+### Cohesion-First Multi-Signal AST Analysis & Topology-Aware Splitting
+- **Structural Cohesion Analyzer (`src/context/ast/cohesion.rs`, `metrics.rs`)**: Added `analyze_cohesion` to inspect top-level type counts and function/receiver prefix clusters. Cohesive files with clean functions within `extreme_file_loc` no longer emit noisy LOC-only warnings, while mixed-responsibility or complex files surface their effective threshold source, distinct clusters, and concrete split targets.
+- **Repository Topology & Architecture Detection Fix (`src/context/quality/topology.rs`, `src/mcp/tools/helpers.rs`, `src/catalog/blueprint.rs`, `src/mcp/tools/gate_edit*.rs`, `gate_stage.rs`, `guidance_precode.rs`)**: Fixed `detect_project_architecture` to exclude `skills/`/docs/tests/vendor directories and match directory segments rather than filename substrings. Grounded dynamic blueprints, `guidance(precode)`, and edit/modularity advisories in the working repo's real top-level directories, sibling naming styles (`prefix-family`, `dot-role`, `submodule-dir`), and GraphRAG communities, while respecting established plural conventions in existing directories.
+
+### Function-Aware Flexible Read Caps (`src/mcp/tools/context_read.rs`, `context_read_cluster.rs`, `router/tools.rs`)
+- **Principled Defaults & AST Boundary Expansion**: Replaced the hardcoded `300`-line read cap with configurable `[read]` budgets (`default_read_cap = 400`, `max_symbol_read_cap = 800`, `cluster_line_budget = 1600`). `target_symbol` / `#symbol` reads and explicit `start_line..end_line` ranges covering a single enclosing AST function (`enclosing_function_span`) return the full function body up to `max_symbol_read_cap` instead of silently truncating at 300 lines, and emit explicit `Continue with start_line=...` notices only if a symbol exceeds the ceiling.
+- **Micro-Rules & Docs Alignment (`src/config/schema.rs`, `src/catalog/rules.rs`, `AGENTS.md`, `GEMINI.md`, `.agents/skills/agent-guidance/SKILL.md`, `README.md`, `docs/reference/mcp-surface.md`)**: Updated default tool micro-rules (with automatic `upgrade_legacy_rule` migration from v2.0.5 defaults) and project documentation to reflect project-adaptive quality thresholds and function-aware read caps.
+
 ## [2.0.5] - 2026-12-03
 
 ### Dashboard Architecture Graph Upgrades (3D/2D & Radial Edge Bundling)

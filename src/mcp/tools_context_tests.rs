@@ -5,7 +5,7 @@ fn test_project_context_read_300_loc_warning() {
     let temp_dir = std::env::temp_dir().join(format!("read_loc_test_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&temp_dir);
     let large_file = temp_dir.join("large_file.rs");
-    let content = (1..=350).map(|i| format!("fn function_{}() {{}}", i)).collect::<Vec<_>>().join("\n");
+    let content = (1..=450).map(|i| format!("fn function_{}() {{}}", i)).collect::<Vec<_>>().join("\n");
     let _ = std::fs::write(&large_file, &content);
 
     let mut state = ServerState::new();
@@ -21,8 +21,8 @@ fn test_project_context_read_300_loc_warning() {
     );
     assert!(res.is_ok());
     let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("Code Quality Note (Soft Limit > 300 LOC)"));
-    assert!(text.contains("350 total lines"));
+    assert!(text.contains("Code Quality Note (Adaptive Soft Limit"), "Got: {}", text);
+    assert!(text.contains("450 total lines"));
     assert!(!text.contains("ARCHITECTURE MANDATE"));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -222,7 +222,7 @@ fn test_project_context_skeleton_mode() {
     lines.push("pub struct BigService;".to_string());
     lines.push("impl BigService {".to_string());
     lines.push("    pub fn heavy_computation(&self) {".to_string());
-    for i in 0..320 {
+    for i in 0..420 {
         lines.push(format!("        let var_{} = {};", i, i));
     }
     lines.push("    }".to_string());
@@ -232,7 +232,7 @@ fn test_project_context_skeleton_mode() {
 
     let mut state = ServerState::new();
 
-    // Reading file > 300 LOC automatically triggers skeleton mode
+    // Reading file > read cap automatically triggers skeleton mode
     let read_res = handle_tool_call(
         "project_context",
         json!({

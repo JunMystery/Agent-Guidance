@@ -123,7 +123,7 @@ pub(crate) fn handle_authorize_edit(
 
     if paths.is_empty() {
         return format!(
-            "# Edit Approval Gate Authorization\n\nStatus: BLOCKED (RELATIVE_PATH_REQUIRED) | Project: {} | Arch: '{}'\nError: RELATIVE_PATH_REQUIRED: Pass `relative_path` or `relative_paths=[...]` (needed for 300 LOC cohesion check, impact guard, and rollback snapshot).",
+            "# Edit Approval Gate Authorization\n\nStatus: BLOCKED (RELATIVE_PATH_REQUIRED) | Project: {} | Arch: '{}'\nError: RELATIVE_PATH_REQUIRED: Pass `relative_path` or `relative_paths=[...]` (needed for cohesion check, impact guard, and rollback snapshot).",
             proj_path.display(),
             if arch_pattern.is_empty() { "Auto" } else { &arch_pattern }
         );
@@ -206,7 +206,28 @@ pub(crate) fn handle_authorize_edit(
     );
 
     if outcome.is_new && !is_exempt {
-        resp.push_str("\n\n[Quality Target: 300 LOC soft limit | functions 15-40 LOC (warn >60), cyclomatic <=10, cognitive <=15, nesting <=4 | group by domain/feature]");
+        let db = crate::context::db::CodeGraphDb::open_for_project(&proj_path).ok();
+        let profile = crate::context::quality::resolve_project_quality_profile(&proj_path, db.as_ref());
+        let lang = crate::context::ast::AstLanguage::from_path(&outcome.rel_path);
+        let eff = crate::context::quality::resolve_file_thresholds(&profile, &outcome.rel_path, lang);
+        let split_rec = crate::context::quality::topology::infer_split_recommendation(
+            &proj_path,
+            &outcome.rel_path,
+            db.as_ref(),
+            &arch_pattern,
+        );
+        resp.push_str(&format!(
+            "\n\n[Quality Target ({}): ~{} LOC soft | fns {}-{} LOC (warn >{}), cyc <={}, cog <={}, nest <={} | convention: {}]",
+            eff.source_label,
+            eff.soft_file_loc,
+            eff.target_fn_min,
+            eff.target_fn_max,
+            eff.max_fn_loc,
+            eff.max_cyclomatic,
+            eff.max_cognitive,
+            eff.max_nesting,
+            split_rec.sibling_style
+        ));
     }
 
     if let Some(adv) = outcome.quality_advisory {

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::context::ast::{AstEngine, AstLanguage};
 use crate::mcp::state::ServerState;
-use super::context_read::resolve_read_target_path;
+use super::context_read::{enclosing_function_span, resolve_read_target_path};
 use super::helpers::TargetPathSpec;
 
 pub(crate) fn handle_cluster_read(
@@ -30,6 +30,7 @@ pub(crate) fn handle_cluster_read(
         .get("allow_cross_workspace")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let read_budget = crate::context::quality::resolve_read_budget(proj_path);
 
     let max_files = paths.len().min(8);
     let truncation_warning = if paths.len() > 8 {
@@ -118,10 +119,10 @@ pub(crate) fn handle_cluster_read(
                     .unwrap_or("");
                 let lang_str = detect_lang_tag(ext);
 
-                // Cluster line budget guard: if total lines read > 1000, skeletonize/cap remaining files
-                let budget_exceeded = total_lines_read >= 1000;
+                // Cluster line budget guard: if total lines read exceeds budget, skeletonize/cap remaining files
+                let budget_exceeded = total_lines_read >= read_budget.cluster_line_budget;
 
-                // 1. Line Range Slicing (capped at 300 lines per file slice)
+                // 1. Line Range Slicing (function-aware cap)
                 if let Some((start, end)) = spec.line_range {
                     if total_lines == 0 {
                         sections.push(format!(
@@ -136,12 +137,17 @@ pub(crate) fn handle_cluster_read(
                     } else {
                         let s = start.max(1).min(total_lines);
                         let raw_e = end.max(s).min(total_lines);
-                        let e = raw_e.min(s + 299);
+                        let range_cap = if enclosing_function_span(&content, &resolved.resolved_subpath, s, raw_e).is_some() {
+                            read_budget.max_symbol_read_cap
+                        } else {
+                            read_budget.default_read_cap
+                        };
+                        let e = raw_e.min(s + range_cap.saturating_sub(1));
                         let slice = &lines[s - 1..e];
                         total_lines_read += slice.len();
                         let rendered = render_lines(slice, s, show_line_numbers);
                         let cap_note = if raw_e > e {
-                            format!("\n[ag: Range capped at 300 lines (requested {}-{})]", s, raw_e)
+                            format!("\n[ag: Range capped at {} lines (requested {}-{})]", range_cap, s, raw_e)
                         } else {
                             String::new()
                         };
@@ -158,13 +164,27 @@ pub(crate) fn handle_cluster_read(
                         if let Some(ast_sym) = AstEngine::find_symbol(&content, ast_lang, sym) {
                             if ast_sym.start_line > 0 && ast_sym.end_line <= total_lines && ast_sym.end_line >= ast_sym.start_line {
                                 let s = ast_sym.start_line;
-                                let e = ast_sym.end_line.min(s + 299);
+                                let e = ast_sym.end_line.min(s + read_budget.max_symbol_read_cap.saturating_sub(1));
                                 let slice = &lines[s - 1..e];
                                 total_lines_read += slice.len();
                                 let rendered = render_lines(slice, s, true);
+                                let sym_cap_note = if ast_sym.end_line > e {
+                                    format!(
+                                        "\n[ag: Symbol capped at {} lines (L{}-L{} of L{}-L{}); continue with :{}-{}]",
+                                        read_budget.max_symbol_read_cap,
+                                        s,
+                                        e,
+                                        ast_sym.start_line,
+                                        ast_sym.end_line,
+                                        e + 1,
+                                        ast_sym.end_line
+                                    )
+                                } else {
+                                    String::new()
+                                };
                                 sections.push(format!(
-                                    "### [{}/{}] File: `{}` (Symbol: '{}' | Lines {}-{} of {})\n\n```{}\n{}\n```",
-                                    idx + 1, max_files, display_name, sym, s, e, total_lines, lang_str, rendered
+                                    "### [{}/{}] File: `{}` (Symbol: '{}' | Lines {}-{} of {})\n\n```{}\n{}\n```{}",
+                                    idx + 1, max_files, display_name, sym, s, e, total_lines, lang_str, rendered, sym_cap_note
                                 ));
                                 sliced_lines = Some(());
                             }
@@ -178,14 +198,14 @@ pub(crate) fn handle_cluster_read(
                                 "### [{}/{}] File: `{}` (Zoom Read: '{}' | {} folded functions)\n\n```{}\n{}\n```",
                                 idx + 1, max_files, display_name, sym, slice.folded_functions_count, lang_str, slice.sliced_content
                             ));
-                        } else if total_lines > 300 && !is_exempt {
+                        } else if total_lines > read_budget.default_read_cap && !is_exempt {
                             let skeleton = crate::optimizer::skeleton::generate_code_skeleton(&content, &resolved.resolved_subpath);
                             sections.push(format!(
                                 "### [{}/{}] File: `{}` [Symbol '{}' not found -> Fallback to AST Skeleton]\n```{}\n{}\n```",
                                 idx + 1, max_files, display_name, sym, lang_str, skeleton
                             ));
                         } else {
-                            let cap = total_lines.min(300);
+                            let cap = total_lines.min(read_budget.default_read_cap);
                             total_lines_read += cap;
                             let rendered = render_lines(&lines[..cap], 1, show_line_numbers);
                             sections.push(format!(
@@ -195,15 +215,19 @@ pub(crate) fn handle_cluster_read(
                         }
                     }
                 // 3. Fallback / Large File Skeleton or Bounded Exempt Cap
-                } else if (total_lines > 300 || budget_exceeded) && !is_exempt {
+                } else if (total_lines > read_budget.default_read_cap || budget_exceeded) && !is_exempt {
                     let skeleton = crate::optimizer::skeleton::generate_code_skeleton(&content, &resolved.resolved_subpath);
-                    let reason = if budget_exceeded { "Cluster Line Budget (1000 lines) Exceeded" } else { "Token Read Cap (> 300 LOC)" };
+                    let reason = if budget_exceeded {
+                        format!("Cluster Line Budget ({} lines) Exceeded", read_budget.cluster_line_budget)
+                    } else {
+                        format!("Token Read Cap (> {} LOC)", read_budget.default_read_cap)
+                    };
                     sections.push(format!(
                         "### [{}/{}] File: `{}`\n```{}\n{}\n```\n[ag: AST Structural Skeleton ({} lines) | {} | use #symbol or :start-end for specific section]",
                         idx + 1, max_files, display_name, lang_str, skeleton, total_lines, reason
                     ));
-                } else if (total_lines > 300 || budget_exceeded) && is_exempt {
-                    let cap = if budget_exceeded { 60 } else { 300 }.min(total_lines);
+                } else if (total_lines > read_budget.default_read_cap || budget_exceeded) && is_exempt {
+                    let cap = if budget_exceeded { 60 } else { read_budget.default_read_cap }.min(total_lines);
                     total_lines_read += cap;
                     let rendered = render_lines(&lines[..cap], 1, show_line_numbers);
                     sections.push(format!(

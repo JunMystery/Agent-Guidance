@@ -19,12 +19,20 @@ pub(crate) fn collect_post_edit_quality_advisories(
     state: &ServerState,
 ) -> Vec<String> {
     let mut advisories = Vec::new();
+    let db = crate::context::db::CodeGraphDb::open_for_project(proj_path).ok();
+    let arch = state.active_architecture_pattern.as_deref().unwrap_or("Auto");
     for file_rel in &state.modified_files {
         if is_exempt_from_loc_limit(file_rel) {
             continue;
         }
         let full = proj_path.join(file_rel);
-        if let Some(report) = crate::context::ast::analyze_file_path(&full, file_rel) {
+        if let Some(report) = crate::context::ast::analyze_file_path_for_project(
+            proj_path,
+            &full,
+            file_rel,
+            db.as_ref(),
+            arch,
+        ) {
             if let Some(adv) = report.format_advisory(file_rel) {
                 advisories.push(adv);
             }

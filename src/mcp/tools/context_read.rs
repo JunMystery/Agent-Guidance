@@ -123,6 +123,28 @@ fn line_declares_symbol(line: &str, symbol: &str) -> bool {
     prefix.is_empty() && (suffix.starts_with('(') || suffix.starts_with('<') || suffix.starts_with(':'))
 }
 
+pub(crate) fn enclosing_function_span(
+    content: &str,
+    rel_path: &str,
+    start_line: usize,
+    end_line: usize,
+) -> Option<(usize, usize)> {
+    let lang = crate::context::ast::AstLanguage::from_path(rel_path);
+    if !lang.is_supported() {
+        return None;
+    }
+    let req_len = end_line.saturating_sub(start_line) + 1;
+    crate::context::ast::AstEngine::extract_symbols(content, lang)
+        .into_iter()
+        .filter(|s| (s.kind == "function" || s.kind == "method") && s.start_line > 0 && s.end_line >= s.start_line)
+        .find(|s| {
+            let sym_len = s.end_line - s.start_line + 1;
+            (s.start_line <= start_line && s.end_line >= end_line)
+                || (start_line <= s.start_line && end_line >= s.end_line && sym_len * 4 >= req_len * 3)
+        })
+        .map(|s| (s.start_line, s.end_line))
+}
+
 pub(crate) fn handle_read(
     arguments: &Value,
     proj_path: &Path,
@@ -259,10 +281,17 @@ pub(crate) fn handle_read(
             let lines: Vec<&str> = content.lines().collect();
             let total_lines = lines.len();
             let is_exempt = crate::mcp::tools::gate_edit::is_exempt_from_loc_limit(resolved_subpath);
+            let read_budget = crate::context::quality::resolve_read_budget(&resolved.auth_root);
 
-            // 1. If explicit skeleton requested, or code file is large (>300 LOC) and no target symbol/range requested
+            // 1. If explicit skeleton requested, or code file exceeds default read cap and no target symbol/range requested
             let has_range = start_line_arg.is_some() || end_line_arg.is_some();
-            if (view_mode == "skeleton" || (total_lines > 300 && target_symbol.is_none() && !has_range && view_mode != "full")) && !is_exempt {
+            if (view_mode == "skeleton"
+                || (total_lines > read_budget.default_read_cap
+                    && target_symbol.is_none()
+                    && !has_range
+                    && view_mode != "full"))
+                && !is_exempt
+            {
                 let skeleton = crate::optimizer::skeleton::generate_code_skeleton(&content, resolved_subpath);
                 let body = format!(
                     "```\n{}\n```\n[ag: AST Structural Skeleton ({} lines) | Token Saver Mode: use target_symbol or line range for full body]",
@@ -350,7 +379,7 @@ pub(crate) fn handle_read(
                             {
                                 break;
                             }
-                            if matched_snippet.len() >= 100 {
+                            if matched_snippet.len() >= read_budget.max_symbol_read_cap {
                                 break;
                             }
                         }
@@ -378,13 +407,19 @@ pub(crate) fn handle_read(
                         let end = raw_end.min(total_lines);
                         line_offset = start;
                         let requested_len = end - start + 1;
-                        let slice_len = requested_len.min(300);
-                        if requested_len > 300 {
+                        let single_fn = enclosing_function_span(&content, resolved_subpath, start, end);
+                        let effective_range_cap = if single_fn.is_some() {
+                            read_budget.max_symbol_read_cap
+                        } else {
+                            read_budget.default_read_cap
+                        };
+                        let slice_len = requested_len.min(effective_range_cap);
+                        if requested_len > effective_range_cap {
                             range_capped = true;
                             let shown_end = start + slice_len - 1;
                             range_notice.push_str(&format!(
-                                "\n\n> [!NOTE] **Read Cap Applied (`was_capped=true`)**: Requested range {}-{} ({} lines) exceeded the 300-line cap; showing lines {}-{}. Continue with `start_line={}`.",
-                                start, end, requested_len, start, shown_end, shown_end + 1
+                                "\n\n> [!NOTE] **Read Cap Applied (`was_capped=true`)**: Requested range {}-{} ({} lines) exceeded the {}-line cap; showing lines {}-{}. Continue with `start_line={}`.",
+                                start, end, requested_len, effective_range_cap, start, shown_end, shown_end + 1
                             ));
                         } else if raw_end > total_lines {
                             range_notice.push_str(&format!(
@@ -398,7 +433,7 @@ pub(crate) fn handle_read(
             }
 
             if let Some(symbol) = target_symbol {
-                if !symbol_found && total_lines > 300 && !is_exempt {
+                if !symbol_found && total_lines > read_budget.default_read_cap && !is_exempt {
                     let skeleton = crate::optimizer::skeleton::generate_code_skeleton(&content, resolved_subpath);
                     let body = format!(
                         "# Symbol Not Found: '{}' in {} ({} total lines)\n\n> [!WARNING] Target symbol `{}` was not found. Falling back to AST Structural Skeleton.\n\n```\n{}\n```",
@@ -410,12 +445,22 @@ pub(crate) fn handle_read(
             }
 
             let count = display_lines.len();
-            let was_capped = range_capped || (!has_range && count > 300);
+            let render_cap = if symbol_found {
+                read_budget.max_symbol_read_cap
+            } else if has_range {
+                count
+            } else {
+                read_budget.default_read_cap
+            };
+            let was_symbol_capped = symbol_found && count > render_cap;
+            let was_capped = range_capped
+                || was_symbol_capped
+                || (!has_range && !symbol_found && count > render_cap);
 
             let bounded = if show_line_numbers {
                 display_lines
                     .into_iter()
-                    .take(300)
+                    .take(render_cap)
                     .enumerate()
                     .map(|(i, line)| {
                         let line_no = line_offset + i;
@@ -426,24 +471,46 @@ pub(crate) fn handle_read(
             } else {
                 display_lines
                     .into_iter()
-                    .take(300)
+                    .take(render_cap)
                     .collect::<Vec<_>>()
                     .join("\n")
             };
 
-            let slice_end = if count == 0 { 0 } else { (line_offset + count.min(300)).saturating_sub(1) };
+            let slice_end = if count == 0 { 0 } else { (line_offset + count.min(render_cap)).saturating_sub(1) };
             let slice_start = if count == 0 { 0 } else { line_offset };
 
-            let loc_warning = if was_capped && target_symbol.is_none() && !range_capped {
+            let loc_warning = if was_symbol_capped {
+                let sym_name = target_symbol.unwrap_or("symbol");
+                format!(
+                    "\n\n---\n> [!NOTE] **Symbol Read Cap Applied (`was_capped=true`)**: Symbol `{}` spans {} lines (L{}-L{}); showing first {} lines (ceiling: {}). Continue with `start_line={}`.",
+                    sym_name,
+                    count,
+                    slice_start,
+                    slice_start + count - 1,
+                    render_cap,
+                    read_budget.max_symbol_read_cap,
+                    slice_end + 1
+                )
+            } else if was_capped && target_symbol.is_none() && !range_capped {
                 if !is_exempt {
-                    format!(
-                        "\n\n---\n**Code Quality Note (Soft Limit > 300 LOC)**: File `{}` has **{} total lines** (read capped at 300 lines for token budget, `was_capped=true`). If editing, check whether it mixes unrelated domains or contains long/complex functions (> 60 LOC); keep intact if cohesive.",
-                        target_path, total_lines
-                    )
+                    let lang = crate::context::ast::AstLanguage::from_path(resolved_subpath);
+                    let profile = crate::context::quality::resolve_project_quality_profile(&resolved.auth_root, None);
+                    let eff = crate::context::quality::resolve_file_thresholds(&profile, resolved_subpath, lang);
+                    if total_lines > eff.soft_file_loc {
+                        format!(
+                            "\n\n---\n> [!NOTE] **Read Cap Applied (`was_capped=true`)**: File `{}` has **{} total lines** (capped at {} lines for token budget; pass `start_line`/`end_line` to continue).\n**Code Quality Note (Adaptive Soft Limit > {} LOC [{}])**: If editing, check whether it mixes unrelated domains or contains complex functions (>{} LOC).",
+                            target_path, total_lines, render_cap, eff.soft_file_loc, eff.source_label, eff.max_fn_loc
+                        )
+                    } else {
+                        format!(
+                            "\n\n---\n> [!NOTE] **Read Cap Applied (`was_capped=true`)**: File `{}` has **{} total lines** (capped at {} lines for token budget; pass `start_line`/`end_line` to read further).",
+                            target_path, total_lines, render_cap
+                        )
+                    }
                 } else {
                     format!(
-                        "\n\n---\n> [!NOTE] **Read Cap Applied (`was_capped=true`)**: File `{}` has **{} total lines** (capped at 300 lines; pass `start_line`/`end_line` to read further).",
-                        target_path, total_lines
+                        "\n\n---\n> [!NOTE] **Read Cap Applied (`was_capped=true`)**: File `{}` has **{} total lines** (capped at {} lines; pass `start_line`/`end_line` to read further).",
+                        target_path, total_lines, render_cap
                     )
                 }
             } else {
