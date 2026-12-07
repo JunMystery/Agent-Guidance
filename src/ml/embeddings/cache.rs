@@ -10,7 +10,7 @@ use super::gpu::GpuSkillMatrix;
 use super::model::EmbeddingModel;
 use super::precomputed::{
     catalog_fingerprint, load_passage_cache, load_precomputed_cache, load_precomputed_map,
-    save_passage_cache,
+    lookup_precomputed_vector, save_passage_cache,
 };
 
 #[derive(Clone)]
@@ -214,7 +214,7 @@ pub fn warmup_cache() {
         .filter_map(|(idx, cand)| {
             let found = precomputed_map
                 .as_ref()
-                .and_then(|m| m.get(&cand.name.to_lowercase()))
+                .and_then(|m| lookup_precomputed_vector(m, cand))
                 .is_some();
             if found { None } else { Some(idx) }
         })
@@ -225,7 +225,7 @@ pub fn warmup_cache() {
         .map(|cand| {
             precomputed_map
                 .as_ref()
-                .and_then(|m| m.get(&cand.name.to_lowercase()).cloned())
+                .and_then(|m| lookup_precomputed_vector(m, cand).cloned())
         })
         .collect();
 

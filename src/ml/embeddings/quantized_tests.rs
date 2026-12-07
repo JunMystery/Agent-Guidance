@@ -219,8 +219,13 @@ fn test_resolve_onnx_dylib_path_ignores_missing_and_detects_real_file() {
         Some(dummy_dylib.as_path())
     );
 
-    // Should never panic or crash even when checking system availability
-    let _ = ensure_onnx_runtime_ready();
+    // Should never panic or crash even when checking system availability (and idempotent on repeat calls)
+    let ready_first = ensure_onnx_runtime_ready();
+    let ready_second = ensure_onnx_runtime_ready();
+    assert_eq!(ready_first, ready_second);
+    if !ready_first {
+        assert!(ort::init_from(&dummy_dylib).is_err());
+    }
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

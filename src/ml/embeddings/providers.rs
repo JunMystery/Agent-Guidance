@@ -60,25 +60,46 @@ pub fn resolve_onnx_dylib_path() -> Option<PathBuf> {
     resolve_onnx_dylib_path_with_override(env_path.as_deref())
 }
 
+static ORT_READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 /// Ensures a compatible ONNX Runtime is available before creating sessions.
+/// Probes safely via `ort::init_from` (returns `Result`, never panics/poisons `G_ENV`).
 /// On Windows, avoids probing `C:\Windows\System32\onnxruntime.dll` (inbox v1.17 fails ORT v1.22+ API check).
 pub fn ensure_onnx_runtime_ready() -> bool {
-    if let Some(path) = resolve_onnx_dylib_path() {
-        if let Ok(builder) = ort::init_from(&path) {
-            let _ = builder.commit();
+    *ORT_READY.get_or_init(|| {
+        if let Some(path) = resolve_onnx_dylib_path() {
+            return match ort::init_from(&path) {
+                Ok(builder) => {
+                    let _ = builder.commit();
+                    ort::session::Session::builder().is_ok()
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "ONNX Runtime dylib at {:?} failed to load ({}); falling back to Candle BERT",
+                        path,
+                        e
+                    );
+                    false
+                }
+            };
         }
-        return ort::session::Session::builder().is_ok();
-    }
 
-    #[cfg(target_os = "windows")]
-    {
-        false
-    }
+        #[cfg(target_os = "windows")]
+        {
+            false
+        }
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        ort::session::Session::builder().is_ok()
-    }
+        #[cfg(not(target_os = "windows"))]
+        {
+            match ort::init_from(platform_ort_dylib_name()) {
+                Ok(builder) => {
+                    let _ = builder.commit();
+                    ort::session::Session::builder().is_ok()
+                }
+                Err(_) => false,
+            }
+        }
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +249,10 @@ pub fn configure_session_builder(
 pub fn load_onnx_session_with_fallback(
     onnx_path: &std::path::Path,
 ) -> Result<(ort::session::Session, ExecutionProvider)> {
+    if !ensure_onnx_runtime_ready() {
+        anyhow::bail!("ONNX Runtime shared library is not available");
+    }
+
     let candidates = resolve_provider_candidates();
     let mut gpu_failed = false;
 

@@ -95,6 +95,15 @@ pub fn load_precomputed_map() -> Option<(usize, std::collections::HashMap<String
     Some((dim, name_to_vec))
 }
 
+pub(crate) fn lookup_precomputed_vector<'a>(
+    name_to_vec: &'a std::collections::HashMap<String, Vec<f32>>,
+    skill: &SkillItem,
+) -> Option<&'a Vec<f32>> {
+    name_to_vec
+        .get(&skill.name.to_lowercase())
+        .or_else(|| name_to_vec.get(&skill.to_semantic_doc().name.to_lowercase()))
+}
+
 pub fn load_precomputed_cache(skills: &[SkillItem]) -> Option<Vec<Vec<f32>>> {
     if PRECOMPUTED_VECTORS.is_empty() || PRECOMPUTED_MANIFEST.is_empty() {
         return None;
@@ -147,7 +156,7 @@ pub fn load_precomputed_cache(skills: &[SkillItem]) -> Option<Vec<Vec<f32>>> {
     let (_, name_to_vec) = load_precomputed_map()?;
     let mut aligned_vectors = Vec::with_capacity(skills.len());
     for skill in skills {
-        let vec = name_to_vec.get(&skill.name.to_lowercase())?;
+        let vec = lookup_precomputed_vector(&name_to_vec, skill)?;
         aligned_vectors.push(vec.clone());
     }
 
@@ -236,5 +245,24 @@ mod tests {
             content: "# Custom modified skill".to_string(),
         };
         assert!(load_precomputed_cache(&[modified]).is_none());
+    }
+
+    #[test]
+    fn test_load_precomputed_cache_matches_frontmatter_name_when_fingerprint_differs() {
+        let skills: Vec<SkillItem> = crate::catalog::store::list_embedded_skills()
+            .iter()
+            .filter_map(|path| {
+                crate::catalog::store::get_embedded_skill(path).map(|content| SkillItem {
+                    name: path.split('/').next().unwrap_or(path).to_string(),
+                    relative_path: path.clone(),
+                    source: SkillSource::Embedded,
+                    content: format!("{}\n", content.replace("\r\n", "\n")),
+                })
+            })
+            .collect();
+
+        let vectors = load_precomputed_cache(&skills)
+            .expect("Embedded catalog with different line endings/fingerprint must align by frontmatter or directory name");
+        assert_eq!(vectors.len(), skills.len());
     }
 }
