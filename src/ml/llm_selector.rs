@@ -189,6 +189,7 @@ impl LLMSelector {
                 let mut bonus = 0.0f32;
                 let mut has_action_or_intent_match = false;
                 let mut has_name_match = false;
+                let mut matched_keywords: usize = 0;
 
                 let matches_field = |field: &str, kw: &str| -> bool {
                     if field.is_empty() {
@@ -203,36 +204,49 @@ impl LLMSelector {
                 };
 
                 for kw in &task_keywords {
+                    let mut kw_name_matched = false;
                     if name_lower == *kw {
                         bonus += 0.4;
                         has_name_match = true;
+                        kw_name_matched = true;
                     } else if name_lower.split(['-', '_']).any(|seg| seg == kw) {
                         bonus += 0.3;
                         has_name_match = true;
+                        kw_name_matched = true;
                     } else if kw.len() >= 5 && name_lower.contains(kw) {
                         bonus += 0.2;
                         has_name_match = true;
+                        kw_name_matched = true;
                     }
+
+                    let mut kw_field_bonus = 0.0f32;
+                    let mut kw_semantic_matched = false;
                     if matches_field(&actions_lower, kw) {
-                        bonus += 0.35;
+                        kw_field_bonus = kw_field_bonus.max(0.35);
                         has_action_or_intent_match = true;
+                        kw_semantic_matched = true;
                     }
                     if matches_field(&triggers_lower, kw) {
-                        bonus += 0.25;
+                        kw_field_bonus = kw_field_bonus.max(0.25);
                         has_action_or_intent_match = true;
+                        kw_semantic_matched = true;
                     }
                     if matches_field(&intent_lower, kw) {
-                        bonus += 0.25;
+                        kw_field_bonus = kw_field_bonus.max(0.25);
                         has_action_or_intent_match = true;
-                    }
-                    if matches_field(&rules_lower, kw) {
-                        bonus += 0.1;
-                    }
-                    if matches_field(&desc_lower, kw) {
-                        bonus += 0.1;
+                        kw_semantic_matched = true;
                     }
                     if matches_field(&keywords_lower, kw) {
-                        bonus += 0.15;
+                        kw_field_bonus = kw_field_bonus.max(0.15);
+                        kw_semantic_matched = true;
+                    }
+                    if matches_field(&rules_lower, kw) || matches_field(&desc_lower, kw) {
+                        kw_field_bonus = kw_field_bonus.max(0.1);
+                        kw_semantic_matched = true;
+                    }
+                    bonus += kw_field_bonus;
+                    if kw_name_matched || kw_semantic_matched {
+                        matched_keywords += 1;
                     }
                     if kw.len() >= 4 && content_lower.contains(kw) {
                         bonus += 0.02;
@@ -240,8 +254,12 @@ impl LLMSelector {
                 }
 
                 let base_clamped = base_score.clamp(0.0, 1.0);
-                // Strict relevance: require genuine action/intent/name lexical match (not raw embedding inflation)
-                if (has_action_or_intent_match || has_name_match) && (base_clamped + bonus >= 0.70) {
+                // Strict relevance: require a skill-name match or multi-keyword semantic coverage
+                // on multi-term queries so one incidental word (e.g. "README") does not trigger
+                // unrelated skills when ML models are unavailable.
+                let has_sufficient_coverage = has_name_match
+                    || (has_action_or_intent_match && (task_keywords.len() < 2 || matched_keywords >= 2));
+                if has_sufficient_coverage && (base_clamped + bonus >= 0.70) {
                     Some((base_clamped + bonus, i))
                 } else {
                     None

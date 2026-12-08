@@ -363,3 +363,55 @@
             "nodejs-security-cheat-sheet must be rejected on rust_db_profile"
         );
     }
+
+    #[test]
+    fn test_keyword_fallback_ignores_english_skill_proposal_meta_queries() {
+        let selector = LLMSelector::new();
+        let candidates = vec![(
+            0.95,
+            SkillItem {
+                name: "doc-coauthoring".to_string(),
+                relative_path: "doc-coauthoring/SKILL.md".to_string(),
+                source: SkillSource::Embedded,
+                content: "---\nname: doc-coauthoring\ndescription: Structured workflow proposal and suggestion guide\nactions: [proposal, suggestion, recommendation]\nintent: Recommend workflow proposal\n---\nProposal recommendation workflow."
+                    .to_string(),
+            },
+        )];
+
+        for query in [
+            "Fix skill proposal",
+            "/goal Fix skill proposal",
+            "improve skill suggestions",
+            "fix skill recommendation",
+        ] {
+            let results = selector.keyword_fallback(query, candidates.clone(), 5);
+            assert!(
+                results.is_empty(),
+                "Skill-proposal meta query '{}' must return empty in keyword_fallback: {:?}",
+                query,
+                results.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn test_keyword_fallback_rejects_single_incidental_keyword_in_multi_term_query() {
+        let selector = LLMSelector::new();
+        let candidates = vec![(
+            0.95,
+            SkillItem {
+                name: "token-card".to_string(),
+                relative_path: "token-card/SKILL.md".to_string(),
+                source: SkillSource::Embedded,
+                content: "---\nname: token-card\ndescription: Render a token-usage stat card from local session logs and reference it in a README.\n---\nWrite a usage figure into README."
+                    .to_string(),
+            },
+        )];
+
+        let results = selector.keyword_fallback("Fix typo in README", candidates, 5);
+        assert!(
+            results.is_empty(),
+            "Single incidental keyword ('README') must not trigger unrelated skills on multi-term query 'Fix typo in README': {:?}",
+            results.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
+        );
+    }
