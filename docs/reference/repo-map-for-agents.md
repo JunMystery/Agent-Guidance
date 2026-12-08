@@ -15,21 +15,21 @@ Use this map before changing the repository. Prefer the smallest relevant source
 
 | Path | Description |
 |---|---|
-| `src/` | Rust 2024 source code for the MCP server (v2.0.5) |
+| `src/` | Rust 2024 source code for the MCP server (v2.0.7) |
 | `src/main.rs` | Binary entrypoint — daemon/proxy auto-detection, CLI flags |
-| `src/cli/` | CLI handlers (`cleanup.rs`, `setup_server.rs`, server/stats/delete-skill commands) |
+| `src/cli/` | CLI handlers (`cleanup.rs`, `setup_runtime.rs`, `setup_server.rs`, server/stats/delete-skill commands) |
 | `src/client/` | Remote ML worker HTTP client (`ureq`) and SQLite cache |
 | `src/config/` | TOML configuration schema, store, and live file watcher |
 | `src/daemon/` | Detached singleton daemon (Windows Named Pipe / Unix domain socket, 26-IDE detector, 60s idle cooldown, system tray) |
 | `src/mcp/` | MCP protocol engine (`router/`, `tools/`, `state/`, `snapshots.rs`, `learnings/`, `db/`, `config/`, `fingerprint.rs`) |
 | `src/ml/` | ML models (`embeddings/` with `~/.agent-guidance/passage_vectors.bin`, `cross_encoder.rs`, `llm_selector.rs`, `worker/`) |
 | `src/catalog/` | 629 embedded skills (`rust_embed`), blueprints, language rules, section slicer |
-| `src/context/` | Workspace scanner, Tree-sitter AST engine, complexity/test-safety analyzers, SQLite FTS5/GraphRAG, 2-phase vector cache & RRF search, LSP |
+| `src/context/` | Workspace scanner, 10-language Tier-1 Tree-sitter AST engine, complexity/test-safety analyzers, SQLite FTS5/GraphRAG, Rayon flat-table vector search & RRF, persistent LSP pool, OS `notify` watcher |
 | `src/optimizer/` | Language-aware token compressor, AST skeletonizer, heuristic zoom slicer |
 | `src/dashboard/` | Embedded `tiny_http` dashboard backend, Origin/Bearer auth, REST APIs |
 | `src/dashboard_src/` | Dashboard SPA frontend (HTML5, Vanilla ES Modules, CSS) |
 | `packaging/npm/` | Cross-platform NPX/NPM runner and launcher tests |
-| `Cargo.toml` | Rust package metadata (v2.0.5; pure `candle`/`ort` tensors, no `ndarray`) |
+| `Cargo.toml` | Rust package metadata (v2.0.7; pure `candle`/`ort` tensors, no `ndarray`) |
 | `skills/` | 629 embedded on-demand skill capsules (`skills/<name>/SKILL.md`) |
 | `scripts/` | Installers, uninstallers, binary signing, and `sync-version.py` |
 | `docs/` | User, setup, architecture, and maintainer documentation |

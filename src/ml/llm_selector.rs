@@ -1,3 +1,4 @@
+use crate::catalog::language_detector::contains_word;
 use crate::catalog::store::SkillItem;
 use rayon::prelude::*;
 pub use super::cross_encoder::cached_cross_encoder;
@@ -7,6 +8,19 @@ const CROSS_ENCODER_BATCH_SIZE: usize = 8;
 
 pub(crate) fn query_contains_non_ascii_alpha(query: &str) -> bool {
     query.chars().any(|c| !c.is_ascii() && c.is_alphabetic())
+}
+
+fn extract_meaningful_keywords(task: &str) -> Vec<String> {
+    task.to_lowercase()
+        .split_whitespace()
+        .map(|s| s.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-').to_string())
+        .filter(|s| {
+            !s.is_empty()
+                && s.chars().count() >= 3
+                && s.chars().any(|c| c.is_alphabetic())
+                && !super::is_generic_skill_stopword(s)
+        })
+        .collect()
 }
 
 pub struct LLMSelector;
@@ -44,22 +58,16 @@ impl LLMSelector {
             .cloned()
             .collect();
 
-        let is_non_ascii_query = query_contains_non_ascii_alpha(task);
-
-        // High-confidence fast path: skip CPU cross-encoder when top vector match is decisive
-        if !is_non_ascii_query && !bounded_candidates.is_empty() {
-            let top_score = bounded_candidates[0].0;
-            let second_score = bounded_candidates.get(1).map(|c| c.0).unwrap_or(0.0);
-            if bounded_candidates.len() == 1 || top_score >= 0.92 || (top_score >= 0.88 && (top_score - second_score) >= 0.12) {
-                let filtered: Vec<(f32, SkillItem)> = bounded_candidates
-                    .into_iter()
-                    .filter(|(prob, _)| *prob >= 0.65)
-                    .take(limit)
-                    .collect();
-                return filtered;
-            }
+        let task_keywords = extract_meaningful_keywords(task);
+        let has_explicit_mention = bounded_candidates.iter().any(|(_, skill)| {
+            let name_lower = skill.name.to_lowercase();
+            contains_word(&task_lower, &name_lower) && !super::is_generic_skill_stopword(&name_lower)
+        });
+        if task_keywords.is_empty() && !has_explicit_mention {
+            return Vec::new();
         }
 
+        let is_non_ascii_query = query_contains_non_ascii_alpha(task);
         let cross_encoder = super::cross_encoder::try_cached_cross_encoder();
         let skip_english_ce = cross_encoder
             .as_ref()
@@ -86,14 +94,43 @@ impl LLMSelector {
                     let passage_refs: Vec<&str> =
                         passage_chunk.iter().map(|s| s.as_str()).collect();
                     if let Ok(logits) = ce.score_batch(task, &passage_refs) {
-                        for ((_, skill), logit) in cand_chunk.iter().zip(logits) {
-                            let mut prob = 1.0 / (1.0 + (-logit).exp());
+                        for ((base_score, skill), logit) in cand_chunk.iter().zip(logits) {
+                            let ce_prob = 1.0 / (1.0 + (-logit).exp());
                             let name_lower = skill.name.to_lowercase();
-                            if task_lower.contains(&name_lower)
-                                && !super::is_generic_skill_stopword(&name_lower)
-                            {
-                                prob += 0.5;
-                            }
+                            let is_exact_mention = contains_word(&task_lower, &name_lower)
+                                && !super::is_generic_skill_stopword(&name_lower);
+                            let name_token_hits = task_keywords
+                                .iter()
+                                .filter(|kw| name_lower.split(['-', '_']).any(|seg| seg == kw.as_str()))
+                                .count();
+                            let doc = skill.get_semantic_doc();
+                            let sf = doc.search_fields();
+                            let doc_token_hits = task_keywords
+                                .iter()
+                                .filter(|kw| {
+                                    contains_word(&sf.intent_lower, kw)
+                                        || contains_word(&sf.actions_lower, kw)
+                                        || contains_word(&sf.description_lower, kw)
+                                })
+                                .count();
+
+                            let prob = if is_exact_mention {
+                                ce_prob + 0.5
+                            } else if ce_prob >= 0.60 {
+                                ce_prob + (name_token_hits.min(2) as f32) * 0.05
+                            } else if ce_prob >= 0.05 && name_token_hits > 0 && *base_score >= 0.70 {
+                                let base_clamped = base_score.clamp(0.0, 1.0);
+                                let token_boost =
+                                    0.25 + (name_token_hits.saturating_sub(1).min(2) as f32) * 0.08;
+                                ce_prob * 0.50 + base_clamped * 0.45 + token_boost
+                            } else if ce_prob >= 0.08 && doc_token_hits > 0 && *base_score >= 0.72 {
+                                let base_clamped = base_score.clamp(0.0, 1.0);
+                                let token_boost =
+                                    0.25 + (doc_token_hits.saturating_sub(1).min(2) as f32) * 0.06;
+                                ce_prob * 0.50 + base_clamped * 0.45 + token_boost
+                            } else {
+                                ce_prob
+                            };
                             results.push((prob, skill.clone()));
                         }
                     }
@@ -115,6 +152,7 @@ impl LLMSelector {
                 .into_iter()
                 .filter(|(prob, _)| *prob >= 0.65)
                 .take(limit)
+                .map(|(prob, item)| (prob.min(1.0), item))
                 .collect();
             return filtered;
         }
@@ -129,12 +167,7 @@ impl LLMSelector {
         candidates: Vec<(f32, SkillItem)>,
         limit: usize,
     ) -> Vec<(f32, SkillItem)> {
-        let task_keywords: Vec<String> = task
-            .to_lowercase()
-            .split_whitespace()
-            .map(|s| s.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-').to_string())
-            .filter(|s| !s.is_empty() && s.chars().count() >= 3 && s.chars().any(|c| c.is_alphabetic()) && !super::is_generic_skill_stopword(s))
-            .collect();
+        let task_keywords = extract_meaningful_keywords(task);
 
         if task_keywords.is_empty() {
             return Vec::new();
@@ -173,6 +206,9 @@ impl LLMSelector {
                     if name_lower == *kw {
                         bonus += 0.4;
                         has_name_match = true;
+                    } else if name_lower.split(['-', '_']).any(|seg| seg == kw) {
+                        bonus += 0.3;
+                        has_name_match = true;
                     } else if kw.len() >= 5 && name_lower.contains(kw) {
                         bonus += 0.2;
                         has_name_match = true;
@@ -203,11 +239,10 @@ impl LLMSelector {
                     }
                 }
 
-                // Strict relevance: genuine action/intent/name match (>= 0.70) OR high vector similarity (>= 0.80) with context match
-                if ((has_action_or_intent_match || has_name_match) && (*base_score + bonus >= 0.70))
-                    || (*base_score >= 0.80 && bonus > 0.0)
-                {
-                    Some((*base_score + bonus, i))
+                let base_clamped = base_score.clamp(0.0, 1.0);
+                // Strict relevance: require genuine action/intent/name lexical match (not raw embedding inflation)
+                if (has_action_or_intent_match || has_name_match) && (base_clamped + bonus >= 0.70) {
+                    Some((base_clamped + bonus, i))
                 } else {
                     None
                 }
@@ -218,7 +253,7 @@ impl LLMSelector {
         scored
             .into_iter()
             .take(limit)
-            .map(|(score, i)| (score, candidates[i].1.clone()))
+            .map(|(score, i)| (score.min(1.0), candidates[i].1.clone()))
             .collect()
     }
 }

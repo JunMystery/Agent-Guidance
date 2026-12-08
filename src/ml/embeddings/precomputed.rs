@@ -58,12 +58,25 @@ pub fn catalog_fingerprint(skills: &[SkillItem]) -> u64 {
     hasher.finish()
 }
 
+fn is_manifest_model_compatible(manifest: &serde_json::Value) -> bool {
+    match manifest.get("model").and_then(|v| v.as_str()) {
+        Some(m) => {
+            m == super::model::DEFAULT_EMBEDDING_HF_REPO
+                || m == super::model::DEFAULT_EMBEDDING_MODEL_ID
+        }
+        None => true,
+    }
+}
+
 pub fn load_precomputed_map() -> Option<(usize, std::collections::HashMap<String, Vec<f32>>)> {
     if PRECOMPUTED_VECTORS.is_empty() || PRECOMPUTED_MANIFEST.is_empty() {
         return None;
     }
 
     let manifest: serde_json::Value = serde_json::from_slice(PRECOMPUTED_MANIFEST).ok()?;
+    if !is_manifest_model_compatible(&manifest) {
+        return None;
+    }
     let data = PRECOMPUTED_VECTORS;
     if data.len() < 8 {
         return None;
@@ -71,7 +84,7 @@ pub fn load_precomputed_map() -> Option<(usize, std::collections::HashMap<String
 
     let count = u32::from_le_bytes(data[0..4].try_into().ok()?) as usize;
     let dim = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
-    let expected_len = 8 + count * dim * 4;
+    let expected_len = count.checked_mul(dim)?.checked_mul(4)?.checked_add(8)?;
     if data.len() != expected_len {
         return None;
     }
@@ -110,6 +123,9 @@ pub fn load_precomputed_cache(skills: &[SkillItem]) -> Option<Vec<Vec<f32>>> {
     }
 
     let manifest: serde_json::Value = serde_json::from_slice(PRECOMPUTED_MANIFEST).ok()?;
+    if !is_manifest_model_compatible(&manifest) {
+        return None;
+    }
     let data = PRECOMPUTED_VECTORS;
     if data.len() < 8 {
         return None;
@@ -117,19 +133,12 @@ pub fn load_precomputed_cache(skills: &[SkillItem]) -> Option<Vec<Vec<f32>>> {
 
     let count = u32::from_le_bytes(data[0..4].try_into().ok()?) as usize;
     let dim = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
-    let expected_len = 8 + count * dim * 4;
+    let expected_len = count.checked_mul(dim)?.checked_mul(4)?.checked_add(8)?;
     if data.len() != expected_len {
         return None;
     }
 
     let manifest_fp = manifest.get("catalog_fingerprint").and_then(|v| v.as_u64());
-    let manifest_model = manifest.get("model").and_then(|v| v.as_str());
-    if let Some(m) = manifest_model
-        && m != super::model::DEFAULT_EMBEDDING_HF_REPO
-        && m != super::model::DEFAULT_EMBEDDING_MODEL_ID
-    {
-        return None;
-    }
     let current_fp = catalog_fingerprint(skills);
 
     // Fast path: exact match in length and catalog fingerprint

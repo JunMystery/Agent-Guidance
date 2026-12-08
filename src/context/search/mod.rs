@@ -92,11 +92,26 @@ fn accumulate_rrf_hit(
     }
 }
 
+#[allow(dead_code)]
 pub fn execute_ranked_search<F>(
     db: &CodeGraphDb,
     query: &str,
     intent_override: Option<&str>,
     limit: usize,
+    embed_fn: F,
+) -> SearchExecutionResult
+where
+    F: Fn(&str) -> Option<Vec<f32>>,
+{
+    execute_ranked_search_for_model(db, query, intent_override, limit, None, embed_fn)
+}
+
+pub fn execute_ranked_search_for_model<F>(
+    db: &CodeGraphDb,
+    query: &str,
+    intent_override: Option<&str>,
+    limit: usize,
+    model_version: Option<&str>,
     embed_fn: F,
 ) -> SearchExecutionResult
 where
@@ -212,6 +227,7 @@ where
     }
 
     let mut sym_hits = Vec::new();
+    let mut sym_is_relaxed = false;
     for token in &search_tokens {
         if let Ok(syms) = db.search_symbols(token, limit * 2)
             && !syms.is_empty()
@@ -231,6 +247,14 @@ where
         }
     }
 
+    if sym_hits.is_empty()
+        && let Ok(syms) = db.search_symbols_relaxed(query, limit * 2)
+        && !syms.is_empty()
+    {
+        sym_hits = syms;
+        sym_is_relaxed = true;
+    }
+
     let mut max_lexical_score = direct_hits.iter().map(|r| r.score).fold(0.0, f64::max);
     let mut fused: HashMap<(String, usize), RrfEntry> = HashMap::new();
 
@@ -238,6 +262,7 @@ where
         if direct_hits.is_empty() {
             primary_source = "symbol_fts";
         }
+        let relaxed_factor = if sym_is_relaxed { 0.75 } else { 1.0 };
         let mut seen = HashSet::new();
         for (idx, (path, name, line)) in sym_hits.iter().enumerate() {
             let mut qualifier_boost = 1.0;
@@ -246,7 +271,8 @@ where
             {
                 qualifier_boost = 1.35;
             }
-            let legacy_raw = (1.0 / (1.0 + idx as f64 * 0.1)) * qualifier_boost;
+            let effective_boost = qualifier_boost * relaxed_factor;
+            let legacy_raw = (1.0 / (1.0 + idx as f64 * 0.1)) * effective_boost;
             max_lexical_score = max_lexical_score.max(calculate_hit_score(
                 path,
                 legacy_raw,
@@ -268,7 +294,7 @@ where
                     snippet: None,
                 },
                 idx,
-                qualifier_boost,
+                effective_boost,
                 true,
                 false,
                 true,
@@ -284,17 +310,24 @@ where
 
     let mut content_hits_count = 0;
     if should_content_fts {
+        let mut content_is_relaxed = false;
         let content_res = db
             .search_content_fts(query, limit * 2)
             .or_else(|_| Ok(Vec::new()))
             .and_then(|res| {
-                if res.is_empty() {
-                    let stripped = strip_conversational_words(query);
-                    if !stripped.is_empty() && stripped != query {
-                        return db.search_content_fts(&stripped, limit * 2);
-                    }
+                if !res.is_empty() {
+                    return Ok(res);
                 }
-                Ok(res)
+                let stripped = strip_conversational_words(query);
+                if !stripped.is_empty()
+                    && stripped != query
+                    && let Ok(stripped_res) = db.search_content_fts(&stripped, limit * 2)
+                    && !stripped_res.is_empty()
+                {
+                    return Ok(stripped_res);
+                }
+                content_is_relaxed = true;
+                db.search_content_fts_relaxed(query, limit * 2)
             });
 
         if let Ok(content_hits) = content_res {
@@ -303,9 +336,10 @@ where
                 if direct_hits.is_empty() && sym_hits.is_empty() {
                     primary_source = "content_fts";
                 }
+                let content_boost = if content_is_relaxed { 0.75 } else { 1.0 };
                 let mut seen = HashSet::new();
                 for (idx, (path, start, end, snip)) in content_hits.into_iter().enumerate() {
-                    let legacy_raw = 0.9 / (1.0 + idx as f64 * 0.1);
+                    let legacy_raw = (0.9 / (1.0 + idx as f64 * 0.1)) * content_boost;
                     max_lexical_score = max_lexical_score.max(calculate_hit_score(
                         &path,
                         legacy_raw,
@@ -327,7 +361,7 @@ where
                             snippet: Some(snip),
                         },
                         idx,
-                        1.0,
+                        content_boost,
                         true,
                         false,
                         false,
@@ -345,7 +379,7 @@ where
 
     if should_vector_search && let Some(qv) = embed_fn(query) {
         let mut sym_vec_count = 0;
-        if let Ok(vec_syms) = db.vector_search_symbols(&qv, limit * 2, 0.60) {
+        if let Ok(vec_syms) = db.vector_search_symbols_for_model(&qv, limit * 2, 0.45, model_version) {
             sym_vec_count = vec_syms.len();
             if !vec_syms.is_empty() {
                 if direct_hits.is_empty() && fused.is_empty() {
@@ -383,7 +417,7 @@ where
         }
 
         if (!is_code_query || (total_lexical_hits + sym_vec_count) < limit)
-            && let Ok(chunks) = db.vector_search_chunks(&qv, limit * 2, 0.55)
+            && let Ok(chunks) = db.vector_search_chunks_for_model(&qv, limit * 2, 0.42, model_version)
             && !chunks.is_empty()
         {
             if direct_hits.is_empty() && fused.is_empty() {
@@ -424,9 +458,10 @@ where
         if entry.has_fts && entry.has_vector {
             has_hybrid_corroboration = true;
         }
+        let normalized_rrf = entry.rrf_sum * (RRF_K + 1.0);
         entry.hit.score = calculate_hit_score(
             &entry.hit.path,
-            entry.rrf_sum,
+            normalized_rrf,
             query,
             intent,
             ubiquitous_factor,

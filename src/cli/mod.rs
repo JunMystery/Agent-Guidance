@@ -1,4 +1,5 @@
 pub mod cleanup;
+pub mod setup_runtime;
 pub mod setup_server;
 
 use anyhow::Result;
@@ -11,6 +12,10 @@ use crate::mcp::config::run_setup;
 pub fn handle_cli_commands(args: &[String]) -> Result<bool> {
     if args.contains(&"--setup-server".to_string()) {
         return setup_server::run_setup_server_wizard();
+    }
+
+    if args.contains(&"--setup-runtime".to_string()) {
+        return setup_runtime::handle_setup_runtime(args);
     }
 
     if args.contains(&"--server".to_string()) {
@@ -173,6 +178,10 @@ fn handle_stats() -> Result<bool> {
     println!("  Configured Server:  {}", cfg.server.url);
     println!("  Fallback to Local:  {}", cfg.resilience.fallback_to_local);
     println!("  Local DB Size:      {:.2} MB", (crate::mcp::db::get_db_size_bytes() as f64) / (1024.0 * 1024.0));
+    match crate::ml::embeddings::providers::resolve_onnx_dylib_path() {
+        Some(path) => println!("  ONNX Runtime:       Installed ({})", path.display()),
+        None => println!("  ONNX Runtime:       Not installed (run 'agent-guidance --setup-runtime')"),
+    }
 
     if cfg.server.is_remote() {
         let client = default_client();

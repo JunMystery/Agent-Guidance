@@ -55,42 +55,50 @@ fn prepare_query_vec(query_vec: &[f32], catalog_unit_norm: bool) -> Option<Cow<'
     }
 }
 
-/// Computes lexical boost matching `hybrid_vector_search` over skill name, intent, and action triggers.
-pub(crate) fn compute_lexical_boost(
-    query: &str,
+fn prepare_lexical_terms(query: &str) -> (String, Vec<String>) {
+    let q_lower = query.trim().to_lowercase();
+    let clean_words = q_lower
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'))
+        .filter(|w| w.len() >= 3 && !crate::ml::is_generic_skill_stopword(w))
+        .map(str::to_string)
+        .collect();
+    (q_lower, clean_words)
+}
+
+pub(crate) fn compute_lexical_boost_prepared(
+    q_lower: &str,
+    clean_words: &[String],
     skill_name: &str,
     doc: &SkillSemanticDocument,
 ) -> f32 {
-    let q_lower = query.trim().to_lowercase();
     if q_lower.is_empty() {
         return 0.0;
     }
-    let words: Vec<&str> = q_lower.split_whitespace().collect();
-    let name_lower = skill_name.to_lowercase();
-    let intent_lower = doc.intent.to_lowercase();
-    let actions_lower = doc.action_triggers.join(" ").to_lowercase();
+    let sf = doc.search_fields();
+    let name_lower = if sf.name_lower.is_empty() {
+        std::borrow::Cow::Owned(skill_name.to_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(sf.name_lower.as_str())
+    };
 
     let mut boost = 0.0f32;
     if name_lower == q_lower {
         boost += 0.5;
-    } else if name_lower.contains(&q_lower) {
+    } else if name_lower.contains(q_lower) {
         boost += 0.3;
-    } else if !intent_lower.is_empty() && intent_lower.contains(&q_lower) {
+    } else if !sf.intent_lower.is_empty() && sf.intent_lower.contains(q_lower) {
         boost += 0.25;
     }
 
-    for w in &words {
-        let clean_w = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
-        if crate::ml::is_generic_skill_stopword(clean_w) || clean_w.len() < 3 {
-            continue;
-        }
-        if name_lower.contains(clean_w) {
+    for clean_w in clean_words {
+        if name_lower.contains(clean_w.as_str()) {
             boost += 0.1;
         }
-        if actions_lower.contains(clean_w) {
+        if sf.actions_lower.contains(clean_w.as_str()) {
             boost += 0.12;
         }
-        if intent_lower.contains(clean_w) {
+        if sf.intent_lower.contains(clean_w.as_str()) {
             boost += 0.08;
         }
     }
@@ -190,6 +198,7 @@ impl WorkerState {
         };
 
         let prepared_q = prepare_query_vec(query_vec, guard.vectors_unit_normalized);
+        let prepared_lex = query.map(prepare_lexical_terms);
         let mut scored: Vec<(usize, f32)> = guard
             .vectors
             .iter()
@@ -199,8 +208,8 @@ impl WorkerState {
                     Some(q) => dot_similarity(q.as_ref(), v),
                     None => cosine_similarity(query_vec, v),
                 };
-                let boost = match (query, guard.skills.get(idx)) {
-                    (Some(q_str), Some(skill)) => {
+                let boost = match (&prepared_lex, guard.skills.get(idx)) {
+                    (Some((q_lower, clean_words)), Some(skill)) => {
                         let fallback_doc;
                         let doc = match guard.semantic_docs.get(idx) {
                             Some(d) => d,
@@ -210,7 +219,7 @@ impl WorkerState {
                                 &fallback_doc
                             }
                         };
-                        compute_lexical_boost(q_str, &skill.name, doc)
+                        compute_lexical_boost_prepared(q_lower, clean_words, &skill.name, doc)
                     }
                     _ => 0.0,
                 };

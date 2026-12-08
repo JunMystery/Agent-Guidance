@@ -10,6 +10,8 @@ Complete reference for every public MCP tool, resource, and prompt exposed by th
 
 All code inspection, modification, and execution tools require `task_pipeline` to be called first. Gated tools return `PRIORITY_REQUIRED` if called before `task_pipeline`. Ungated tools are `workflow_gate`, `session_continuity`, and `select_skills`.
 
+All 6 tools declare standard MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Long-running `reindex` operations (`project_context(operation="reindex")` and `guidance(operation="reindex")`) also emit live JSON-RPC `notifications/progress` updates when the client supplies `params._meta.progressToken`.
+
 ### 1. `task_pipeline` -- Call First (Unlocks Priority Gate)
 
 One-stop context preparation, Turn 1 skill discovery, and priority gate unlocker. Initializes workspace boundaries, detects real project directory topology and architectural patterns, auto-bundles skill search proposals (`phase="plan"`), synthesizes repo-native blueprints (calibrated adaptive soft cohesion limits & AST complexity targets), and injects memorized project learnings in a single token-bounded response (eliminating a separate `guidance(operation="search")` roundtrip).
@@ -158,13 +160,13 @@ project_context(
 | `subgraph_bundle` | `target_symbol` (or `query` / `symbol`) | Single-turn multi-file context pack: Target symbol definition + 1-hop caller snippets + 1-hop callee snippets under token budget (default 250 LOC, clamped 50..=500). Supports URI spec syntax (`path#symbol`), direct/deferred edit authorization (`authorize=True`), and full dependency authorization (`authorize_all=True`). (Alias: `bundle`). |
 | `tree` | -- | Repository directory tree scan. Accepts `max_depth` (default: 3, range: 1..=5). |
 | `read` | `relative_path` \| `relative_paths` | Function-aware bounded file read (default `400L` whole-file / `1600L` cluster budget, expanding up to `800L` for `target_symbol`/`#symbol` and single-function ranges, configurable via `.agent-guidance.toml` `[read]`), bypassing markdown compression to preserve source formatting, and blocking external absolute paths by default (`allow_cross_workspace=False`). In single-file or multi-file cluster mode, supports universal Target Path Specs (`path#symbol`, `path:start-end`), pending new file declarations (`[NEW FILE - Pending Creation]`), direct/deferred edit authorization (`authorize=True`), and Session-Bounded AST Response Caching (30s TTL + disk `mtime` invalidation). Supports dedicated aliases `cluster_read`, `read_cluster`, `read_and_authorize`, and `read_auth`. |
-| `symbols` | `relative_path` | Extract functions, structs, enums, classes, and traits across 6+ languages (Alias: `structure`). |
+| `symbols` | `relative_path` | Extract functions, structs, enums, classes, and traits across 10 Tier-1 Tree-Sitter languages (Rust, TS, TSX, JS, Python, Go, Java, C, C++, C#) plus Tier-2/frontend/DB parsers (Alias: `structure`). |
 | `references` | `query` | Instant symbol usage lookup across codebase (<5ms SQLite FTS5 index). |
 | `callers` | `query` | Graph query traversing AST call edges to identify all functions/modules that call target symbol (Alias: `incoming_calls`). |
 | `callees` | `query` | Graph query traversing AST call edges to identify all functions/dependencies called by target symbol (Alias: `outgoing_calls`). |
 | `blast_radius` | `query` | Calculates logarithmic change risk score and renders Mermaid LR diagram of downstream blast radius (Alias: `impact`). |
-| `definition` | `query`, `relative_path` | LSP goto-definition with fallback to SQLite symbol index (Alias: `goto_definition`). |
-| `type_definition` | `query`, `relative_path` | LSP type definition lookup with fallback to symbol table. |
+| `definition` | `query`, `relative_path` | Persistent pooled LSP goto-definition (`didOpen`/`didChange`/`didClose`, `AGENT_GUIDANCE_LSP_TIMEOUT_MS`) with fallback to SQLite symbol index (Alias: `goto_definition`). |
+| `type_definition` | `query`, `relative_path` | Persistent pooled LSP type definition lookup with fallback to symbol table. |
 | `graph_rag` | `query` | Hierarchical Leiden community GraphRAG synthesizing macro community summaries with local micro-retrieval (`mode="global" \| "local" \| "drift"`). |
 | `reusable` | -- | AST & Graph analysis detecting duplicate implementations (>85% semantic match) and candidates for shared modules (Aliases: `shared`, `reusable_candidates`, `detect_duplicates`). |
 | `architecture` | -- | Detects and generates Mermaid layer flowchart of project architecture pattern. |

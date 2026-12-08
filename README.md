@@ -1,7 +1,7 @@
 # Agent Guidance MCP Server
 
 [![Releases](https://img.shields.io/github/v/release/JunMystery/Agent-Guidance?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases)
-[![Version](https://img.shields.io/badge/Version-v2.0.6-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.0.6)
+[![Version](https://img.shields.io/badge/Version-v2.0.7-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.0.7)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
 ![Agent Guidance Hero Banner](docs/images/hero-banner.png)
@@ -32,7 +32,7 @@
 
 AI coding agents frequently struggle on real repositories (5k–50k+ LOC): they dump huge source files into context, generate sprawling monolithic modules, repeat verbose boilerplate across turns, and get stuck in blind edit-fail loops. Agent Guidance replaces ad-hoc prompting with structural engineering guardrails:
 
-| Capability | Without Agent Guidance | With Agent Guidance (v2.0.6) |
+| Capability | Without Agent Guidance | With Agent Guidance (v2.0.7) |
 | :--- | :--- | :--- |
 | **Modularity & Function Quality** | Agents write 800–1,500 LOC monoliths mixing persistence, routing, and UI logic in one file. | **Project-Adaptive Soft Cohesion & Polyglot AST Analyzer** (calibrated P80/P85 from `code_graph.db`, role multipliers, `.agent-guidance.toml` overrides, cohesion-first suppression, and repo-native split targets). |
 | **Domain & Feature Cohesion** | Junk-drawer files (`utils.ts`, `helpers.py`, `services.go`) accumulate unrelated logic. | **Domain Cohesion Advisories** (`DOMAIN_COHESION_ADVISORY`) respect established directory conventions and suggest feature/domain colocation matching sibling layout. |
@@ -154,7 +154,7 @@ Traditional coding agents waste large portions of their context window scanning 
 - **Bounded & Clustered Reads (`read`, `cluster_read`, `read_and_authorize`)**: Reads up to 8 files and 1,600 total lines in one turn (`400L` default cap; expands up to `800L` for `target_symbol`/`#symbol` and ranges covering a single enclosing AST function, configurable in `.agent-guidance.toml`). Whole-file reads exceeding the read cap switch to an **AST Structural Skeleton** unless a symbol or range is requested, backed by a session-scoped AST response cache (30s TTL).
 - **6-Stage Search Cascade (`operation="search"`)**: Queries file matches, natural-language aliases (`learn_alias` / auto-learn), BM25 symbol FTS, vector symbols, full-text/RAG content, and **linked multi-project workspaces** (`linked:<project>/<path>`).
 - **Intra-Procedural Data-Flow & Trait Dispatch (`operation="data_flow"`)**: Traces forward variable sinks, backward parameter sources, `implements_trait`, `implements_method`, and `dynamic_dispatch` edges.
-- **LSP Precision (`definition`, `type_definition`, `references`)**: Delegates symbol lookup to configured language servers when available, with automatic fallback to Tree-sitter + FTS5.
+- **LSP Precision (`definition`, `type_definition`, `references`)**: Delegates symbol lookup to a **persistent per-project LSP client pool** (`MAX_POOLED_SERVERS = 4`, `300s` idle TTL, live `didOpen`/`didChange`/`didClose` sync, `AGENT_GUIDANCE_LSP_TIMEOUT_MS`), with automatic fallback to Tree-sitter + FTS5.
 
 > Full parameter reference in [Project Context Tools](docs/reference/project-context-tools.md).
 
@@ -201,7 +201,7 @@ Agent Guidance enforces an explicit, recoverable engineering lifecycle rather th
 ### Guardrails Enforced by the Server
 
 1. **Plan Approval Integrity**: `workflow_gate(action="approve_plan")` rejects unconfirmed self-approvals, explicit user negations, and `ask_question` survey answers mistaken for plan approvals (`FALSE_PLAN_APPROVAL_PROHIBITED`). When approved, it automatically parses target file paths from `implementation_plan.md` and drains queued deferred read authorizations in a single turn.
-2. **Project-Adaptive Cohesion & Polyglot AST Metrics**: Auto-calibrates soft file/function thresholds from `code_graph.db` (P80/P85) with language cold-start defaults, file-role multipliers (`UiComponent`, `RouterOrDispatch`, `SchemaOrTypes`, `Entrypoint`), and optional `.agent-guidance.toml` overrides. Cohesive files with clean functions skip noisy LOC-only warnings, while mixed-responsibility or complex modules (`cyclomatic`, `cognitive`, `nesting`) receive split suggestions grounded in real repo directories and sibling conventions across Rust, TypeScript/JavaScript, Python, Go, and Kotlin/Java:
+2. **Project-Adaptive Cohesion & Polyglot AST Metrics**: Auto-calibrates soft file/function thresholds from `code_graph.db` (P80/P85) with language cold-start defaults, file-role multipliers (`UiComponent`, `RouterOrDispatch`, `SchemaOrTypes`, `Entrypoint`), and optional `.agent-guidance.toml` overrides. Cohesive files with clean functions skip noisy LOC-only warnings, while mixed-responsibility or complex modules (`cyclomatic`, `cognitive`, `nesting`) receive split suggestions grounded in real repo directories and sibling conventions across 10 Tier-1 Tree-Sitter languages (**Rust, TypeScript, TSX, JavaScript, Python, Go, Java, C, C++, C#**) plus Tier-2 Kotlin/polyglot parsers:
 
 ```toml
 # Optional project-root .agent-guidance.toml
@@ -300,7 +300,7 @@ Switch back to standalone mode anytime with `agent-guidance --set-server local`.
 
 ## MCP Tool Suite Reference
 
-Agent Guidance exposes **6 focused MCP tools** (`src/mcp/router/tools.rs`):
+Agent Guidance exposes **6 focused MCP tools** (`src/mcp/router/tools.rs`) with standard MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and live `notifications/progress` streaming for `_meta.progressToken` on `reindex` operations:
 
 | Tool | Primary Operations & Parameters | Purpose |
 | :--- | :--- | :--- |
@@ -350,6 +350,7 @@ Dashboard, Daemon & Maintenance:
   --reindex                   Rebuild SQLite Code Graph & GraphRAG communities
   --reindex-skills            Rebuild precomputed skill vector cache / warmup cache
   --download-models           Download lightweight Int8 ONNX ML models without modifying IDE configs
+  --setup-runtime             Download & verify ONNX Runtime shared library (--force, --cpu-only, --url, --sha256)
   --build-manifest            Regenerate semantic skill index manifest only
   --delete-skill <NAME...>    Tombstone skills and compact binary skill bundle
   --prune-missing             Remove deleted/moved project entries from registry

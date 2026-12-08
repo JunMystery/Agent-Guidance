@@ -19,8 +19,14 @@ struct CancellationGuard {
 }
 
 impl CancellationGuard {
-    fn new(mut state: OwnedMutexGuard<ServerState>, cancellation: Arc<AtomicBool>) -> Self {
+    fn new(
+        mut state: OwnedMutexGuard<ServerState>,
+        cancellation: Arc<AtomicBool>,
+        progress_token: Option<serde_json::Value>,
+        progress_tx: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
+    ) -> Self {
         state.set_cancellation(cancellation);
+        state.set_progress_sink(progress_token, progress_tx);
         Self { state }
     }
 }
@@ -28,6 +34,7 @@ impl CancellationGuard {
 impl Drop for CancellationGuard {
     fn drop(&mut self) {
         self.state.clear_cancellation();
+        self.state.clear_progress_sink();
     }
 }
 
@@ -273,46 +280,121 @@ where
             }
         };
 
-        let result = match timeout(
-            Duration::from_secs(request_timeout_secs),
-            tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                let started = Instant::now();
-                let mut guard = CancellationGuard::new(state_guard, worker_cancellation);
-                let res = if guard.state.is_cancelled() {
-                    Err((-32000, "Request cancelled".to_string()))
-                } else {
-                    handle_request(&request_method, request_params, &mut guard.state)
-                };
-                info!(
-                    method = %request_method,
-                    elapsed_ms = started.elapsed().as_millis() as u64,
-                    "MCP request completed"
-                );
-                res
-            }),
-        )
-        .await
-        {
-            Ok(Ok(res)) => res,
-            Ok(Err(e)) => Err((-32000, format!("Request worker failed: {}", e))),
-            Err(_) => {
-                cancellation.store(true, Ordering::Relaxed);
-                error!(
-                    "Request timed out after {}s: {}",
-                    request_timeout_secs, timeout_method
-                );
-                if let Some(id) = req_id {
-                    let resp = JsonRpcResponse::error(
-                        id,
-                        -32000,
-                        format!("Request timed out after {}s", request_timeout_secs),
-                    );
-                    let out = serde_json::to_string(&resp).unwrap_or_default() + "\n";
-                    let _ = writer.write_all(out.as_bytes()).await;
-                    let _ = writer.flush().await;
+        let progress_token = if req_id.is_some() {
+            request_params
+                .as_ref()
+                .and_then(|p| p.get("_meta"))
+                .and_then(|m| m.get("progressToken"))
+                .filter(|v| v.is_string() || v.is_number())
+                .cloned()
+        } else {
+            None
+        };
+        let (ptx, mut prx) = if progress_token.is_some() {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
+
+        let mut join_handle = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let started = Instant::now();
+            let mut guard =
+                CancellationGuard::new(state_guard, worker_cancellation, progress_token, ptx);
+            let res = if guard.state.is_cancelled() {
+                Err((-32000, "Request cancelled".to_string()))
+            } else {
+                handle_request(&request_method, request_params, &mut guard.state)
+            };
+            info!(
+                method = %request_method,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "MCP request completed"
+            );
+            res
+        });
+
+        let sleep = tokio::time::sleep(Duration::from_secs(request_timeout_secs));
+        tokio::pin!(sleep);
+        let mut timed_out = false;
+        let mut write_failed = false;
+        let mut join_outcome = None;
+
+        loop {
+            tokio::select! {
+                res = &mut join_handle => {
+                    join_outcome = Some(res);
+                    break;
                 }
-                continue;
+                Some(notif) = async {
+                    match prx.as_mut() {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let out = serde_json::to_string(&notif).unwrap_or_default() + "\n";
+                    if let Err(e) = writer.write_all(out.as_bytes()).await {
+                        error!("Write error: {}", e);
+                        write_failed = true;
+                        break;
+                    }
+                    if let Err(e) = writer.flush().await {
+                        error!("Flush error: {}", e);
+                        write_failed = true;
+                        break;
+                    }
+                }
+                _ = &mut sleep => {
+                    timed_out = true;
+                    break;
+                }
+            }
+        }
+        if write_failed {
+            cancellation.store(true, Ordering::Relaxed);
+            break;
+        }
+        if !timed_out {
+            if let Some(ref mut rx) = prx {
+                while let Ok(notif) = rx.try_recv() {
+                    let out = serde_json::to_string(&notif).unwrap_or_default() + "\n";
+                    if writer.write_all(out.as_bytes()).await.is_err()
+                        || writer.flush().await.is_err()
+                    {
+                        write_failed = true;
+                        break;
+                    }
+                }
+            }
+            if write_failed {
+                cancellation.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+
+        let result = if timed_out {
+            cancellation.store(true, Ordering::Relaxed);
+            error!(
+                "Request timed out after {}s: {}",
+                request_timeout_secs, timeout_method
+            );
+            if let Some(id) = req_id {
+                let resp = JsonRpcResponse::error(
+                    id,
+                    -32000,
+                    format!("Request timed out after {}s", request_timeout_secs),
+                );
+                let out = serde_json::to_string(&resp).unwrap_or_default() + "\n";
+                let _ = writer.write_all(out.as_bytes()).await;
+                let _ = writer.flush().await;
+            }
+            continue;
+        } else {
+            match join_outcome {
+                Some(Ok(res)) => res,
+                Some(Err(e)) => Err((-32000, format!("Request worker failed: {}", e))),
+                None => Err((-32000, "Request worker terminated without result".to_string())),
             }
         };
 
@@ -415,5 +497,80 @@ mod tests {
 
         assert!(reader.next_line().await.unwrap().is_none());
         handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_handler_emits_progress_notifications_before_response() {
+        let temp_dir = std::env::temp_dir().join(format!("ag_progress_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+        std::fs::write(temp_dir.join("src").join("lib.rs"), "pub fn ping() {}\n").unwrap();
+
+        let (client_tx, server_rx) = tokio::io::duplex(8192);
+        let (server_tx, client_rx) = tokio::io::duplex(8192);
+
+        let handle = tokio::spawn(async move {
+            handle_mcp_lines(server_rx, server_tx).await;
+        });
+
+        let mut writer = client_tx;
+        let mut reader = BufReader::new(client_rx).lines();
+
+        let init_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {}
+        });
+        let tp_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "task_pipeline",
+                "arguments": {
+                    "task": "reindex test project",
+                    "project_path": temp_dir.to_str().unwrap(),
+                    "phase": "build",
+                    "is_minor": true
+                }
+            }
+        });
+        let reindex_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "_meta": { "progressToken": "tok-reindex-1" },
+                "name": "project_context",
+                "arguments": {
+                    "operation": "reindex",
+                    "project_path": temp_dir.to_str().unwrap()
+                }
+            }
+        });
+
+        writer.write_all(format!("{}\n{}\n{}\n", init_req, tp_req, reindex_req).as_bytes()).await.unwrap();
+        writer.flush().await.unwrap();
+        drop(writer);
+
+        let mut saw_progress = false;
+        let mut saw_response = false;
+        while let Some(line) = reader.next_line().await.unwrap() {
+            let val: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if val.get("method").and_then(|m| m.as_str()) == Some("notifications/progress") {
+                assert_eq!(val["params"]["progressToken"], "tok-reindex-1");
+                assert!(!saw_response, "Progress notifications must arrive before final response");
+                saw_progress = true;
+            } else if val.get("id") == Some(&serde_json::json!(3)) {
+                assert!(val.get("result").is_some());
+                saw_response = true;
+            }
+        }
+        assert!(saw_progress, "Expected at least one notifications/progress frame");
+        assert!(saw_response, "Expected final JSON-RPC response for id 3");
+
+        handle.await.unwrap();
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

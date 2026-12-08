@@ -13,7 +13,18 @@ const CONTEXT_VECTOR_MIN_SCORE: f32 = 0.05;
 
 impl CodeGraphDb {
     /// Fetches the top-K context vectors (from symbols and chunks) closest to the query vector.
+    #[allow(dead_code)]
     pub fn fetch_top_context_vectors(&self, query_vector: &[f32], top_k: usize) -> Result<Vec<Vec<f32>>> {
+        self.fetch_top_context_vectors_for_model(query_vector, top_k, None)
+    }
+
+    /// Fetches the top-K context vectors matching an optional `model_version` filter.
+    pub fn fetch_top_context_vectors_for_model(
+        &self,
+        query_vector: &[f32],
+        top_k: usize,
+        model_version: Option<&str>,
+    ) -> Result<Vec<Vec<f32>>> {
         if query_vector.is_empty() || top_k == 0 {
             return Ok(Vec::new());
         }
@@ -29,6 +40,7 @@ impl CodeGraphDb {
             top_k,
             CONTEXT_VECTOR_MIN_SCORE,
             false,
+            model_version,
         ) {
             Ok((winners, cache)) => {
                 for (rowid, score) in winners {
@@ -46,6 +58,7 @@ impl CodeGraphDb {
             top_k,
             CONTEXT_VECTOR_MIN_SCORE,
             false,
+            model_version,
         ) {
             Ok((winners, cache)) => {
                 for (rowid, score) in winners {

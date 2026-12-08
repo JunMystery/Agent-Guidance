@@ -7,6 +7,7 @@ use crate::context::indexer::{IncrementalIndexer, IndexReport};
 
 static PROJECT_LAST_SYNC: OnceLock<RwLock<HashMap<PathBuf, u64>>> = OnceLock::new();
 static INDEXING_IN_PROGRESS: OnceLock<RwLock<HashSet<PathBuf>>> = OnceLock::new();
+static EMBEDDING_IN_PROGRESS: OnceLock<RwLock<HashSet<PathBuf>>> = OnceLock::new();
 
 fn now_secs() -> u64 {
     SystemTime::now()
@@ -35,26 +36,62 @@ fn is_cold_start(project_path: &Path) -> bool {
     }
 }
 
+fn try_acquire_slot(
+    slot: &'static OnceLock<RwLock<HashSet<PathBuf>>>,
+    canonical: &PathBuf,
+) -> bool {
+    let lock = slot.get_or_init(|| RwLock::new(HashSet::new()));
+    let mut guard = lock.write().unwrap_or_else(|p| p.into_inner());
+    guard.insert(canonical.clone())
+}
+
+fn release_slot(slot: &'static OnceLock<RwLock<HashSet<PathBuf>>>, canonical: &PathBuf) {
+    let lock = slot.get_or_init(|| RwLock::new(HashSet::new()));
+    let mut guard = lock.write().unwrap_or_else(|p| p.into_inner());
+    guard.remove(canonical);
+}
+
 struct IndexingGuard {
     canonical: PathBuf,
 }
 
 impl IndexingGuard {
     fn try_acquire(canonical: PathBuf) -> Option<Self> {
-        let in_progress_lock = INDEXING_IN_PROGRESS.get_or_init(|| RwLock::new(HashSet::new()));
-        let mut prog_guard = in_progress_lock.write().unwrap_or_else(|p| p.into_inner());
-        if !prog_guard.insert(canonical.clone()) {
-            return None;
-        }
-        Some(Self { canonical })
+        try_acquire_slot(&INDEXING_IN_PROGRESS, &canonical).then(|| Self { canonical })
     }
 }
 
 impl Drop for IndexingGuard {
     fn drop(&mut self) {
-        let in_progress_lock = INDEXING_IN_PROGRESS.get_or_init(|| RwLock::new(HashSet::new()));
-        let mut prog_guard = in_progress_lock.write().unwrap_or_else(|p| p.into_inner());
-        prog_guard.remove(&self.canonical);
+        release_slot(&INDEXING_IN_PROGRESS, &self.canonical);
+    }
+}
+
+struct EmbeddingGuard {
+    canonical: PathBuf,
+}
+
+impl EmbeddingGuard {
+    fn try_acquire(canonical: PathBuf) -> Option<Self> {
+        try_acquire_slot(&EMBEDDING_IN_PROGRESS, &canonical).then(|| Self { canonical })
+    }
+}
+
+impl Drop for EmbeddingGuard {
+    fn drop(&mut self) {
+        release_slot(&EMBEDDING_IN_PROGRESS, &self.canonical);
+    }
+}
+
+fn is_model_ready(proj_path: &Path) -> bool {
+    crate::ml::embeddings::code_model::try_code_embedding_model(proj_path).is_some()
+        || crate::ml::embeddings::try_cached_model().is_some()
+}
+
+fn run_bounded_embedding(project_path: &Path) {
+    if let Ok(idx) = IncrementalIndexer::new(project_path) {
+        let _ = idx.embed_symbols_bounded(256);
+        let _ = idx.embed_chunks_bounded(128);
     }
 }
 
@@ -92,16 +129,26 @@ pub fn ensure_fresh_graph(project_path: &Path, debounce_secs: u64) -> Result<Opt
         let _ = std::thread::Builder::new()
             .name("ag-cold-start-indexer".to_string())
             .spawn(move || {
-                let _guard = guard;
-                if let Ok(mut indexer) = IncrementalIndexer::new(&path_clone) {
-                    if let Ok(report) = indexer.incremental_index() {
-                        if report.files_indexed > 0 {
-                            let _ = indexer.embed_symbols();
-                            let _ = indexer.embed_chunks();
+                let indexed_files = {
+                    let _guard = guard;
+                    let mut count = 0usize;
+                    if let Ok(mut indexer) = IncrementalIndexer::new(&path_clone)
+                        && let Ok(report) = indexer.incremental_index()
+                    {
+                        count = report.files_indexed;
+                        if count > 0 {
                             let engine = super::GraphRagEngine::new(&path_clone);
                             let _ = engine.build_or_update("Auto");
                         }
                     }
+                    count
+                };
+                if indexed_files > 0
+                    && is_model_ready(&path_clone)
+                    && let Some(emb_guard) = EmbeddingGuard::try_acquire(path_clone.clone())
+                {
+                    let _emb_guard = emb_guard;
+                    run_bounded_embedding(&path_clone);
                 }
             });
         return Ok(None);
@@ -117,17 +164,34 @@ pub fn ensure_fresh_graph(project_path: &Path, debounce_secs: u64) -> Result<Opt
 
     let report = report_res?;
     if report.files_indexed > 0 {
-        // Trigger background Rayon embedding pool and update community hierarchy
+        // Trigger background GraphRAG update + bounded embedding catch-up
         let path_clone = project_path.to_path_buf();
+        let canonical_emb = canonical;
         std::thread::spawn(move || {
-            if let Ok(idx) = IncrementalIndexer::new(&path_clone) {
-                let _ = idx.embed_symbols();
-                let _ = idx.embed_chunks();
-            }
             let engine = super::GraphRagEngine::new(&path_clone);
             let _ = engine.build_or_update("Auto");
+            if is_model_ready(&canonical_emb)
+                && let Some(_emb_guard) = EmbeddingGuard::try_acquire(canonical_emb)
+            {
+                run_bounded_embedding(&path_clone);
+            }
         });
         return Ok(Some(report));
+    }
+
+    // Catch up any remaining unembedded or stale-model symbols/chunks when a model is already warmed.
+    if is_model_ready(&canonical)
+        && let Some(emb_guard) = EmbeddingGuard::try_acquire(canonical.clone())
+    {
+        let active_model =
+            crate::ml::embeddings::code_model::active_code_embedding_model_id(&canonical);
+        if indexer.has_unembedded_for_model(&active_model) {
+            let path_clone = project_path.to_path_buf();
+            std::thread::spawn(move || {
+                let _emb_guard = emb_guard;
+                run_bounded_embedding(&path_clone);
+            });
+        }
     }
 
     Ok(None)
@@ -218,8 +282,9 @@ mod tests {
         let first = IndexingGuard::try_acquire(canonical.clone());
         assert!(first.is_some());
         assert!(is_indexing(&p));
-        // Second acquire while held must fail atomically
+        // Second acquire while held must fail atomically without releasing active lock
         assert!(IndexingGuard::try_acquire(canonical.clone()).is_none());
+        assert!(is_indexing(&p));
 
         // Panic while holding the guard must still release INDEXING_IN_PROGRESS
         let panic_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {

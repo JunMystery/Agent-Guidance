@@ -15,6 +15,10 @@ impl AstEngine {
             AstLanguage::Tsx | AstLanguage::JavaScript => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
             AstLanguage::Python => Some(tree_sitter_python::LANGUAGE.into()),
             AstLanguage::Go => Some(tree_sitter_go::LANGUAGE.into()),
+            AstLanguage::Java => Some(tree_sitter_java::LANGUAGE.into()),
+            AstLanguage::C => Some(tree_sitter_c::LANGUAGE.into()),
+            AstLanguage::Cpp => Some(tree_sitter_cpp::LANGUAGE.into()),
+            AstLanguage::CSharp => Some(tree_sitter_c_sharp::LANGUAGE.into()),
             _ => None,
         }
     }

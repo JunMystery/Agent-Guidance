@@ -1,6 +1,8 @@
-use std::collections::HashMap;
+use notify::{EventKind, RecursiveMode, Watcher};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::context::indexer::IncrementalIndexer;
@@ -11,29 +13,32 @@ static WATCHERS: OnceLock<Mutex<HashMap<PathBuf, WatcherHandle>>> = OnceLock::ne
 #[allow(dead_code)]
 struct WatcherHandle {
     started_at: Instant,
-    active: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    active: Arc<AtomicBool>,
+}
+
+fn canonical_watch_root(project_path: &Path) -> PathBuf {
+    project_path
+        .canonicalize()
+        .unwrap_or_else(|_| project_path.to_path_buf())
 }
 
 /// Start watching a project directory for changes in background.
 /// Idempotent: if already watching, returns immediately.
 pub fn start_watching(project_path: &Path) {
-    let canonical = project_path
-        .canonicalize()
-        .unwrap_or_else(|_| project_path.to_path_buf());
+    let canonical = canonical_watch_root(project_path);
     let registry = WATCHERS.get_or_init(|| Mutex::new(HashMap::new()));
-
-    if let Ok(guard) = registry.lock() {
-        if guard.contains_key(&canonical) {
-            return;
-        }
+    let Ok(mut guard) = registry.lock() else {
+        return;
+    };
+    if guard.contains_key(&canonical) {
+        return;
     }
 
-    let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let active = Arc::new(AtomicBool::new(true));
     let active_clone = active.clone();
     let proj_for_thread = canonical.clone();
 
-    // Spawn background debounce polling/inotify thread
-    std::thread::Builder::new()
+    if std::thread::Builder::new()
         .name(format!(
             "ag-watcher-{}",
             canonical
@@ -44,9 +49,8 @@ pub fn start_watching(project_path: &Path) {
         .spawn(move || {
             watcher_loop(proj_for_thread, active_clone);
         })
-        .ok();
-
-    if let Ok(mut guard) = registry.lock() {
+        .is_ok()
+    {
         guard.insert(
             canonical,
             WatcherHandle {
@@ -57,11 +61,32 @@ pub fn start_watching(project_path: &Path) {
     }
 }
 
+fn unregister_if_same(project_path: &Path, active: &Arc<AtomicBool>) {
+    if let Some(registry) = WATCHERS.get()
+        && let Ok(mut guard) = registry.lock()
+        && guard
+            .get(project_path)
+            .is_some_and(|handle| Arc::ptr_eq(&handle.active, active))
+    {
+        guard.remove(project_path);
+    }
+}
+
+/// Stop watching a project directory and signal its background thread to exit.
+#[cfg(test)]
+pub fn stop_watching(project_path: &Path) {
+    let canonical = canonical_watch_root(project_path);
+    let registry = WATCHERS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = registry.lock()
+        && let Some(handle) = guard.remove(&canonical)
+    {
+        handle.active.store(false, Ordering::Relaxed);
+    }
+}
+
 /// Check if a project is actively being watched
 pub fn is_watching(project_path: &Path) -> bool {
-    let canonical = project_path
-        .canonicalize()
-        .unwrap_or_else(|_| project_path.to_path_buf());
+    let canonical = canonical_watch_root(project_path);
     let registry = WATCHERS.get_or_init(|| Mutex::new(HashMap::new()));
     registry
         .lock()
@@ -71,21 +96,79 @@ pub fn is_watching(project_path: &Path) -> bool {
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const REINDEX_INTERVAL: Duration = Duration::from_secs(60);
+const RECV_SLICE: Duration = Duration::from_millis(250);
+const DEBOUNCE_WINDOW: Duration = Duration::from_millis(500);
+const TARGETED_SYNC_THRESHOLD: usize = 25;
 
-fn watcher_loop(project_path: PathBuf, active: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+enum WatchTarget {
+    File(String),
+    DirectoryChanged,
+}
+
+fn classify_watch_path(project_root: &Path, path: &Path) -> Option<WatchTarget> {
+    let rel_str = match path.strip_prefix(project_root) {
+        Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+        Err(_) => {
+            let root_str = project_root.to_string_lossy();
+            let path_str = path.to_string_lossy();
+            let clean_root = root_str.strip_prefix(r"\\?\").unwrap_or(&root_str);
+            let clean_path = path_str.strip_prefix(r"\\?\").unwrap_or(&path_str);
+            Path::new(clean_path)
+                .strip_prefix(Path::new(clean_root))
+                .ok()?
+                .to_string_lossy()
+                .replace('\\', "/")
+        }
+    };
+
+    if rel_str.is_empty() || crate::context::exclusion::is_excluded_path(&rel_str) {
+        return None;
+    }
+
+    if path.exists() && path.is_dir() {
+        return Some(WatchTarget::DirectoryChanged);
+    }
+    Some(WatchTarget::File(rel_str))
+}
+
+#[cfg(test)]
+pub(crate) fn is_relevant_path(project_root: &Path, path: &Path) -> bool {
+    matches!(classify_watch_path(project_root, path), Some(WatchTarget::File(_)))
+}
+
+fn flush_debounced_batch(project_path: &Path, batch: &[String], force_incremental: bool) {
+    if batch.is_empty() && !force_incremental {
+        return;
+    }
+    if !force_incremental && batch.len() <= TARGETED_SYNC_THRESHOLD {
+        let _ = crate::context::indexer::invalidator::sync_dirty_files(project_path, batch);
+        return;
+    }
+    if let Ok(mut indexer) = IncrementalIndexer::new(project_path)
+        && let Ok(report) = indexer.incremental_index()
+    {
+        crate::context::lsp::pool::sync_all_open_docs_for_project(project_path);
+        if report.files_indexed > 0 {
+            let _ = indexer.embed_symbols();
+            let _ = indexer.embed_chunks();
+            let _ = indexer.update_graph_rag("Auto");
+        }
+    }
+}
+
+fn polling_fallback_loop(project_path: &Path, active: &Arc<AtomicBool>) {
     let mut last_snapshot_time = Instant::now();
-
-    while active.load(std::sync::atomic::Ordering::Relaxed) {
+    while active.load(Ordering::Relaxed) {
         std::thread::sleep(POLL_INTERVAL);
-
         if last_snapshot_time.elapsed() >= REINDEX_INTERVAL {
-            if let Ok(mut indexer) = IncrementalIndexer::new(&project_path) {
-                if let Ok(report) = indexer.incremental_index() {
-                    if report.files_indexed > 0 {
-                        let _ = indexer.embed_symbols();
-                        let _ = indexer.embed_chunks();
-                        let _ = indexer.update_graph_rag("Auto");
-                    }
+            if let Ok(mut indexer) = IncrementalIndexer::new(project_path)
+                && let Ok(report) = indexer.incremental_index()
+            {
+                crate::context::lsp::pool::sync_all_open_docs_for_project(project_path);
+                if report.files_indexed > 0 {
+                    let _ = indexer.embed_symbols();
+                    let _ = indexer.embed_chunks();
+                    let _ = indexer.update_graph_rag("Auto");
                 }
             }
             last_snapshot_time = Instant::now();
@@ -93,23 +176,101 @@ fn watcher_loop(project_path: PathBuf, active: std::sync::Arc<std::sync::atomic:
     }
 }
 
-#[cfg(test)]
-pub fn is_relevant_path(project_root: &Path, path: &Path) -> bool {
-    let rel = match path.strip_prefix(project_root) {
-        Ok(r) => r.to_string_lossy().to_string(),
-        Err(_) => return false,
+fn watcher_loop(project_path: PathBuf, active: Arc<AtomicBool>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut watcher = match notify::recommended_watcher(move |res| {
+        let _ = tx.send(res);
+    }) {
+        Ok(w) => w,
+        Err(e) => {
+            tracing::warn!(
+                "OS file watcher unavailable for {:?} ({}); falling back to 60s polling",
+                project_path,
+                e
+            );
+            polling_fallback_loop(&project_path, &active);
+            unregister_if_same(&project_path, &active);
+            return;
+        }
     };
 
-    if path.exists() && path.is_dir() {
-        return false;
+    if let Err(e) = watcher.watch(&project_path, RecursiveMode::Recursive) {
+        tracing::warn!(
+            "OS file watcher failed to watch {:?} ({}); falling back to 60s polling",
+            project_path,
+            e
+        );
+        polling_fallback_loop(&project_path, &active);
+        unregister_if_same(&project_path, &active);
+        return;
     }
 
-    !crate::context::exclusion::is_excluded_path(&rel)
+    let mut pending: HashSet<String> = HashSet::new();
+    let mut pending_dir_scan = false;
+    let mut last_event_at: Option<Instant> = None;
+
+    while active.load(Ordering::Relaxed) {
+        match rx.recv_timeout(RECV_SLICE) {
+            Ok(Ok(event)) => {
+                let is_mutation = matches!(
+                    event.kind,
+                    EventKind::Create(_)
+                        | EventKind::Modify(_)
+                        | EventKind::Remove(_)
+                        | EventKind::Any
+                );
+                if is_mutation {
+                    let mut matched = false;
+                    for path in &event.paths {
+                        match classify_watch_path(&project_path, path) {
+                            Some(WatchTarget::File(rel)) => {
+                                pending.insert(rel);
+                                matched = true;
+                            }
+                            Some(WatchTarget::DirectoryChanged) => {
+                                pending_dir_scan = true;
+                                matched = true;
+                            }
+                            None => {}
+                        }
+                    }
+                    if matched {
+                        last_event_at = Some(Instant::now());
+                    }
+                }
+            }
+            Ok(Err(e)) => {
+                tracing::debug!("Watcher event warning for {:?}: {}", project_path, e);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                if active.load(Ordering::Relaxed) {
+                    tracing::warn!(
+                        "OS file watcher channel disconnected for {:?}; falling back to 60s polling",
+                        project_path
+                    );
+                    polling_fallback_loop(&project_path, &active);
+                }
+                break;
+            }
+        }
+
+        if (!pending.is_empty() || pending_dir_scan)
+            && last_event_at.is_some_and(|ts| ts.elapsed() >= DEBOUNCE_WINDOW)
+        {
+            let batch: Vec<String> = pending.drain().collect();
+            let force_incremental = std::mem::take(&mut pending_dir_scan);
+            last_event_at = None;
+            flush_debounced_batch(&project_path, &batch, force_incremental);
+        }
+    }
+    unregister_if_same(&project_path, &active);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::db::CodeGraphDb;
 
     #[test]
     fn test_relevant_path_filtering() {
@@ -132,6 +293,47 @@ mod tests {
         start_watching(&temp_dir); // Idempotent call
         assert!(is_watching(&temp_dir));
 
+        stop_watching(&temp_dir);
+        assert!(!is_watching(&temp_dir));
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_watcher_detects_real_file_modification() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "ag_watch_real_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+        let file_path = temp_dir.join("src").join("lib.rs");
+        std::fs::write(&file_path, "pub fn alpha_initial() {}\n").unwrap();
+
+        let mut indexer = IncrementalIndexer::new(&temp_dir).unwrap();
+        indexer.full_index().unwrap();
+        drop(indexer);
+
+        start_watching(&temp_dir);
+        std::thread::sleep(Duration::from_millis(200));
+
+        // Update file on disk and verify OS watcher updates code_graph.db via debounced sync.
+        std::fs::write(&file_path, "pub fn beta_updated_by_watcher() {}\n").unwrap();
+
+        let mut found = false;
+        for _ in 0..40 {
+            if let Ok(db) = CodeGraphDb::open_for_project(&temp_dir)
+                && let Ok(syms) = db.search_symbols("beta_updated_by_watcher", 5)
+                && syms.iter().any(|(_, name, _)| name == "beta_updated_by_watcher")
+            {
+                found = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        stop_watching(&temp_dir);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert!(found, "OS watcher should reindex modified file within 4 seconds");
     }
 }

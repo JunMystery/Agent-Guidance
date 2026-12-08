@@ -178,3 +178,131 @@ fn test_query_lsp_rejects_path_traversal_and_empty_command() {
     assert!(!detect::is_command_available(""));
     assert!(!detect::is_command_available("   "));
 }
+
+#[derive(Clone, Default)]
+struct SharedWriteBuf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for SharedWriteBuf {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn decode_all_frames(bytes: &[u8]) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    while let Some((val, consumed)) = decode_message(&bytes[offset..]) {
+        out.push(val);
+        offset += consumed;
+    }
+    out
+}
+
+#[test]
+fn test_language_id_mapping_and_pooled_did_open_change_eviction() {
+    assert_eq!(pool::language_id_for_path(Path::new("a.rs")), "rust");
+    assert_eq!(pool::language_id_for_path(Path::new("b.tsx")), "typescriptreact");
+    assert_eq!(pool::language_id_for_path(Path::new("c.py")), "python");
+    assert_eq!(pool::language_id_for_path(Path::new("d.go")), "go");
+    assert_eq!(pool::language_id_for_path(Path::new("e.java")), "java");
+    assert_eq!(pool::language_id_for_path(Path::new("f.cpp")), "cpp");
+    assert_eq!(pool::language_id_for_path(Path::new("g.cs")), "csharp");
+
+    pool::clear_pool();
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "test_lsp_pool_{}_{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let file_path = temp_dir.join("main.rs");
+    std::fs::write(&file_path, "fn main() {}\n").unwrap();
+
+    let buf = SharedWriteBuf::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let client = LspClient::from_io(
+        "mock-rust-analyzer",
+        Box::new(buf.clone()),
+        rx,
+        std::time::Duration::from_millis(500),
+    );
+    let cfg = detect::LspServerConfig {
+        name: "mock-rust-analyzer".to_string(),
+        command: "mock".to_string(),
+        args: Vec::new(),
+    };
+    pool::insert_test_entry(
+        &temp_dir,
+        &cfg.name,
+        pool::PooledLspEntry {
+            client,
+            config: cfg.clone(),
+            opened_docs: std::collections::HashMap::new(),
+            last_used: std::time::Instant::now(),
+        },
+    );
+
+    // Query 1: sends didOpen once, then definition request
+    let _ = tx.send(json!({ "jsonrpc": "2.0", "id": 1, "result": [] }));
+    let res1 = pool::with_pooled_client(&temp_dir, &cfg, &file_path, |c, uri| {
+        c.goto_definition(uri, 0, 3)
+    });
+    assert!(res1.is_ok());
+
+    // Query 2 on same file: reuses pooled client and does NOT resend didOpen
+    let _ = tx.send(json!({ "jsonrpc": "2.0", "id": 2, "result": [] }));
+    let res2 = pool::with_pooled_client(&temp_dir, &cfg, &file_path, |c, uri| {
+        c.goto_definition(uri, 0, 3)
+    });
+    assert!(res2.is_ok());
+
+    // Notify file changed -> sends didChange (version 2) + didSave
+    std::fs::write(&file_path, "fn main() { let x = 1; }\n").unwrap();
+    pool::notify_file_changed(&temp_dir, "main.rs");
+
+    // Bulk project sync also updates open doc -> sends didChange (version 3)
+    std::fs::write(&file_path, "fn main() { let x = 2; }\n").unwrap();
+    pool::sync_all_open_docs_for_project(&temp_dir);
+
+    // Delete file and run invalidator -> triggers didClose even though files_indexed == 0
+    std::fs::remove_file(&file_path).unwrap();
+    let _ = crate::context::indexer::invalidator::invalidate_and_sync_file(&temp_dir, "main.rs");
+
+    let frames = decode_all_frames(&buf.0.lock().unwrap());
+    let did_opens: Vec<_> = frames
+        .iter()
+        .filter(|f| f.get("method").and_then(|m| m.as_str()) == Some("textDocument/didOpen"))
+        .collect();
+    assert_eq!(did_opens.len(), 1, "didOpen must only be sent once per opened doc");
+
+    let did_changes: Vec<_> = frames
+        .iter()
+        .filter(|f| f.get("method").and_then(|m| m.as_str()) == Some("textDocument/didChange"))
+        .collect();
+    assert_eq!(did_changes.len(), 2);
+    assert_eq!(did_changes[0]["params"]["textDocument"]["version"], 2);
+    assert_eq!(did_changes[1]["params"]["textDocument"]["version"], 3);
+
+    let did_closes: Vec<_> = frames
+        .iter()
+        .filter(|f| f.get("method").and_then(|m| m.as_str()) == Some("textDocument/didClose"))
+        .collect();
+    assert_eq!(did_closes.len(), 1, "didClose must be sent when indexed file is deleted");
+
+    // Recreate file, then drop tx to simulate server crash -> with_pooled_client must fail and evict pool entry
+    std::fs::write(&file_path, "fn main() {}\n").unwrap();
+    drop(tx);
+    let res3 = pool::with_pooled_client(&temp_dir, &cfg, &file_path, |c, uri| {
+        c.goto_definition(uri, 0, 3)
+    });
+    assert!(res3.is_err());
+    assert_eq!(pool::pool_len_for_test(), 0, "Dead pooled server must be evicted");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

@@ -17,6 +17,7 @@ src/
 ├── main.rs            # Binary entrypoint — CLI flags, auto-detects daemon/proxy mode
 ├── cli/               # CLI Command Handlers & Interactive Wizards
 │   ├── cleanup.rs     # Prune dead projects, vacuum usage.db, rotate old logs
+│   ├── setup_runtime.rs# SHA-256 verified ONNX Runtime installer & C API probe (--setup-runtime)
 │   ├── setup_server.rs# Interactive CLI wizard for remote ML worker setup
 │   └── mod.rs
 ├── client/            # Remote ML Worker Client
@@ -45,12 +46,13 @@ src/
 │   ├── rules.rs       # Tech stack & language-specific micro-rulesets
 │   └── mod.rs
 ├── context/           # Project Context, AST Analysis & GraphRAG Engine
-│   ├── ast/           # Polyglot AST parsers (Rust, TS/JS, Python, Go, Kotlin, Vue, Svelte, Astro, SQL, Prisma) + complexity & test-safety analyzers (metrics*.rs, test_safety*.rs)
+│   ├── ast/           # 10 Tier-1 Tree-Sitter grammars (Rust, TS/TSX/JS, Python, Go, Java, C, C++, C#; walker_clike.rs) + Tier-2 Kotlin/polyglot, frontend/DB parsers, complexity & test-safety analyzers
 │   ├── indexer/       # Symbol indexing, doc data extraction, write-through AST invalidation (< 10ms)
+│   ├── lsp/           # Persistent per-project LSP client pool (pool.rs: LRU 4 servers, 300s TTL, didOpen/didChange/didClose)
 │   ├── scanner.rs     # Bounded workspace scanner (max_depth=3 default, .gitignore & exclusion filters)
 │   ├── exclusion.rs   # Centralized O(1) exclusion & filtering engine for cache, temp & build artifacts
-│   ├── watcher.rs     # Debounced background file watcher with exclusion filtering
-│   ├── db/            # SQLite code_graph.db (FTS5, call edges, 2-phase min-heap vector search & flat f32 cache, schema migrations)
+│   ├── watcher.rs     # OS-native recursive file watcher (notify, 500ms debounce, targeted sync + 60s polling fallback)
+│   ├── db/            # SQLite code_graph.db (FTS5, call edges, Rayon parallel flat-table vector scan & 2-phase min-heap)
 │   ├── graph_rag/     # Hierarchical Leiden community clustering, RAG summarization & subgraph bundling
 │   ├── co_change/     # Evolutionary coupling graph, pairwise tracking & predictive forgotten file alerts
 │   ├── federation/    # Monorepo workspace auto-discovery (Cargo, npm/pnpm, Go) & cross-repo graph traversal
@@ -245,8 +247,8 @@ agent-guidance --setup   # or --download-models (skips IDE config edits)
       ├─ [only if compatible ORT v1.22+ dylib absent (`ORT_DYLIB_PATH`, `<exe_dir>`, `~/.agent-guidance/lib/`, ignoring Windows inbox v1.17) or `AGENT_GUIDANCE_DOWNLOAD_FP32=1`] → FP32 model.safetensors (~224MB total)
       └─ [optional AGENT_GUIDANCE_CODE_EMBEDDING_REPO] → quantized code ONNX weights
 ```
-      └─ hf_hub: cross-encoder/ms-marco-MiniLM-L-6-v2 → ~/.cache/huggingface/
-```
+
+Run `agent-guidance --setup-runtime` to install a pinned, SHA-256 verified ONNX Runtime shared library into `~/.agent-guidance/lib/` with `ort::init_from` API probing; intra-op threading defaults to `(logical_cores / 2).clamp(2, 8)` (`AGENT_GUIDANCE_ONNX_THREADS` overrides, clamped `1..=32`).
 
 Both models are cached on disk by `hf-hub`. The `--setup` flag pre-downloads them so the first MCP session doesn't wait for network.
 
@@ -429,6 +431,7 @@ agent-guidance --setup
 | `--reindex` | Reindex code graph and update GraphRAG communities for project |
 | `--reindex-skills` | Precompute and build rich semantic vector index for all skills |
 | `--download-models` | Download lightweight Int8 ONNX ML models without modifying IDE configs |
+| `--setup-runtime` | Download and verify pinned ONNX Runtime shared library into `~/.agent-guidance/lib/` (`--force`, `--cpu-only`, `--url`, `--sha256`) |
 | `--build-manifest` | Build semantic skill index manifest without embedding computation |
 | `--session-start`, `--re-gate` | Pass priority gate and initialize session (for hooks) |
 | `--daemon`, `--force-daemon` | Start as background shared daemon (skip auto-detect) |

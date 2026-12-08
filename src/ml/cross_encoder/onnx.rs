@@ -46,13 +46,16 @@ impl OnnxCrossEncoder {
         }
 
         if let Ok(env_path) = std::env::var("AGENT_GUIDANCE_RERANKER_ONNX_PATH") {
-            let p = PathBuf::from(env_path.trim());
-            match Self::load_from_dir(&p, None) {
-                Ok(model) => return Some(model),
-                Err(e) if p.exists() => {
-                    tracing::warn!("ONNX reranker load failed for {:?}: {} — falling back to Candle BERT", p, e);
+            let trimmed = env_path.trim();
+            if !trimmed.is_empty() {
+                let p = crate::ml::embeddings::code_model::expand_tilde(trimmed);
+                match Self::load_from_dir(&p, None) {
+                    Ok(model) => return Some(model),
+                    Err(e) if p.exists() => {
+                        tracing::warn!("ONNX reranker load failed for {:?}: {} — falling back to Candle BERT", p, e);
+                    }
+                    Err(_) => {}
                 }
-                Err(_) => {}
             }
         }
 
@@ -86,7 +89,21 @@ impl OnnxCrossEncoder {
 
     pub(crate) fn load_from_dir(dir: &Path, explicit_id: Option<&str>) -> Result<Self> {
         let onnx_path = discover_reranker_onnx(dir)?;
-        let tokenizer_path = [dir.join("tokenizer.json"), dir.join("onnx").join("tokenizer.json")]
+        let search_root = if dir.is_file() {
+            dir.parent().unwrap_or(dir)
+        } else {
+            dir
+        };
+        let mut tok_candidates = vec![
+            search_root.join("tokenizer.json"),
+            search_root.join("onnx").join("tokenizer.json"),
+        ];
+        if dir.is_file()
+            && let Some(grandparent) = search_root.parent()
+        {
+            tok_candidates.push(grandparent.join("tokenizer.json"));
+        }
+        let tokenizer_path = tok_candidates
             .into_iter()
             .find(|p| p.exists())
             .ok_or_else(|| anyhow::anyhow!("Reranker tokenizer missing in {:?}", dir))?;
@@ -100,7 +117,8 @@ impl OnnxCrossEncoder {
                     .map(str::to_string)
             })
             .unwrap_or_else(|| DEFAULT_RERANKER_MODEL_ID.to_string());
-        let is_multi = infer_is_multilingual(&onnx_path.to_string_lossy());
+        let is_multi = infer_is_multilingual(&onnx_path.to_string_lossy())
+            || infer_is_multilingual(&model_id);
         Self::load_from_files(&onnx_path, &tokenizer_path, model_id, is_multi)
     }
 
@@ -118,6 +136,7 @@ impl OnnxCrossEncoder {
                 ..Default::default()
             }))
             .map_err(|e| anyhow::anyhow!("Tokenizer truncation config error: {}", e))?;
+        tokenizer.with_padding(None);
 
         let pad_token_id = tokenizer
             .token_to_id("<pad>")
@@ -269,7 +288,17 @@ pub(crate) fn extract_logits(shape: &[i64], data: &[f32], b_size: usize) -> Resu
     }
 }
 
-fn discover_reranker_onnx(dir: &Path) -> Result<PathBuf> {
+pub(crate) fn discover_reranker_onnx(dir: &Path) -> Result<PathBuf> {
+    if dir.is_file() {
+        let is_onnx = dir
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("onnx"));
+        if !is_onnx {
+            anyhow::bail!("Direct reranker path {:?} is not an .onnx file", dir);
+        }
+        return Ok(dir.to_path_buf());
+    }
     let preferred = default_reranker_onnx_file()
         .strip_prefix("onnx/")
         .unwrap_or("model_quint8_avx2.onnx");

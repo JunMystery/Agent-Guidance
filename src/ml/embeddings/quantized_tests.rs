@@ -209,3 +209,28 @@ fn test_resolve_onnx_dylib_path_ignores_missing_and_detects_real_file() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_direct_onnx_file_discovery_and_custom_model_id() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_direct_onnx_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let onnx_dir = temp_dir.join("e5-small-v2").join("onnx");
+    std::fs::create_dir_all(&onnx_dir).unwrap();
+    let direct_file = onnx_dir.join("model_quantized.onnx");
+    std::fs::write(&direct_file, b"dummy").unwrap();
+
+    let (discovered, is_quantized) = OnnxQuantizedModel::discover_model_file(&direct_file).unwrap();
+    assert_eq!(discovered, direct_file);
+    assert!(is_quantized);
+
+    let opts = super::model::infer_custom_onnx_options(&direct_file);
+    assert_eq!(opts.model_id, "e5-small-v2");
+    assert_eq!(opts.pooling, PoolingMode::Mean);
+    assert_eq!(opts.prompt_style, super::model::PromptStyle::E5Prefix);
+
+    let arctic_opts = super::model::infer_custom_onnx_options(std::path::Path::new("models/snowflake-arctic-embed-s"));
+    assert_eq!(arctic_opts.model_id, super::model::DEFAULT_EMBEDDING_MODEL_ID);
+    assert_eq!(arctic_opts.pooling, PoolingMode::Cls);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

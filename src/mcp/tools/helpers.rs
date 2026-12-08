@@ -118,17 +118,24 @@ pub fn ensure_indexed(proj_path: &Path) -> Option<CodeGraphDb> {
     Some(db)
 }
 
-pub fn embed_query(query: &str) -> Option<Vec<f32>> {
-    crate::ml::embeddings::try_cached_model().and_then(|model| {
-        model.embed_text(query, Some("query")).ok()
-    })
+pub fn embed_query_for_project(proj_path: &Path, query: &str) -> Option<Vec<f32>> {
+    embed_query_with_model_for_project(proj_path, query).map(|(_, vec)| vec)
 }
 
-pub fn embed_query_for_project(proj_path: &Path, query: &str) -> Option<Vec<f32>> {
-    if let Some(code_model) = crate::ml::embeddings::code_model::try_code_embedding_model(proj_path) {
-        return code_model.embed_text(query, Some("query")).ok();
+pub fn embed_query_with_model_for_project(
+    proj_path: &Path,
+    query: &str,
+) -> Option<(String, Vec<f32>)> {
+    if let Some(code_model) = crate::ml::embeddings::code_model::try_code_embedding_model(proj_path)
+    {
+        let _permit = crate::ml::ml_queue().acquire();
+        let vec = code_model.embed_text(query, Some("query")).ok()?;
+        return Some((code_model.model_id().to_string(), vec));
     }
-    embed_query(query)
+    let model = crate::ml::embeddings::try_cached_model()?;
+    let _permit = crate::ml::ml_queue().acquire();
+    let vec = model.embed_text(query, Some("query")).ok()?;
+    Some((model.model_id().to_string(), vec))
 }
 
 /// Truncate string to at most `max_chars` UTF-8 characters safely without splitting multibyte characters.

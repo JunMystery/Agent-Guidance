@@ -361,3 +361,95 @@ fn test_select_skills_not_found_output_stage_next_step_and_raw_tokens() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_skill_proposal_precision_and_recall_end_to_end() {
+    crate::ml::embeddings::cache::warmup_cache();
+    let temp_dir = std::env::temp_dir().join(format!("ag_skill_prop_e2e_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+    std::fs::write(temp_dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(temp_dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+    let run_query = |query: &str| -> (String, Vec<String>) {
+        let mut state = ServerState::new();
+        let res = handle_tool_call(
+            "guidance",
+            json!({
+                "operation": "search",
+                "project_path": temp_dir.to_str().unwrap(),
+                "query": query
+            }),
+            &mut state,
+        )
+        .expect("guidance search should succeed");
+        let text = res["content"][0]["text"].as_str().unwrap().to_string();
+        let props: Vec<String> = state
+            .pending_skill_proposals
+            .iter()
+            .map(|(n, _, s)| format!("{}:{:.3}", n, s))
+            .collect();
+        println!("QUERY='{}' -> proposals={:?}\n{}", query, props, text);
+        (text, props)
+    };
+
+    for noisy in [
+        "Fix skill proposal",
+        "Bump version to 2.0.7 and update changelog",
+        "/goal Fix skill proposal",
+        "Fix typo in README",
+    ] {
+        let (text, props) = run_query(noisy);
+        assert!(
+            text.contains("Matches Found: 0"),
+            "Expected 0 matches for '{}', got props {:?}:\n{}",
+            noisy,
+            props,
+            text
+        );
+        assert!(!text.contains("SKILL_PROPOSAL"), "Unexpected SKILL_PROPOSAL for '{}': {}", noisy, text);
+        assert!(props.is_empty(), "Expected empty pending_skill_proposals for '{}': {:?}", noisy, props);
+    }
+
+    let (sql_text, sql_props) = run_query("fix sql injection in database queries");
+    assert!(
+        !sql_props.is_empty() && sql_text.contains("SKILL_PROPOSAL"),
+        "Expected SQL proposal, got:\n{}",
+        sql_text
+    );
+    assert!(
+        !sql_text.contains("sql-injection-prevention-cheat-sheet - Skill guidance"),
+        "Plain-markdown skill should use heading summary instead of generic 'Skill guidance':\n{}",
+        sql_text
+    );
+
+    for domain in [
+        "android compose app architecture",
+        "godot game design roguelite",
+        "optimize rust async code",
+    ] {
+        let (text, props) = run_query(domain);
+        assert!(
+            !props.is_empty() && text.contains("SKILL_PROPOSAL"),
+            "Expected relevant skill proposal for '{}', got:\n{}",
+            domain,
+            text
+        );
+    }
+
+    let (jwt_text, jwt_props) = run_query("implement JWT authentication middleware");
+    assert!(
+        !jwt_props.is_empty() && jwt_text.contains("SKILL_PROPOSAL"),
+        "Expected relevant skill proposal for 'implement JWT authentication middleware', got:\n{}",
+        jwt_text
+    );
+    assert!(
+        !jwt_props
+            .iter()
+            .any(|p| p.starts_with("quarkus-security") || p.starts_with("springboot-security")),
+        "Java framework security skills should not be proposed on a Rust repo: {:?}",
+        jwt_props
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

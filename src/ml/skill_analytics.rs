@@ -94,10 +94,12 @@ pub fn apply_analytics_boost(
             .or_else(|| freqs.get(&key_hyphen))
             .or_else(|| freqs.get(&key_underscore));
 
-        if let Some(&count) = count_opt {
-            // Analytical bonus: +0.02 per past invocation, clamped to +0.12
+        if let Some(&count) = count_opt
+            && *score >= 0.65
+        {
+            // Analytical bonus: +0.02 per past invocation, clamped to +0.12 and 1.0 ceiling
             let bonus = (count as f32 * 0.02).clamp(0.0, 0.12);
-            *score += bonus;
+            *score = (*score + bonus).min(1.0);
         }
     }
 

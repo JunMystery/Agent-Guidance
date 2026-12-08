@@ -1,4 +1,5 @@
 use anyhow::Result;
+use rayon::prelude::*;
 use rusqlite::{params, params_from_iter, Connection};
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -8,6 +9,8 @@ use super::CodeGraphDb;
 
 const MAX_CACHED_TABLES: usize = 32;
 const PHASE2_BIND_CHUNK_SIZE: usize = 500;
+const PARALLEL_VECTOR_SCAN_THRESHOLD: usize = 4_096;
+const PARALLEL_SCAN_CHUNK: usize = 1_024;
 
 #[derive(Clone, Debug)]
 pub(crate) struct FlatVectorTable {
@@ -85,17 +88,18 @@ pub(crate) fn push_bounded<Id: Ord>(
     if top_k == 0 || score.is_nan() {
         return;
     }
+    let candidate = MinScoredId { score, id };
     if heap.len() < top_k {
-        heap.push(MinScoredId { score, id });
+        heap.push(candidate);
     } else if let Some(min_top) = heap.peek()
-        && score > min_top.score
+        && candidate < *min_top
     {
         heap.pop();
-        heap.push(MinScoredId { score, id });
+        heap.push(candidate);
     }
 }
 
-type VectorCacheMap = HashMap<(String, &'static str), Arc<FlatVectorTable>>;
+type VectorCacheMap = HashMap<(String, &'static str, Option<String>), Arc<FlatVectorTable>>;
 pub(crate) type TopKScanResult = (Vec<(i64, f32)>, Option<Arc<FlatVectorTable>>);
 pub type SymbolWithoutVectorRow = (String, String, String, String, Option<String>);
 pub type SymbolWithContextRow = (
@@ -109,7 +113,10 @@ pub type SymbolWithContextRow = (
 );
 pub type ChunkWithoutVectorRow = (i64, String, usize, usize, String);
 
-fn insert_into_cache(cache_key: (String, &'static str), table: Arc<FlatVectorTable>) {
+fn insert_into_cache(
+    cache_key: (String, &'static str, Option<String>),
+    table: Arc<FlatVectorTable>,
+) {
     let mut guard = vector_cache().write().unwrap_or_else(|e| e.into_inner());
     if guard.len() >= MAX_CACHED_TABLES
         && !guard.contains_key(&cache_key)
@@ -144,14 +151,28 @@ fn get_db_cache_key(conn: &Connection) -> Option<String> {
     None
 }
 
-fn query_table_stats(conn: &Connection, table_name: &'static str) -> Result<TableStats> {
+fn query_table_stats(
+    conn: &Connection,
+    table_name: &'static str,
+    model_version: Option<&str>,
+) -> Result<TableStats> {
     let data_version: i64 = conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
-    let sql = format!(
-        "SELECT COUNT(*), COALESCE(MAX(rowid), 0), COALESCE(SUM(rowid), 0) FROM {}",
-        table_name
-    );
-    let (row_count, max_rowid, sum_rowid): (i64, i64, i64) =
-        conn.query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let (row_count, max_rowid, sum_rowid): (i64, i64, i64) = match model_version {
+        Some(mv) => {
+            let sql = format!(
+                "SELECT COUNT(*), COALESCE(MAX(rowid), 0), COALESCE(SUM(rowid), 0) FROM {} WHERE model_version = ?1",
+                table_name
+            );
+            conn.query_row(&sql, params![mv], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        }
+        None => {
+            let sql = format!(
+                "SELECT COUNT(*), COALESCE(MAX(rowid), 0), COALESCE(SUM(rowid), 0) FROM {}",
+                table_name
+            );
+            conn.query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        }
+    };
     Ok(TableStats {
         row_count,
         max_rowid,
@@ -163,15 +184,16 @@ fn query_table_stats(conn: &Connection, table_name: &'static str) -> Result<Tabl
 pub(crate) fn invalidate_table_cache(conn: &Connection, table_name: &'static str) {
     if let Some(db_key) = get_db_cache_key(conn) {
         let mut guard = vector_cache().write().unwrap_or_else(|e| e.into_inner());
-        guard.remove(&(db_key, table_name));
+        guard.retain(|(k_db, k_tbl, _), _| !(k_db == &db_key && *k_tbl == table_name));
     }
 }
 
 pub(crate) fn invalidate_all_tables_for_conn(conn: &Connection) {
     if let Some(db_key) = get_db_cache_key(conn) {
         let mut guard = vector_cache().write().unwrap_or_else(|e| e.into_inner());
-        guard.remove(&(db_key.clone(), "symbol_vectors"));
-        guard.remove(&(db_key, "chunk_vectors"));
+        guard.retain(|(k_db, k_tbl, _), _| {
+            !(k_db == &db_key && (*k_tbl == "symbol_vectors" || *k_tbl == "chunk_vectors"))
+        });
     }
 }
 
@@ -190,25 +212,24 @@ pub(crate) fn invalidate_if_empty(conn: &Connection) {
 
     if sym_empty || chunk_empty {
         let mut guard = vector_cache().write().unwrap_or_else(|e| e.into_inner());
-        if sym_empty {
-            guard.remove(&(db_key.clone(), "symbol_vectors"));
-        }
-        if chunk_empty {
-            guard.remove(&(db_key, "chunk_vectors"));
-        }
+        guard.retain(|(k_db, k_tbl, _), _| {
+            !((sym_empty && k_db == &db_key && *k_tbl == "symbol_vectors")
+                || (chunk_empty && k_db == &db_key && *k_tbl == "chunk_vectors"))
+        });
     }
 }
 
 pub(crate) fn load_or_refresh_flat_cache(
     conn: &Connection,
     table_name: &'static str,
+    model_version: Option<&str>,
 ) -> Result<Option<Arc<FlatVectorTable>>> {
     let Some(db_key) = get_db_cache_key(conn) else {
         return Ok(None);
     };
 
-    let stats = query_table_stats(conn, table_name)?;
-    let cache_key = (db_key, table_name);
+    let stats = query_table_stats(conn, table_name, model_version)?;
+    let cache_key = (db_key, table_name, model_version.map(str::to_string));
 
     {
         let guard = vector_cache().read().unwrap_or_else(|e| e.into_inner());
@@ -233,9 +254,25 @@ pub(crate) fn load_or_refresh_flat_cache(
         return Ok(Some(empty));
     }
 
-    let sql = format!("SELECT rowid, vector FROM {} ORDER BY rowid ASC", table_name);
+    let (sql, param_val) = match model_version {
+        Some(mv) => (
+            format!(
+                "SELECT rowid, vector FROM {} WHERE model_version = ?1 ORDER BY rowid ASC",
+                table_name
+            ),
+            Some(mv),
+        ),
+        None => (
+            format!("SELECT rowid, vector FROM {} ORDER BY rowid ASC", table_name),
+            None,
+        ),
+    };
     let mut stmt = conn.prepare(&sql)?;
-    let mut rows = stmt.query([])?;
+    let mut rows = if let Some(mv) = param_val {
+        stmt.query(params![mv])?
+    } else {
+        stmt.query([])?
+    };
 
     let mut dim: Option<usize> = None;
     let mut rowids = Vec::with_capacity(stats.row_count.max(0) as usize);
@@ -277,6 +314,69 @@ pub(crate) fn load_or_refresh_flat_cache(
     Ok(Some(built))
 }
 
+fn scan_flat_chunk_top_k(
+    flat: &FlatVectorTable,
+    start: usize,
+    end: usize,
+    query_vector: &[f32],
+    top_k: usize,
+    min_score: f32,
+    inclusive_min: bool,
+) -> BinaryHeap<MinScoredId<i64>> {
+    let mut heap: BinaryHeap<MinScoredId<i64>> = BinaryHeap::with_capacity(top_k.min(1024));
+    for idx in start..end {
+        let rowid = flat.rowids[idx];
+        let offset = idx * flat.dim;
+        let vec_slice = &flat.vectors[offset..offset + flat.dim];
+        let score = dot_similarity(query_vector, vec_slice);
+        let passes = if inclusive_min {
+            score >= min_score
+        } else {
+            score > min_score
+        };
+        if passes {
+            push_bounded(&mut heap, top_k, score, rowid);
+        }
+    }
+    heap
+}
+
+fn scan_flat_table_top_k(
+    flat: &FlatVectorTable,
+    query_vector: &[f32],
+    top_k: usize,
+    min_score: f32,
+    inclusive_min: bool,
+) -> Vec<(i64, f32)> {
+    if flat.dim != query_vector.len() || flat.dim == 0 || flat.rowids.is_empty() {
+        return Vec::new();
+    }
+    let n = flat.rowids.len();
+    let merged_heap = if n < PARALLEL_VECTOR_SCAN_THRESHOLD {
+        scan_flat_chunk_top_k(flat, 0, n, query_vector, top_k, min_score, inclusive_min)
+    } else {
+        let num_chunks = n.div_ceil(PARALLEL_SCAN_CHUNK);
+        let chunk_heaps: Vec<BinaryHeap<MinScoredId<i64>>> = (0..num_chunks)
+            .into_par_iter()
+            .map(|c| {
+                let start = c * PARALLEL_SCAN_CHUNK;
+                let end = (start + PARALLEL_SCAN_CHUNK).min(n);
+                scan_flat_chunk_top_k(flat, start, end, query_vector, top_k, min_score, inclusive_min)
+            })
+            .collect();
+        let mut merged: BinaryHeap<MinScoredId<i64>> = BinaryHeap::with_capacity(top_k.min(1024));
+        for chunk_heap in chunk_heaps {
+            for item in chunk_heap {
+                push_bounded(&mut merged, top_k, item.score, item.id);
+            }
+        }
+        merged
+    };
+    let mut winners: Vec<(i64, f32)> = merged_heap.into_iter().map(|e| (e.id, e.score)).collect();
+    winners.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    winners
+}
+
 pub(crate) fn scan_top_k_rowids(
     conn: &Connection,
     table_name: &'static str,
@@ -284,9 +384,15 @@ pub(crate) fn scan_top_k_rowids(
     top_k: usize,
     min_score: f32,
     inclusive_min: bool,
+    model_version: Option<&str>,
 ) -> Result<TopKScanResult> {
     if query_vector.is_empty() || top_k == 0 {
         return Ok((Vec::new(), None));
+    }
+
+    if let Some(flat) = load_or_refresh_flat_cache(conn, table_name, model_version)? {
+        let winners = scan_flat_table_top_k(&flat, query_vector, top_k, min_score, inclusive_min);
+        return Ok((winners, Some(flat)));
     }
 
     let mut heap: BinaryHeap<MinScoredId<i64>> = BinaryHeap::with_capacity(top_k.min(1024));
@@ -298,26 +404,20 @@ pub(crate) fn scan_top_k_rowids(
         }
     };
 
-    if let Some(flat) = load_or_refresh_flat_cache(conn, table_name)? {
-        if flat.dim == query_vector.len() && flat.dim > 0 {
-            for (idx, &rowid) in flat.rowids.iter().enumerate() {
-                let offset = idx * flat.dim;
-                let vec_slice = &flat.vectors[offset..offset + flat.dim];
-                let score = dot_similarity(query_vector, vec_slice);
-                if passes(score) {
-                    push_bounded(&mut heap, top_k, score, rowid);
-                }
-            }
-        }
-        let mut winners: Vec<(i64, f32)> = heap.into_iter().map(|e| (e.id, e.score)).collect();
-        winners.sort_by(|a, b| b.1.total_cmp(&a.1));
-        return Ok((winners, Some(flat)));
-    }
-
     // Fallback for in-memory or non-uniform-dimension databases: 2-phase SQLite scan with O(K) heap.
-    let sql = format!("SELECT rowid, vector FROM {}", table_name);
+    let (sql, param_val) = match model_version {
+        Some(mv) => (
+            format!("SELECT rowid, vector FROM {} WHERE model_version = ?1", table_name),
+            Some(mv),
+        ),
+        None => (format!("SELECT rowid, vector FROM {}", table_name), None),
+    };
     let mut stmt = conn.prepare(&sql)?;
-    let mut rows = stmt.query([])?;
+    let mut rows = if let Some(mv) = param_val {
+        stmt.query(params![mv])?
+    } else {
+        stmt.query([])?
+    };
     while let Some(row) = rows.next()? {
         let rowid: i64 = row.get(0)?;
         let blob: Vec<u8> = row.get(1)?;
@@ -328,7 +428,7 @@ pub(crate) fn scan_top_k_rowids(
     }
 
     let mut winners: Vec<(i64, f32)> = heap.into_iter().map(|e| (e.id, e.score)).collect();
-    winners.sort_by(|a, b| b.1.total_cmp(&a.1));
+    winners.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
     Ok((winners, None))
 }
 
@@ -504,11 +604,55 @@ impl CodeGraphDb {
         Ok(results)
     }
 
+    pub fn has_unembedded_for_model(&self, model_version: &str) -> bool {
+        let missing_syms: bool = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM symbols s
+                    LEFT JOIN symbol_vectors v ON s.id = v.symbol_id
+                    WHERE v.symbol_id IS NULL OR v.model_version != ?1
+                    LIMIT 1
+                )",
+                params![model_version],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0)
+            .unwrap_or(false);
+        if missing_syms {
+            return true;
+        }
+        self.conn
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM content_chunks c
+                    LEFT JOIN chunk_vectors v ON c.id = v.chunk_id
+                    WHERE v.chunk_id IS NULL OR v.model_version != ?1
+                    LIMIT 1
+                )",
+                params![model_version],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0)
+            .unwrap_or(false)
+    }
+
+    #[allow(dead_code)]
     pub fn vector_search_symbols(
         &self,
         query_vector: &[f32],
         top_k: usize,
         threshold: f32,
+    ) -> Result<Vec<SymbolSearchResult>> {
+        self.vector_search_symbols_for_model(query_vector, top_k, threshold, None)
+    }
+
+    pub fn vector_search_symbols_for_model(
+        &self,
+        query_vector: &[f32],
+        top_k: usize,
+        threshold: f32,
+        model_version: Option<&str>,
     ) -> Result<Vec<SymbolSearchResult>> {
         if query_vector.is_empty() || top_k == 0 {
             return Ok(Vec::new());
@@ -522,6 +666,7 @@ impl CodeGraphDb {
             top_k,
             threshold,
             true,
+            model_version,
         )?;
         if winners.is_empty() {
             return Ok(Vec::new());
@@ -581,11 +726,22 @@ impl CodeGraphDb {
         Ok(matches)
     }
 
+    #[allow(dead_code)]
     pub fn vector_search_chunks(
         &self,
         query_vector: &[f32],
         top_k: usize,
         threshold: f32,
+    ) -> Result<Vec<ChunkSearchResult>> {
+        self.vector_search_chunks_for_model(query_vector, top_k, threshold, None)
+    }
+
+    pub fn vector_search_chunks_for_model(
+        &self,
+        query_vector: &[f32],
+        top_k: usize,
+        threshold: f32,
+        model_version: Option<&str>,
     ) -> Result<Vec<ChunkSearchResult>> {
         if query_vector.is_empty() || top_k == 0 {
             return Ok(Vec::new());
@@ -599,6 +755,7 @@ impl CodeGraphDb {
             top_k,
             threshold,
             true,
+            model_version,
         )?;
         if winners.is_empty() {
             return Ok(Vec::new());
@@ -679,13 +836,29 @@ pub fn bytes_to_f32_vec(bytes: &[u8]) -> Vec<f32> {
     chunks.iter().map(|&chunk| f32::from_le_bytes(chunk)).collect()
 }
 
-/// Computes dot product over two f32 slices.
+/// Computes dot product over two f32 slices using 4-way unrolled accumulation.
 #[inline]
 pub fn dot_similarity(v1: &[f32], v2: &[f32]) -> f32 {
     if v1.len() != v2.len() || v1.is_empty() {
         return 0.0;
     }
-    v1.iter().zip(v2.iter()).map(|(a, b)| a * b).sum()
+    let mut acc0 = 0.0f32;
+    let mut acc1 = 0.0f32;
+    let mut acc2 = 0.0f32;
+    let mut acc3 = 0.0f32;
+    let (chunks1, rem1) = v1.as_chunks::<4>();
+    let (chunks2, rem2) = v2.as_chunks::<4>();
+    for (a, b) in chunks1.iter().zip(chunks2.iter()) {
+        acc0 += a[0] * b[0];
+        acc1 += a[1] * b[1];
+        acc2 += a[2] * b[2];
+        acc3 += a[3] * b[3];
+    }
+    let mut rem = 0.0f32;
+    for (&a, &b) in rem1.iter().zip(rem2.iter()) {
+        rem += a * b;
+    }
+    (acc0 + acc1) + (acc2 + acc3) + rem
 }
 
 /// Computes dot product directly over raw little-endian f32 byte slice without heap allocation.
@@ -879,5 +1052,105 @@ mod tests {
         assert_eq!(res1[0].name, "only_in_db1");
         assert_eq!(res2.len(), 1);
         assert_eq!(res2[0].name, "only_in_db2");
+    }
+
+    #[test]
+    fn test_parallel_and_sequential_vector_scan_parity() {
+        let count = 5_000usize;
+        let dim = 10usize;
+        let mut rowids = Vec::with_capacity(count);
+        let mut vectors = Vec::with_capacity(count * dim);
+        for i in 0..count {
+            rowids.push((i + 1) as i64);
+            let primary = ((i * 37) % 5_000) as f32 / 5_000.0;
+            vectors.push(primary);
+            for d in 1..dim {
+                vectors.push(((i + d) % 13) as f32 * 0.01);
+            }
+        }
+        let flat = FlatVectorTable {
+            dim,
+            row_count: count as i64,
+            max_rowid: count as i64,
+            sum_rowid: (count * (count + 1) / 2) as i64,
+            data_version: 1,
+            rowids,
+            vectors,
+        };
+        let query = vec![1.0, 0.2, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let parallel = scan_flat_table_top_k(&flat, &query, 10, 0.1, false);
+        let seq_heap = scan_flat_chunk_top_k(&flat, 0, count, &query, 10, 0.1, false);
+        let mut sequential: Vec<(i64, f32)> = seq_heap.into_iter().map(|e| (e.id, e.score)).collect();
+        sequential.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+        assert_eq!(parallel.len(), 10);
+        assert_eq!(parallel, sequential);
+
+        // Identical scores across chunks must also match deterministically (highest rowids win)
+        let tied = FlatVectorTable {
+            dim: 4,
+            row_count: count as i64,
+            max_rowid: count as i64,
+            sum_rowid: (count * (count + 1) / 2) as i64,
+            data_version: 1,
+            rowids: (1..=count as i64).collect(),
+            vectors: vec![0.5; count * 4],
+        };
+        let tied_par = scan_flat_table_top_k(&tied, &[1.0, 0.0, 0.0, 0.0], 5, 0.1, false);
+        let tied_seq_heap = scan_flat_chunk_top_k(&tied, 0, count, &[1.0, 0.0, 0.0, 0.0], 5, 0.1, false);
+        let mut tied_seq: Vec<(i64, f32)> = tied_seq_heap.into_iter().map(|e| (e.id, e.score)).collect();
+        tied_seq.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+        assert_eq!(tied_par, tied_seq);
+        assert_eq!(
+            tied_par.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            vec![5000, 4999, 4998, 4997, 4996]
+        );
+    }
+
+    #[test]
+    fn test_vector_search_isolates_by_model_version_and_detects_unembedded() {
+        let dir = unique_temp_dir("model_iso");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = CodeGraphDb::open(&dir.join("code_graph.db")).unwrap();
+
+        db.upsert_file("src/a.rs", "h1", 10, 1).unwrap();
+        db.upsert_file("src/b.rs", "h2", 10, 1).unwrap();
+        db.insert_symbol("s_a", "sym_model_a", "function", "src/a.rs", None, 1, 5, None)
+            .unwrap();
+        db.insert_symbol("s_b", "sym_model_b", "function", "src/b.rs", None, 1, 5, None)
+            .unwrap();
+
+        // Store two 4-dim vectors with different model_version values; model-b has higher similarity.
+        db.store_symbol_vector("s_a", &[0.8, 0.0, 0.0, 0.0], "model-a").unwrap();
+        db.store_symbol_vector("s_b", &[1.0, 0.0, 0.0, 0.0], "model-b").unwrap();
+
+        let cid_a = db.insert_chunk("src/a.rs", 1, 5, "ca", "chunk a").unwrap();
+        let cid_b = db.insert_chunk("src/b.rs", 1, 5, "cb", "chunk b").unwrap();
+        db.store_chunk_vector(cid_a, &[0.75, 0.0, 0.0, 0.0], "model-a").unwrap();
+        db.store_chunk_vector(cid_b, &[0.99, 0.0, 0.0, 0.0], "model-b").unwrap();
+
+        let q = vec![1.0f32, 0.0, 0.0, 0.0];
+        let syms_a = db.vector_search_symbols_for_model(&q, 5, 0.5, Some("model-a")).unwrap();
+        assert_eq!(syms_a.len(), 1);
+        assert_eq!(syms_a[0].name, "sym_model_a");
+
+        let chunks_a = db.vector_search_chunks_for_model(&q, 5, 0.5, Some("model-a")).unwrap();
+        assert_eq!(chunks_a.len(), 1);
+        assert_eq!(chunks_a[0].chunk_text, "chunk a");
+
+        // Unembedded detection spots rows stored under another model version.
+        assert!(db.has_unembedded_for_model("model-a"));
+
+        // Upgrading remaining rows to model-a clears unembedded status and surfaces both.
+        db.store_symbol_vector("s_b", &[1.0, 0.0, 0.0, 0.0], "model-a").unwrap();
+        db.store_chunk_vector(cid_b, &[0.99, 0.0, 0.0, 0.0], "model-a").unwrap();
+        assert!(!db.has_unembedded_for_model("model-a"));
+
+        let syms_a_after = db.vector_search_symbols_for_model(&q, 5, 0.5, Some("model-a")).unwrap();
+        assert_eq!(syms_a_after.len(), 2);
+        assert_eq!(syms_a_after[0].name, "sym_model_b");
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

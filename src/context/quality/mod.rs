@@ -152,8 +152,16 @@ pub struct SplitRecommendation {
     pub community_hint: Option<String>,
 }
 
+pub(crate) fn normalize_rel_path(rel_path: &str) -> String {
+    let mut s = rel_path.trim().replace('\\', "/");
+    while let Some(stripped) = s.strip_prefix("./") {
+        s = stripped.to_string();
+    }
+    s.trim_start_matches('/').to_string()
+}
+
 pub fn classify_file_role(rel_path: &str, lang: AstLanguage) -> FileRole {
-    let norm = rel_path.trim().replace('\\', "/").to_lowercase();
+    let norm = normalize_rel_path(rel_path).to_lowercase();
     let file_name = Path::new(&norm).file_name().and_then(|n| n.to_str()).unwrap_or("");
     let stem = Path::new(&norm).file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let segments: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
@@ -173,7 +181,18 @@ pub fn classify_file_role(rel_path: &str, lang: AstLanguage) -> FileRole {
     let has_kw = |kws: &[&str]| {
         kws.iter().any(|kw| stem.contains(kw) || dir_segments.iter().any(|s| s.contains(kw)))
     };
-    if has_kw(&["router", "routes", "dispatch", "handler", "controller", "cli"]) {
+    let has_word_kw = |kws: &[&str]| {
+        kws.iter().any(|kw| {
+            stem == *kw
+                || stem.split(['_', '-', '.']).any(|t| t == *kw)
+                || dir_segments
+                    .iter()
+                    .any(|s| *s == *kw || s.split(['_', '-', '.']).any(|t| t == *kw))
+        })
+    };
+    if has_kw(&["router", "routes", "dispatch", "handler", "controller"])
+        || has_word_kw(&["cli"])
+    {
         return FileRole::RouterOrDispatch;
     }
     if has_kw(&["schema", "types", "models", "entities", "dto", "contract", "protocol"]) {
@@ -200,10 +219,11 @@ fn apply_read_config(mut base: ReadBudgetConfig, r: &config::ReadSectionConfig) 
 pub fn resolve_project_quality_profile(proj_path: &Path, db: Option<&CodeGraphDb>) -> ProjectQualityProfile {
     let file_cfg = config::load_project_config(proj_path);
     let read_budget = apply_read_config(ReadBudgetConfig::default(), &file_cfg.read);
-    let (db_files, db_max_idx) = db_stats(db);
+    let db_stamp = db.map(|d| db_stats(Some(d)));
+    let (db_files, db_max_idx) = db_stamp.unwrap_or((0, 0));
     let cfg_mtime = config::config_mtime_secs(proj_path);
 
-    let calibration = if let Some(cached) = config::load_cached_calibration(proj_path, db_files, db_max_idx, cfg_mtime) {
+    let calibration = if let Some(cached) = config::load_cached_calibration(proj_path, db_stamp, cfg_mtime) {
         cached
     } else {
         let cal = calibration::calibrate_from_db(db);
@@ -220,7 +240,8 @@ pub fn resolve_project_quality_profile(proj_path: &Path, db: Option<&CodeGraphDb
             top_source_dirs: top_dirs,
         };
         let has_agent_ctx = proj_path.join(".agent-context").is_dir();
-        if db.is_some() || has_agent_ctx {
+        let has_db_file = proj_path.join(".agent-context").join("code_graph.db").is_file();
+        if db.is_some() || (has_agent_ctx && !has_db_file) {
             let _ = config::save_cached_calibration(proj_path, &res);
         }
         res
@@ -260,11 +281,17 @@ pub fn resolve_file_thresholds(
     let global_fn_pinned = profile.config_overrides.quality.max_fn_loc.is_some();
     let mut extreme_pinned = profile.config_overrides.quality.extreme_file_loc.is_some();
 
-    if !profile.calibrated && !global_file_pinned && !global_fn_pinned {
+    if !profile.calibrated {
         let (cold_file, cold_fn, label) = calibration::cold_start_for_language(lang);
-        t.soft_file_loc = cold_file;
-        t.max_fn_loc = cold_fn;
-        t.source_label = label.to_string();
+        if !global_file_pinned {
+            t.soft_file_loc = cold_file;
+        }
+        if !global_fn_pinned {
+            t.max_fn_loc = cold_fn;
+        }
+        if !global_file_pinned && !global_fn_pinned {
+            t.source_label = label.to_string();
+        }
     }
 
     let role = classify_file_role(rel_path, lang);
@@ -281,17 +308,21 @@ pub fn resolve_file_thresholds(
     {
         if rc.extreme_file_loc.is_some() {
             extreme_pinned = true;
+        } else if rc.soft_file_loc.is_some() {
+            extreme_pinned = false;
         }
         t.source_label = format!(".agent-guidance.toml [role:{}]", role.as_config_key());
     }
 
-    let norm_path = rel_path.trim().replace('\\', "/");
+    let norm_path = normalize_rel_path(rel_path);
     for rule in &profile.config_overrides.quality.overrides {
         if config::glob_match(&rule.glob, &norm_path)
             && config::apply_threshold_overrides(&mut t, &rule.thresholds)
         {
             if rule.thresholds.extreme_file_loc.is_some() {
                 extreme_pinned = true;
+            } else if rule.thresholds.soft_file_loc.is_some() {
+                extreme_pinned = false;
             }
             t.source_label = format!(".agent-guidance.toml [{}]", rule.glob);
         }

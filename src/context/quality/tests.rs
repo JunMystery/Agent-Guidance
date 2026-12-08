@@ -238,3 +238,84 @@ code_embedding_max_length = 1024
     assert_eq!(cfg.ml.code_embedding_max_length, Some(1024));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_role_classification_avoids_cli_substring_false_positives() {
+    assert_eq!(classify_file_role("src/context/lsp/client.rs", AstLanguage::Rust), FileRole::Standard);
+    assert_eq!(classify_file_role("src/client/api.ts", AstLanguage::TypeScript), FileRole::Standard);
+    assert_eq!(classify_file_role("src/clipboard.ts", AstLanguage::TypeScript), FileRole::Standard);
+    assert_eq!(classify_file_role("src/cli/setup.rs", AstLanguage::Rust), FileRole::RouterOrDispatch);
+    assert_eq!(classify_file_role("src/my_cli.rs", AstLanguage::Rust), FileRole::RouterOrDispatch);
+}
+
+#[test]
+fn test_partial_pin_and_override_extreme_rescale_and_cache_preservation() {
+    let dir = unique_temp_dir("cal_cache_preserve");
+    let db = CodeGraphDb::open_for_project(&dir).unwrap();
+    let files: Vec<(String, usize, usize)> = (0..12)
+        .map(|i| (format!("src/m_{}.rs", i), 460, 75))
+        .collect();
+    let refs: Vec<(&str, usize, usize)> = files.iter().map(|(p, f, fnl)| (p.as_str(), *f, *fnl)).collect();
+    seed_db_with_files(&db, &refs);
+
+    let toml_cfg = r#"
+[quality]
+extreme_file_loc = 500
+max_fn_loc = 70
+
+[quality.roles.ui_component]
+soft_file_loc = 600
+"#;
+    std::fs::write(dir.join(".agent-guidance.toml"), toml_cfg).unwrap();
+
+    // Populate calibrated cache using DB
+    let cal_profile = resolve_project_quality_profile(&dir, Some(&db));
+    assert!(cal_profile.calibrated);
+    assert!(cal_profile.base.soft_file_loc >= 460);
+
+    // Reading with db = None later when code_graph.db exists must NOT clobber the cached calibrated profile
+    let from_cache = resolve_project_quality_profile(&dir, None);
+    assert!(from_cache.calibrated);
+    assert_eq!(from_cache.base.soft_file_loc, cal_profile.base.soft_file_loc);
+
+    // Editing .agent-guidance.toml still preserves DB-calibrated baseline on subsequent db = None reads
+    std::fs::write(
+        dir.join(".agent-guidance.toml"),
+        "[quality]\nextreme_file_loc = 525\nmax_fn_loc = 72\n",
+    )
+    .unwrap();
+    let mut cache_json: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join(".agent-context/quality_profile.json")).unwrap(),
+    )
+    .unwrap();
+    cache_json["config_mtime_secs"] = serde_json::json!(1);
+    std::fs::write(
+        dir.join(".agent-context/quality_profile.json"),
+        serde_json::to_vec_pretty(&cache_json).unwrap(),
+    )
+    .unwrap();
+    let after_toml_edit = resolve_project_quality_profile(&dir, None);
+    assert!(after_toml_edit.calibrated);
+    assert_eq!(after_toml_edit.base.soft_file_loc, cal_profile.base.soft_file_loc);
+    assert_eq!(after_toml_edit.base.max_fn_loc, 72);
+    assert_eq!(after_toml_edit.base.extreme_file_loc, 525);
+
+    // Uncalibrated project with partial global pin (max_fn_loc only) still keeps language cold-start soft_file_loc
+    let uncal_dir = unique_temp_dir("partial_pin_uncal");
+    std::fs::write(uncal_dir.join(".agent-guidance.toml"), toml_cfg).unwrap();
+    let uncal_profile = resolve_project_quality_profile(&uncal_dir, None);
+    let py = resolve_file_thresholds(&uncal_profile, "./app/worker.py", AstLanguage::Python);
+    assert_eq!(py.soft_file_loc, 280);
+    assert_eq!(py.max_fn_loc, 70);
+
+    // Role override setting soft_file_loc=600 without extreme_file_loc rescales extreme to 900 despite global pin
+    let ui = resolve_file_thresholds(&uncal_profile, "./src/views/Panel.tsx", AstLanguage::Tsx);
+    assert_eq!(ui.soft_file_loc, 600);
+    assert_eq!(ui.extreme_file_loc, 900);
+
+    assert!(glob_match("src/views/**", "./src/views/Panel.tsx"));
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&uncal_dir);
+}

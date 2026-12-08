@@ -77,7 +77,7 @@ pub fn infer_split_recommendation(
     db: Option<&CodeGraphDb>,
     _arch_pattern: &str,
 ) -> SplitRecommendation {
-    let norm = rel_path.trim().replace('\\', "/");
+    let norm = super::normalize_rel_path(rel_path);
     let path_obj = Path::new(&norm);
     let parent_dir = path_obj
         .parent()
@@ -112,7 +112,7 @@ pub fn parent_dir_uses_plural_convention(
     suffix: &str,
     db: Option<&CodeGraphDb>,
 ) -> bool {
-    let norm = rel_path.trim().replace('\\', "/");
+    let norm = super::normalize_rel_path(rel_path);
     let path_obj = Path::new(&norm);
     let parent_dir = path_obj.parent().and_then(|p| p.to_str()).unwrap_or("").trim_matches('/');
     let file_name = path_obj.file_name().and_then(|n| n.to_str()).unwrap_or("");

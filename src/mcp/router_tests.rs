@@ -301,3 +301,31 @@
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn test_all_tools_declare_mcp_annotations() {
+        let mut state = ServerState::new();
+        let list_val = handle_request("tools/list", None, &mut state).unwrap();
+        let tools = list_val["tools"].as_array().expect("tools array");
+        assert_eq!(tools.len(), 6);
+        for tool in tools {
+            let name = tool["name"].as_str().unwrap_or("unknown");
+            let ann = tool
+                .get("annotations")
+                .and_then(|v| v.as_object())
+                .unwrap_or_else(|| panic!("Tool '{}' missing annotations", name));
+            assert!(
+                ann.get("title").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false),
+                "Tool '{}' missing annotations.title",
+                name
+            );
+            for key in ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] {
+                assert!(
+                    ann.get(key).and_then(|v| v.as_bool()).is_some(),
+                    "Tool '{}' missing boolean annotations.{}",
+                    name,
+                    key
+                );
+            }
+        }
+    }

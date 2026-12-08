@@ -101,6 +101,8 @@ pub fn invalidate_and_sync_file(
     report.edges_created = index_report.edges_created;
     report.duration_ms = start.elapsed().as_millis() as u64;
 
+    crate::context::lsp::notify_lsp_file_changed(project_path, &clean_path);
+
     if report.reindexed {
         // Spawn background embedding update for the updated file
         let path_clone = project_path.to_path_buf();

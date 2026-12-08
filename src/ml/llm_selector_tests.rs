@@ -148,3 +148,218 @@
             res.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
         );
     }
+
+    #[test]
+    fn test_rerank_does_not_bypass_cross_encoder_or_accept_inflated_irrelevant_candidate() {
+        use crate::catalog::language_detector::ProjectLanguageProfile;
+
+        let selector = LLMSelector::new();
+        let candidates = vec![
+            (
+                0.96,
+                SkillItem {
+                    name: "codehealth-mcp".to_string(),
+                    relative_path: "codehealth-mcp/SKILL.md".to_string(),
+                    source: SkillSource::Embedded,
+                    content: "---\nname: codehealth-mcp\ndescription: Real-time structural Code Health via CodeScene.\n---\nCodeScene diagnostics.".to_string(),
+                },
+            ),
+            (
+                0.93,
+                SkillItem {
+                    name: "blueprint".to_string(),
+                    relative_path: "blueprint/SKILL.md".to_string(),
+                    source: SkillSource::Embedded,
+                    content: "---\nname: blueprint\ndescription: Turn an objective into a step-by-step execution plan.\n---\nPlan objective.".to_string(),
+                },
+            ),
+            (
+                0.92,
+                SkillItem {
+                    name: "planning-and-task-breakdown".to_string(),
+                    relative_path: "planning-and-task-breakdown/SKILL.md".to_string(),
+                    source: SkillSource::Embedded,
+                    content: "---\nname: planning-and-task-breakdown\ndescription: Breaks work into ordered tasks.\n---\nTask breakdown.".to_string(),
+                },
+            ),
+        ];
+
+        let profile = ProjectLanguageProfile::default();
+        let res = selector.rerank("Fix skill proposal", candidates, &profile, 6);
+        assert!(
+            res.is_empty(),
+            "Irrelevant candidates with inflated base scores must not bypass reranking or pass for 'Fix skill proposal': {:?}",
+            res.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn test_language_and_domain_filter_avoids_universal_and_substring_bypasses() {
+        use super::super::llm_selector_filter::is_skill_candidate_compatible;
+        use crate::catalog::language_detector::ProjectLanguageProfile;
+
+        let mut rust_db_profile = ProjectLanguageProfile::default();
+        rust_db_profile.primary_languages.insert("rust".to_string());
+        rust_db_profile.secondary_tech.insert("database".to_string());
+
+        let docker = SkillItem {
+            name: "docker-patterns".to_string(),
+            relative_path: "docker-patterns/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        assert!(
+            !is_skill_candidate_compatible(&docker, "optimize query", &rust_db_profile),
+            "docker-patterns must not bypass domain filter via 'doc' substring"
+        );
+
+        let py_test = SkillItem {
+            name: "python-testing-patterns".to_string(),
+            relative_path: "python-testing-patterns/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        assert!(
+            !is_skill_candidate_compatible(&py_test, "write unit tests", &rust_db_profile),
+            "python-testing-patterns must not bypass Rust filter via 'test' substring"
+        );
+
+        let mut java_profile = ProjectLanguageProfile::default();
+        java_profile.primary_languages.insert("java".to_string());
+        let js = SkillItem {
+            name: "javascript-patterns".to_string(),
+            relative_path: "javascript-patterns/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        assert!(
+            !is_skill_candidate_compatible(&js, "refactor class", &java_profile),
+            "javascript-patterns must not match 'java' substring"
+        );
+
+        let django = SkillItem {
+            name: "django-rest".to_string(),
+            relative_path: "django-rest/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        let mongo = SkillItem {
+            name: "mongodb-guide".to_string(),
+            relative_path: "mongodb-guide/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        let mut python_profile = ProjectLanguageProfile::default();
+        python_profile.primary_languages.insert("python".to_string());
+        assert!(
+            !is_skill_candidate_compatible(&django, "add endpoint", &rust_db_profile),
+            "django-rest is a Python framework and should be rejected on a Rust repo"
+        );
+        assert!(
+            is_skill_candidate_compatible(&django, "add endpoint", &python_profile),
+            "django-rest should be allowed on a Python repo"
+        );
+        assert!(is_skill_candidate_compatible(&mongo, "query collection", &rust_db_profile));
+
+        let quarkus = SkillItem {
+            name: "quarkus-security".to_string(),
+            relative_path: "quarkus-security/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        let springboot = SkillItem {
+            name: "springboot-security".to_string(),
+            relative_path: "springboot-security/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        assert!(
+            !is_skill_candidate_compatible(
+                &quarkus,
+                "implement jwt authentication middleware",
+                &rust_db_profile
+            ),
+            "quarkus-security must be rejected on a Rust repo"
+        );
+        assert!(
+            !is_skill_candidate_compatible(
+                &springboot,
+                "implement jwt authentication middleware",
+                &rust_db_profile
+            ),
+            "springboot-security must be rejected on a Rust repo"
+        );
+        assert!(
+            is_skill_candidate_compatible(
+                &springboot,
+                "optimize springboot jwt filter",
+                &rust_db_profile
+            ),
+            "springboot-security should be allowed when springboot is explicitly mentioned"
+        );
+        assert!(is_skill_candidate_compatible(
+            &quarkus,
+            "implement jwt authentication middleware",
+            &java_profile
+        ));
+        assert!(is_skill_candidate_compatible(
+            &springboot,
+            "implement jwt authentication middleware",
+            &java_profile
+        ));
+
+        let axios = SkillItem {
+            name: "axios-client".to_string(),
+            relative_path: "axios-client/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        assert!(
+            is_skill_candidate_compatible(&axios, "fetch api", &ProjectLanguageProfile::default()),
+            "axios-client must not be rejected as an iOS skill"
+        );
+
+        let jwt = SkillItem {
+            name: "json-web-token-cheat-sheet".to_string(),
+            relative_path: "json-web-token-cheat-sheet/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        assert!(
+            is_skill_candidate_compatible(
+                &jwt,
+                "implement jwt authentication middleware",
+                &rust_db_profile
+            ),
+            "json-web-token-cheat-sheet must be compatible with rust_db_profile"
+        );
+
+        let dotnet = SkillItem {
+            name: "dotnet-security-cheat-sheet".to_string(),
+            relative_path: "dotnet-security-cheat-sheet/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        let nodejs = SkillItem {
+            name: "nodejs-security-cheat-sheet".to_string(),
+            relative_path: "nodejs-security-cheat-sheet/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+        assert!(
+            !is_skill_candidate_compatible(
+                &dotnet,
+                "implement jwt authentication middleware",
+                &rust_db_profile
+            ),
+            "dotnet-security-cheat-sheet must be rejected on rust_db_profile"
+        );
+        assert!(
+            !is_skill_candidate_compatible(
+                &nodejs,
+                "implement jwt authentication middleware",
+                &rust_db_profile
+            ),
+            "nodejs-security-cheat-sheet must be rejected on rust_db_profile"
+        );
+    }

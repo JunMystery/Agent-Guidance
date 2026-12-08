@@ -223,7 +223,7 @@ pub(crate) fn handle(
 
     let should_bundle_skills = !is_approval_msg && matches!(raw_phase, None | Some("plan"));
     let skills_section = if should_bundle_skills {
-        match super::guidance_search::handle_search(&arguments, &effective_task.to_lowercase(), state) {
+        match super::guidance_search::handle_search(&arguments, &effective_task, state) {
             Ok(out) => format!("\n\n{}", out),
             Err(_) => String::new(),
         }

@@ -17,6 +17,7 @@ pub mod trait_def;
 pub mod trait_walker;
 pub mod types;
 pub mod walker;
+pub mod walker_clike;
 pub mod zoom;
 
 pub use dataflow_walker::extract_dataflow;

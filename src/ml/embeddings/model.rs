@@ -161,20 +161,60 @@ impl EmbeddingModel {
     }
 }
 
-fn infer_custom_onnx_options(path: &std::path::Path) -> OnnxLoadOptions {
+pub(crate) fn derive_custom_model_id(path: &std::path::Path) -> String {
+    let dir_for_name = if path.is_file()
+        || path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("onnx"))
+    {
+        path.parent()
+    } else {
+        Some(path)
+    };
+    if let Some(dir) = dir_for_name {
+        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.eq_ignore_ascii_case("onnx") {
+            if let Some(gp_name) = dir.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str())
+                && !gp_name.is_empty()
+            {
+                return gp_name.to_string();
+            }
+        } else if !name.is_empty() {
+            return name.to_string();
+        }
+    }
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("custom-onnx")
+        .to_string()
+}
+
+pub(crate) fn infer_custom_onnx_options(path: &std::path::Path) -> OnnxLoadOptions {
     let lower = path.to_string_lossy().to_lowercase();
+    let model_id = if lower.contains("arctic") {
+        DEFAULT_EMBEDDING_MODEL_ID.to_string()
+    } else {
+        derive_custom_model_id(path)
+    };
     if lower.contains("e5") {
         OnnxLoadOptions {
-            model_id: DEFAULT_EMBEDDING_MODEL_ID.to_string(),
+            model_id,
             pooling: PoolingMode::Mean,
             prompt_style: PromptStyle::E5Prefix,
             max_length: 512,
         }
     } else if lower.contains("bge") || lower.contains("arctic") {
-        OnnxLoadOptions::arctic_default()
+        OnnxLoadOptions {
+            model_id,
+            pooling: PoolingMode::Cls,
+            prompt_style: PromptStyle::ArcticQuery,
+            max_length: 512,
+        }
     } else {
         OnnxLoadOptions {
-            model_id: DEFAULT_EMBEDDING_MODEL_ID.to_string(),
+            model_id,
             pooling: PoolingMode::Mean,
             prompt_style: PromptStyle::None,
             max_length: 512,
@@ -189,17 +229,17 @@ fn try_load_onnx_quantized() -> Option<OnnxQuantizedModel> {
 
     // 1. Check custom path via environment variable
     if let Ok(env_path) = std::env::var("AGENT_GUIDANCE_ONNX_PATH") {
-        let p = PathBuf::from(env_path.trim());
-        let opts = infer_custom_onnx_options(&p);
-        match OnnxQuantizedModel::load_from_dir_with_options(&p, opts) {
-            Ok(mut model) => {
-                model.apply_custom_model_name();
-                return Some(model);
+        let trimmed = env_path.trim();
+        if !trimmed.is_empty() {
+            let p = super::code_model::expand_tilde(trimmed);
+            let opts = infer_custom_onnx_options(&p);
+            match OnnxQuantizedModel::load_from_dir_with_options(&p, opts) {
+                Ok(model) => return Some(model),
+                Err(e) if p.exists() => {
+                    tracing::warn!("ONNX embedding load failed for {:?}: {} — falling back to Candle BERT", p, e);
+                }
+                Err(_) => {}
             }
-            Err(e) if p.exists() => {
-                tracing::warn!("ONNX embedding load failed for {:?}: {} — falling back to Candle BERT", p, e);
-            }
-            Err(_) => {}
         }
     }
 

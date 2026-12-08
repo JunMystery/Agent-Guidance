@@ -199,9 +199,9 @@ Runs bidirectional intra-procedural taint flow and dynamic dispatch tracing back
 
 ## Proactive Background File Watcher
 
-The engine automatically runs an OS-level inotify/file watcher in the background:
-- **5s Debounce**: File edits are buffered for 5 seconds before triggering incremental indexing and GraphRAG community re-clustering.
-- **Incremental Indexing**: Uses SHA256 hashes inside RAII-guarded SQLite transactions to only re-parse modified files, refreshes metadata when mtime/size changes without content changes, and prunes deleted files safely.
+The engine automatically runs a cross-platform OS-native recursive file watcher (`notify`) in the background (falling back to 60s polling only if OS watch handles cannot be initialized):
+- **500ms Debounce & Targeted Sync**: Quiet bursts of `<= 25` dirty files flush through `sync_dirty_files` (updating SQLite and pooled LSP `didChange`/`didClose` state with sub-second latency), while `> 25` file bursts or directory changes trigger full `incremental_index()` and GraphRAG community refreshes.
+- **Incremental Indexing**: Uses content hashes inside RAII-guarded SQLite transactions to re-parse only modified files, refreshes metadata when mtime/size changes without content changes, and prunes deleted files or deleted directory prefixes (`delete_file_or_dir_prefix`) safely.
 - **Unified Exclusion Engine**: Powered by `src/context/exclusion.rs` to prune temporary directories, build caches, bytecodes, virtual environments, and media files across scanning, indexing, watching, and invalidation.
 
 ---

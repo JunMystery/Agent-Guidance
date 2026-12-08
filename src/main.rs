@@ -70,6 +70,7 @@ async fn main() -> Result<()> {
         println!("  --reindex           Reindex code graph and update GraphRAG communities for project");
         println!("  --reindex-skills    Precompute and build rich semantic vector index for all skills");
         println!("  --download-models   Download lightweight Int8 ONNX ML models without modifying IDE configs");
+        println!("  --setup-runtime     Download & verify ONNX Runtime shared library (--force, --cpu-only, --url, --sha256)");
         println!("  --build-manifest    Build semantic skill index manifest without embedding computation");
         println!("  --session-start     Initialize session, pass priority gate, and output status JSON");
         println!("  --re-gate           Alias for --session-start");

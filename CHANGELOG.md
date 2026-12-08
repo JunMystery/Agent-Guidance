@@ -2,6 +2,34 @@
 
 All notable changes to Agent Guidance Rust MCP Server will be documented in this file.
 
+## [2.0.7] - 2026-12-08
+
+### Polyglot Tier-1 Tree-Sitter Expansion (10 Languages) (`src/context/ast/`, `Cargo.toml`)
+- **Java, C, C++ & C# Native AST (`src/context/ast/walker_clike.rs`, `walker.rs`, `engine.rs`, `types.rs`)**: Added `tree-sitter-java`, `tree-sitter-c`, `tree-sitter-cpp`, and `tree-sitter-c-sharp` (`=0.23.1`, ABI 14 compatible) and promoted `Java`, `C`, `Cpp`, and `CSharp` to Tier-1 AST parsing for symbol extraction, call-edge graphing, structural skeletons, and semantic zoom slices (keeping `Kotlin` on Tier-2 lexer).
+- **Complexity, Calibration & Walker Gating (`metrics_walker.rs`, `metrics.rs`, `calibration.rs`, `cross_edges_*.rs`)**: Reused C declarator name extraction in `metrics_walker.rs`, added C/C++/Java/C# constructor/loop complexity nodes and test-path patterns (`/src/test/`, `_test.c*`, `*Test.java`, `*Test.cs`), extended Systems cold-start calibration to `C | Cpp`, and gated `resolve_dispatch_edges` / `resolve_dataflow_edges` on `supports_trait_dispatch()` / `supports_dataflow()` to skip redundant full-file AST parses on unsupported languages.
+
+### Persistent Per-Project LSP Client Pool (`src/context/lsp/`)
+- **Pooled Sessions & Lifecycle (`pool.rs`, `client.rs`, `mod.rs`, `invalidator.rs`)**: Replaced per-call process spawning with an LRU-bounded per-project LSP server pool (`MAX_POOLED_SERVERS = 4`, `IDLE_TTL = 300s`) keyed by `(canonical_project_path, server_name)`. Tracks opened document versions (`textDocument/didOpen`), pushes live edits (`didChange`/`didSave`) and deletions (`didClose`, including parent-directory deletion prefixes and non-blocking mutex synchronization in `notify_file_changed`), handles server crashes with automatic eviction/respawn, sends graceful `shutdown`/`exit` on `Drop`, and honors `AGENT_GUIDANCE_LSP_TIMEOUT_MS`.
+
+### OS-Native Event-Driven File Watcher (`src/context/watcher.rs`, `indexer/`, `db/storage.rs`)
+- **Cross-Platform Recursive Watcher (`notify` v8)**: Replaced the fixed 60-second polling loop with `notify::recommended_watcher` using a 500ms debounce window. Batches of `<= 25` dirty paths route through fast write-through invalidation (`sync_dirty_files`), larger batches or directory move/rename events trigger `incremental_index()`, deleted directories purge prefixed entries cleanly (`delete_file_or_dir_prefix`), and unavailable OS watchers fall back automatically to the 60s polling loop.
+
+### Vector & Skill Search Acceleration (`src/context/db/vectors.rs`, `src/catalog/`, `src/ml/`)
+- **FlatVectorTable Parallel Scan & 4-Way Dot Product (`src/context/db/vectors.rs`)**: Unrolled `dot_similarity` 4-wide using `as_chunks::<4>()`, enabled Rayon parallel chunk scanning across `FlatVectorTable` rows `>= 4,096` with merged bounded top-K min-heaps, and aligned deterministic tie-breaking across flat and SQLite fallback paths.
+- **Cached Lowercased Skill Search & Worker Hoisting (`document.rs`, `ml/embeddings/search.rs`, `ml/worker/state.rs`)**: Precomputed `OnceLock` lowercased search fields (`name_lower`, `actions_lower`, `intent_lower`, `description_lower`) paired with zero-allocation ASCII `contains_ignore_case` in hybrid search, and hoisted query lexical term preparation out of per-skill worker loops.
+
+### Adaptive ONNX Threading & `--setup-runtime` Installer (`src/cli/setup_runtime.rs`, `providers.rs`, `main.rs`)
+- **ONNX Runtime Installer (`--setup-runtime`)**: Added `agent-guidance --setup-runtime` (`--force`, `--cpu-only`, `--url <URL> --sha256 <HEX>`) using pinned SHA-256 verified PyPI wheels, early `--url`/`--sha256` validation, zip/tar symlink & path-traversal rejection, `ort::init_from` C API compatibility probing, and Windows daemon-safe DLL staging/promotion (`~/.agent-guidance/lib/`), plus `--stats` active ORT status reporting and `--help` documentation.
+- **Adaptive Intra-Op Threads (`src/ml/embeddings/providers.rs`)**: Tuned default ONNX intra-op threads to `(logical_cores / 2).clamp(2, 8)`, configurable (`1..=32`) via `AGENT_GUIDANCE_ONNX_THREADS`.
+
+### MCP Tool Annotations & Live Progress Streaming (`src/mcp/router/tools.rs`, `src/daemon/handler.rs`, `src/mcp/tools/`)
+- **Tool Annotations**: Added MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) across all 6 MCP tools (`task_pipeline`, `select_skills`, `guidance`, `project_context`, `workflow_gate`, `session_continuity`).
+- **Live `notifications/progress` Streaming**: Extracted `params._meta.progressToken` in JSON-RPC request handling, preserved progress sinks across `switch_session_state`, and streamed real-time `notifications/progress` frames during `project_context(operation="reindex")` and `guidance(operation="reindex")`.
+
+### Skill Proposal Precision & ML Codegraph Query Hardening (`src/ml/`, `src/context/`, `src/mcp/tools/`)
+- **Skill Proposal Pipeline (`llm_selector.rs`, `llm_selector_filter.rs`, `skill_graphrag_gate.rs`, `guidance_search_stages.rs`)**: Removed the Stage-1 Cross-Encoder bypass, calibrated GraphRAG context gating and Cross-Encoder `name_token_hits` / `doc_token_hits` scoring, replaced substring `.contains()` filters with whole-word boundary + ecosystem framework matching, widened Stage-1 pre-filter candidate retrieval to `30`, checked `workflow`/`tech_stack` arguments before default prompt fallback, and added plain-markdown heading summary fallbacks.
+- **Model-Version Isolation & Normalized Hybrid Search (`vectors.rs`, `context_vector.rs`, `search/mod.rs`, `context_search.rs`, `embedder.rs`, `indexer/mod.rs`, `jit_sync.rs`, `helpers.rs`)**: Isolated `FlatVectorTable` caches and SQLite vector scans by active `model_version` across `project_context(search|navigate)` and Skill GraphRAG gating, normalized RRF scores by `RRF_K + 1.0` with `[hybrid]` formatting and working Auto-Learn score thresholds, added relaxed `OR` FTS5 fallbacks (`sanitize_fts5_or_query`), looped background symbol/chunk embedding across batches (`128`/`64` up to `4096` per pass) with `EmbeddingGuard` + `jit_sync` catch-up, and guarded codegraph ONNX inference with `ml_queue()`.
+
 ## [2.0.6] - 2026-12-07
 
 ### Project-Adaptive Quality Profile & Empirical Calibration (`src/context/quality/`)

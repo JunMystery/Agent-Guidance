@@ -62,7 +62,9 @@ pub fn cold_start_for_language(lang: AstLanguage) -> (usize, usize, &'static str
         AstLanguage::Java | AstLanguage::Kotlin | AstLanguage::CSharp => {
             (350, 60, "cold-start JVM/CLR")
         }
-        AstLanguage::Rust | AstLanguage::Go => (300, 60, "cold-start Systems"),
+        AstLanguage::Rust | AstLanguage::Go | AstLanguage::C | AstLanguage::Cpp => {
+            (300, 60, "cold-start Systems")
+        }
         _ => (300, 60, "cold-start default"),
     }
 }

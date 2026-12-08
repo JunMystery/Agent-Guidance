@@ -124,9 +124,18 @@ pub(crate) fn handle(
         "enrich_graph" | "enrich" => handle_enrich_graph(&arguments, &proj_path),
         "semantic_query" | "semantic" => handle_query_semantic(&arguments, &proj_path),
         "reindex" => {
+            state.emit_progress(0, Some(100), "Scanning and indexing repository...");
             match IncrementalIndexer::new(&proj_path) {
                 Ok(mut indexer) => match indexer.full_index() {
                     Ok(report) => {
+                        state.emit_progress(
+                            70,
+                            Some(100),
+                            &format!(
+                                "Indexed {} files and {} symbols",
+                                report.files_indexed, report.symbols_extracted
+                            ),
+                        );
                         state.ast_cache.clear();
                         let path = proj_path.clone();
                         let arch = state
@@ -141,6 +150,11 @@ pub(crate) fn handle(
                             let engine = crate::context::graph_rag::GraphRagEngine::new(&path);
                             let _ = engine.build_or_update(&arch);
                         });
+                        state.emit_progress(
+                            100,
+                            Some(100),
+                            "Re-index complete; background embedding started",
+                        );
                         format!(
                             "# Project Re-Indexed Successfully\n\n- Files Scanned: {}\n- Files Indexed: {}\n- Files Skipped: {}\n- Symbols Extracted: {}\n- Edges Created: {}\n- Content Chunks: {}\n- Duration: {}ms\n- Background Embedding & GraphRAG Communities: Rayon ML pool + Leiden refresh active\n- Persistence: `.agent-context/code_graph.db`",
                             report.files_scanned,

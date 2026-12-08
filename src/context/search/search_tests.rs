@@ -448,3 +448,80 @@ fn test_code_query_still_bypasses_vector_when_strong_fts_hits_suffice() {
     drop(db);
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_rrf_normalized_scores_relaxed_or_and_model_isolation() {
+    use super::execute_ranked_search_for_model;
+    use crate::context::db::CodeGraphDb;
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "test_rrf_relaxed_iso_{}_{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let db = CodeGraphDb::open(&temp_dir.join("test.db")).unwrap();
+
+    db.upsert_file("src/auth.rs", "h1", 100, 0).unwrap();
+    db.upsert_file("src/wrong_model.rs", "h2", 100, 0).unwrap();
+
+    db.insert_symbol_full(
+        "s_auth",
+        "verify_jwt_token",
+        "function",
+        "src/auth.rs",
+        None,
+        10,
+        25,
+        Some("fn verify_jwt_token()"),
+        Some("rust"),
+        None,
+        None,
+    )
+    .unwrap();
+    db.insert_symbol_full(
+        "s_wrong",
+        "unrelated_handler",
+        "function",
+        "src/wrong_model.rs",
+        None,
+        1,
+        10,
+        Some("fn unrelated_handler()"),
+        Some("rust"),
+        None,
+        None,
+    )
+    .unwrap();
+
+    // Vector under active model aligns with s_auth; wrong-model vector has higher similarity but must be excluded.
+    db.store_symbol_vector("s_auth", &[0.9, 0.0, 0.0], "snowflake-arctic-embed-s")
+        .unwrap();
+    db.store_symbol_vector("s_wrong", &[1.0, 0.0, 0.0], "legacy-other-model")
+        .unwrap();
+
+    // Query contains tokens ("middleware", "signer") absent from verify_jwt_token so strict AND returns empty
+    // and relaxed OR fallback surfaces it alongside vector search -> corroborated hybrid_rrf hit.
+    let res = execute_ranked_search_for_model(
+        &db,
+        "jwt middleware token signer",
+        Some("universal"),
+        5,
+        Some("snowflake-arctic-embed-s"),
+        |_| Some(vec![1.0, 0.0, 0.0]),
+    );
+
+    assert_eq!(res.source, "hybrid_rrf");
+    assert_eq!(res.results.len(), 1);
+    assert_eq!(res.results[0].path, "src/auth.rs");
+    assert_eq!(res.results[0].source, "hybrid_rrf");
+    assert!(
+        res.results[0].score > 1.5,
+        "Corroborated normalized RRF score must exceed 1.5, got {}",
+        res.results[0].score
+    );
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

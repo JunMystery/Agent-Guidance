@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
+use crate::catalog::language_detector::contains_word;
 use crate::catalog::store::SkillItem;
 use crate::context::db::{CodeGraphDb, cosine_similarity};
 use crate::ml::embeddings::cache::{
@@ -122,8 +123,12 @@ pub fn apply_graphrag_context_gating_with_vectors(
         }
     };
 
-    // Retrieve Top-K context vectors from GraphRAG
-    let context_vectors = match db.fetch_top_context_vectors(&qv, 10) {
+    let skill_model_id = try_cached_model()
+        .map(|m| m.model_id().to_string())
+        .unwrap_or_else(|| crate::ml::embeddings::model::DEFAULT_EMBEDDING_MODEL_ID.to_string());
+
+    // Retrieve Top-K context vectors from GraphRAG matching the active skill embedding model
+    let context_vectors = match db.fetch_top_context_vectors_for_model(&qv, 10, Some(&skill_model_id)) {
         Ok(cv) if !cv.is_empty() => cv,
         _ => return candidates.into_iter().take(limit).collect(),
     };
@@ -144,8 +149,13 @@ pub fn apply_graphrag_context_gating_with_vectors(
         };
 
         let name_lower = skill.name.to_lowercase();
-        let is_directly_mentioned = q_lower.contains(&name_lower);
-        let is_universal_skill = UNIVERSAL_KEYWORDS.iter().any(|k| name_lower.contains(k));
+        let is_directly_mentioned = contains_word(&q_lower, &name_lower);
+        let has_explicit_name_token = name_lower.split(|c: char| !c.is_alphanumeric()).any(|seg| {
+            seg.len() >= 3
+                && !crate::ml::is_generic_skill_stopword(seg)
+                && contains_word(&q_lower, seg)
+        });
+        let is_universal_skill = UNIVERSAL_KEYWORDS.iter().any(|k| contains_word(&name_lower, k));
 
         // Max-Pooling: best similarity match against any top context vector
         let max_sim = context_vectors
@@ -153,14 +163,19 @@ pub fn apply_graphrag_context_gating_with_vectors(
             .map(|cv| cosine_similarity(skill_vec, cv))
             .fold(0.0f32, f32::max);
 
-        let mut adjusted_score = base_score;
+        let mut adjusted_score = base_score.clamp(0.0, 1.0);
 
-        if max_sim >= 0.40 {
-            // Soft-gating bonus for strong contextual resonance
-            adjusted_score += 0.40 * max_sim;
-        } else if max_sim < 0.25 && !is_directly_mentioned && !is_universal_skill {
+        if max_sim >= 0.72 {
+            // Soft-gating bonus for strong contextual resonance calibrated for Arctic embeddings
+            let resonance = ((max_sim - 0.72) / 0.28).clamp(0.0, 1.0);
+            adjusted_score = (adjusted_score + 0.10 * resonance).min(1.0);
+        } else if max_sim < 0.55
+            && !is_directly_mentioned
+            && !has_explicit_name_token
+            && !is_universal_skill
+        {
             // Soft-gating penalty for low contextual relevance
-            let penalty = (max_sim / 0.25).clamp(0.30, 1.0);
+            let penalty = (max_sim / 0.55).clamp(0.50, 1.0);
             adjusted_score *= penalty;
         }
 

@@ -200,6 +200,28 @@ pub fn detect_optimal_provider() -> (ExecutionProvider, &'static str) {
     (primary, primary.name())
 }
 
+/// Resolves ONNX intra-op worker threads from an override string or logical core count.
+pub fn resolve_onnx_intra_threads_for_override(
+    env_override: Option<&str>,
+    logical_cores: usize,
+) -> usize {
+    if let Some(raw) = env_override
+        && let Ok(parsed) = raw.trim().parse::<usize>()
+    {
+        return parsed.clamp(1, 32);
+    }
+    (logical_cores / 2).clamp(2, 8)
+}
+
+/// Resolves adaptive ONNX intra-op threads respecting `AGENT_GUIDANCE_ONNX_THREADS`.
+pub fn resolve_onnx_intra_threads() -> usize {
+    let env_override = std::env::var("AGENT_GUIDANCE_ONNX_THREADS").ok();
+    let logical_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    resolve_onnx_intra_threads_for_override(env_override.as_deref(), logical_cores)
+}
+
 /// Configures session builder with GraphOptimizationLevel::Level3 and execution provider.
 pub fn configure_session_builder(
     builder: ort::session::builder::SessionBuilder,
@@ -209,7 +231,7 @@ pub fn configure_session_builder(
     let mut b = builder
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
         .map_err(|e| anyhow::anyhow!("Failed to set ONNX optimization level: {}", e))?
-        .with_intra_threads(2)
+        .with_intra_threads(resolve_onnx_intra_threads())
         .map_err(|e| anyhow::anyhow!("Failed to configure ONNX worker threads: {}", e))?;
 
     match provider {
@@ -293,4 +315,20 @@ pub fn load_onnx_session_with_fallback(
     }
 
     anyhow::bail!("No ONNX execution provider succeeded for {:?}", onnx_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_onnx_intra_threads_for_override;
+
+    #[test]
+    fn test_resolve_onnx_intra_threads_for_override() {
+        assert_eq!(resolve_onnx_intra_threads_for_override(None, 2), 2);
+        assert_eq!(resolve_onnx_intra_threads_for_override(None, 8), 4);
+        assert_eq!(resolve_onnx_intra_threads_for_override(None, 32), 8);
+        assert_eq!(resolve_onnx_intra_threads_for_override(Some("0"), 16), 1);
+        assert_eq!(resolve_onnx_intra_threads_for_override(Some("12"), 16), 12);
+        assert_eq!(resolve_onnx_intra_threads_for_override(Some("99"), 16), 32);
+        assert_eq!(resolve_onnx_intra_threads_for_override(Some("bad"), 12), 6);
+    }
 }

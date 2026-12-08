@@ -10,13 +10,27 @@ use std::time::Duration;
 use super::detect::LspServerConfig;
 use super::protocol::{decode_message, encode_message, path_to_uri, LspLocation};
 
+const DEFAULT_INIT_TIMEOUT_MS: u64 = 5_000;
+const DEFAULT_QUERY_TIMEOUT_MS: u64 = 3_000;
+
+pub(crate) fn resolve_lsp_timeout(default_ms: u64) -> Duration {
+    let ms = std::env::var("AGENT_GUIDANCE_LSP_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|v| v.clamp(500, 30_000))
+        .unwrap_or(default_ms);
+    Duration::from_millis(ms)
+}
+
 /// Active client session with an LSP server process.
 pub struct LspClient {
-    child: Child,
-    stdin: std::process::ChildStdin,
+    child: Option<Child>,
+    writer: Box<dyn Write + Send>,
     rx: Receiver<Value>,
     next_id: u64,
     pub server_name: String,
+    query_timeout: Duration,
+    disconnected: bool,
 }
 
 impl LspClient {
@@ -57,11 +71,13 @@ impl LspClient {
         });
 
         let mut client = Self {
-            child,
-            stdin,
+            child: Some(child),
+            writer: Box::new(stdin),
             rx,
             next_id: 1,
             server_name: config.name.clone(),
+            query_timeout: resolve_lsp_timeout(DEFAULT_QUERY_TIMEOUT_MS),
+            disconnected: false,
         };
 
         // Handshake: initialize
@@ -72,7 +88,11 @@ impl LspClient {
             "capabilities": {}
         });
 
-        let _ = client.call("initialize", init_params, Duration::from_millis(2000))?;
+        let _ = client.call(
+            "initialize",
+            init_params,
+            resolve_lsp_timeout(DEFAULT_INIT_TIMEOUT_MS),
+        )?;
 
         // Handshake: initialized notification
         let notif = json!({
@@ -85,13 +105,106 @@ impl LspClient {
         Ok(client)
     }
 
+    #[cfg(test)]
+    pub(crate) fn from_io(
+        server_name: impl Into<String>,
+        writer: Box<dyn Write + Send>,
+        rx: Receiver<Value>,
+        query_timeout: Duration,
+    ) -> Self {
+        Self {
+            child: None,
+            writer,
+            rx,
+            next_id: 1,
+            server_name: server_name.into(),
+            query_timeout,
+            disconnected: false,
+        }
+    }
+
+    /// Returns whether the backing child process is still running.
+    pub fn is_alive(&mut self) -> bool {
+        if self.disconnected {
+            return false;
+        }
+        match &mut self.child {
+            Some(c) => matches!(c.try_wait(), Ok(None)),
+            None => true,
+        }
+    }
+
     /// Sends a raw JSON-RPC payload without awaiting a response.
     fn send_raw(&mut self, payload: &Value) -> Result<(), String> {
         let encoded = encode_message(payload);
-        self.stdin
-            .write_all(&encoded)
-            .and_then(|_| self.stdin.flush())
-            .map_err(|e| format!("Failed to write to LSP stdin: {}", e))
+        if let Err(e) = self.writer.write_all(&encoded).and_then(|_| self.writer.flush()) {
+            self.disconnected = true;
+            return Err(format!("Failed to write to LSP stdin: {}", e));
+        }
+        Ok(())
+    }
+
+    /// Notifies the language server that a document has been opened.
+    pub fn did_open(
+        &mut self,
+        uri: &str,
+        language_id: &str,
+        version: i32,
+        text: &str,
+    ) -> Result<(), String> {
+        let notif = json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": language_id,
+                    "version": version,
+                    "text": text
+                }
+            }
+        });
+        self.send_raw(&notif)
+    }
+
+    /// Notifies the language server of full-document changes on an opened file.
+    pub fn did_change(&mut self, uri: &str, version: i32, text: &str) -> Result<(), String> {
+        let notif = json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": {
+                    "uri": uri,
+                    "version": version
+                },
+                "contentChanges": [{ "text": text }]
+            }
+        });
+        self.send_raw(&notif)
+    }
+
+    /// Notifies the language server that an opened document was saved.
+    pub fn did_save(&mut self, uri: &str) -> Result<(), String> {
+        let notif = json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didSave",
+            "params": {
+                "textDocument": { "uri": uri }
+            }
+        });
+        self.send_raw(&notif)
+    }
+
+    /// Notifies the language server that a document was closed or removed.
+    pub fn did_close(&mut self, uri: &str) -> Result<(), String> {
+        let notif = json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": {
+                "textDocument": { "uri": uri }
+            }
+        });
+        self.send_raw(&notif)
     }
 
     /// Dispatches a JSON-RPC request and awaits the corresponding response within `timeout`.
@@ -122,6 +235,7 @@ impl LspClient {
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    self.disconnected = true;
                     return Err(format!("LSP server '{}' exited unexpectedly", self.server_name));
                 }
             }
@@ -138,7 +252,7 @@ impl LspClient {
             "context": { "includeDeclaration": true }
         });
 
-        let res = self.call("textDocument/references", params, Duration::from_millis(2000))?;
+        let res = self.call("textDocument/references", params, self.query_timeout)?;
         parse_locations(&res)
     }
 
@@ -149,7 +263,7 @@ impl LspClient {
             "position": { "line": line, "character": character }
         });
 
-        let res = self.call("textDocument/definition", params, Duration::from_millis(2000))?;
+        let res = self.call("textDocument/definition", params, self.query_timeout)?;
         parse_locations(&res)
     }
 
@@ -160,15 +274,41 @@ impl LspClient {
             "position": { "line": line, "character": character }
         });
 
-        let res = self.call("textDocument/typeDefinition", params, Duration::from_millis(2000))?;
+        let res = self.call("textDocument/typeDefinition", params, self.query_timeout)?;
         parse_locations(&res)
     }
 }
 
 impl Drop for LspClient {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let mut exited_gracefully = false;
+        if !self.disconnected {
+            let shutdown = json!({
+                "jsonrpc": "2.0",
+                "id": self.next_id,
+                "method": "shutdown",
+                "params": Value::Null
+            });
+            let _ = self.send_raw(&shutdown);
+            let exit = json!({
+                "jsonrpc": "2.0",
+                "method": "exit",
+                "params": Value::Null
+            });
+            exited_gracefully = self.send_raw(&exit).is_ok();
+        }
+        if let Some(mut child) = self.child.take() {
+            if exited_gracefully {
+                for _ in 0..5 {
+                    if matches!(child.try_wait(), Ok(Some(_))) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 

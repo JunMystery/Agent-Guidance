@@ -29,7 +29,7 @@ pub fn scan_project_traits(
             Err(_) => continue,
         };
         let lang = AstLanguage::from_path(rel_path);
-        if lang.is_tier1() {
+        if lang.supports_trait_dispatch() {
             if let Some(tree) = AstEngine::parse(&content, lang) {
                 let (specs, bindings) = extract_trait_bindings(tree.root_node(), content.as_bytes(), lang);
                 all_specs.extend(specs);

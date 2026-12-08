@@ -129,18 +129,21 @@ pub(crate) fn enclosing_function_span(
     start_line: usize,
     end_line: usize,
 ) -> Option<(usize, usize)> {
+    if start_line == 0 || end_line < start_line {
+        return None;
+    }
     let lang = crate::context::ast::AstLanguage::from_path(rel_path);
     if !lang.is_supported() {
         return None;
     }
-    let req_len = end_line.saturating_sub(start_line) + 1;
+    let req_len = end_line - start_line + 1;
     crate::context::ast::AstEngine::extract_symbols(content, lang)
         .into_iter()
         .filter(|s| (s.kind == "function" || s.kind == "method") && s.start_line > 0 && s.end_line >= s.start_line)
         .find(|s| {
-            let sym_len = s.end_line - s.start_line + 1;
-            (s.start_line <= start_line && s.end_line >= end_line)
-                || (start_line <= s.start_line && end_line >= s.end_line && sym_len * 4 >= req_len * 3)
+            let ov_start = start_line.max(s.start_line);
+            let ov_end = end_line.min(s.end_line);
+            ov_start <= ov_end && (ov_end - ov_start + 1) * 4 >= req_len * 3
         })
         .map(|s| (s.start_line, s.end_line))
 }
@@ -323,6 +326,7 @@ pub(crate) fn handle_read(
             let mut display_lines = lines;
             let mut line_offset = 1;
             let mut symbol_found = false;
+            let mut heuristic_capped = false;
             let mut range_notice = String::new();
             let mut range_capped = false;
 
@@ -380,6 +384,9 @@ pub(crate) fn handle_read(
                                 break;
                             }
                             if matched_snippet.len() >= read_budget.max_symbol_read_cap {
+                                if idx + 1 < display_lines.len() {
+                                    heuristic_capped = true;
+                                }
                                 break;
                             }
                         }
@@ -452,7 +459,7 @@ pub(crate) fn handle_read(
             } else {
                 read_budget.default_read_cap
             };
-            let was_symbol_capped = symbol_found && count > render_cap;
+            let was_symbol_capped = symbol_found && (count > render_cap || heuristic_capped);
             let was_capped = range_capped
                 || was_symbol_capped
                 || (!has_range && !symbol_found && count > render_cap);
@@ -481,20 +488,39 @@ pub(crate) fn handle_read(
 
             let loc_warning = if was_symbol_capped {
                 let sym_name = target_symbol.unwrap_or("symbol");
-                format!(
-                    "\n\n---\n> [!NOTE] **Symbol Read Cap Applied (`was_capped=true`)**: Symbol `{}` spans {} lines (L{}-L{}); showing first {} lines (ceiling: {}). Continue with `start_line={}`.",
-                    sym_name,
-                    count,
-                    slice_start,
-                    slice_start + count - 1,
-                    render_cap,
-                    read_budget.max_symbol_read_cap,
-                    slice_end + 1
-                )
+                if heuristic_capped && count <= render_cap {
+                    format!(
+                        "\n\n---\n> [!NOTE] **Symbol Read Cap Applied (`was_capped=true`)**: Symbol `{}` spans at least {} lines (L{}-L{}+); showing first {} lines (ceiling: {}). Continue with `start_line={}`.",
+                        sym_name,
+                        count,
+                        slice_start,
+                        slice_end,
+                        count.min(render_cap),
+                        read_budget.max_symbol_read_cap,
+                        slice_end + 1
+                    )
+                } else {
+                    format!(
+                        "\n\n---\n> [!NOTE] **Symbol Read Cap Applied (`was_capped=true`)**: Symbol `{}` spans {} lines (L{}-L{}); showing first {} lines (ceiling: {}). Continue with `start_line={}`.",
+                        sym_name,
+                        count,
+                        slice_start,
+                        slice_start + count - 1,
+                        render_cap,
+                        read_budget.max_symbol_read_cap,
+                        slice_end + 1
+                    )
+                }
             } else if was_capped && target_symbol.is_none() && !range_capped {
                 if !is_exempt {
                     let lang = crate::context::ast::AstLanguage::from_path(resolved_subpath);
-                    let profile = crate::context::quality::resolve_project_quality_profile(&resolved.auth_root, None);
+                    let db_path = resolved.auth_root.join(".agent-context").join("code_graph.db");
+                    let db_opt = if db_path.is_file() {
+                        crate::context::db::CodeGraphDb::open_read_only(&db_path).ok()
+                    } else {
+                        None
+                    };
+                    let profile = crate::context::quality::resolve_project_quality_profile(&resolved.auth_root, db_opt.as_ref());
                     let eff = crate::context::quality::resolve_file_thresholds(&profile, resolved_subpath, lang);
                     if total_lines > eff.soft_file_loc {
                         format!(

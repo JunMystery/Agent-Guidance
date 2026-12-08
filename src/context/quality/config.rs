@@ -99,10 +99,16 @@ pub fn load_project_config(proj_path: &Path) -> ProjectQualityFileConfig {
     if !path.is_file() {
         return ProjectQualityFileConfig::default();
     }
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| toml::from_str::<ProjectQualityFileConfig>(&raw).ok())
-        .unwrap_or_default()
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return ProjectQualityFileConfig::default();
+    };
+    match toml::from_str::<ProjectQualityFileConfig>(&raw) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            tracing::warn!("Failed to parse {:?}: {} (using defaults)", path, e);
+            ProjectQualityFileConfig::default()
+        }
+    }
 }
 
 pub fn config_mtime_secs(proj_path: &Path) -> u64 {
@@ -128,20 +134,26 @@ pub fn apply_threshold_overrides(target: &mut QualityThresholds, ov: &ThresholdO
 
 pub fn load_cached_calibration(
     proj_path: &Path,
-    db_file_count: usize,
-    db_max_indexed_at: i64,
+    db_stamp: Option<(usize, i64)>,
     config_mtime_secs: u64,
 ) -> Option<CachedCalibration> {
     let path = proj_path.join(".agent-context").join(QUALITY_CACHE_FILE);
     let raw = std::fs::read_to_string(path).ok()?;
     let cached: CachedCalibration = serde_json::from_str(&raw).ok()?;
-    if cached.db_file_count == db_file_count
-        && cached.db_max_indexed_at == db_max_indexed_at
-        && cached.config_mtime_secs == config_mtime_secs
-    {
-        Some(cached)
-    } else {
-        None
+    match db_stamp {
+        Some((db_file_count, db_max_indexed_at)) => (cached.config_mtime_secs == config_mtime_secs
+            && cached.db_file_count == db_file_count
+            && cached.db_max_indexed_at == db_max_indexed_at)
+            .then_some(cached),
+        None => {
+            let has_db_file = proj_path.join(".agent-context").join("code_graph.db").is_file();
+            if has_db_file {
+                Some(cached)
+            } else {
+                (cached.config_mtime_secs == config_mtime_secs && cached.db_file_count == 0)
+                    .then_some(cached)
+            }
+        }
     }
 }
 
@@ -153,8 +165,8 @@ pub fn save_cached_calibration(proj_path: &Path, cached: &CachedCalibration) -> 
 
 /// Segment-aware glob matching supporting `*`, `**`, and `?` on `/` paths in O(P * S) time.
 pub fn glob_match(pattern: &str, path: &str) -> bool {
-    let p_clean = pattern.trim().replace('\\', "/");
-    let s_clean = path.trim().replace('\\', "/");
+    let p_clean = super::normalize_rel_path(pattern);
+    let s_clean = super::normalize_rel_path(path);
     if p_clean.is_empty() {
         return false;
     }

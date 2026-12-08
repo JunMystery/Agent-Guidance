@@ -66,6 +66,8 @@ fn switch_session_state(state: &mut ServerState, clean_id: &str, proj_hint: Opti
                 loaded.agent_client_name = state.agent_client_name.clone();
             }
             loaded.cancellation = state.cancellation.clone();
+            loaded.progress_token = state.progress_token.clone();
+            loaded.progress_tx = state.progress_tx.clone();
             *state = loaded;
         }
     }

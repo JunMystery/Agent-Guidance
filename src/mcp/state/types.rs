@@ -72,6 +72,10 @@ pub struct ServerState {
     pub emitted_micro_rules: std::collections::HashMap<String, String>,
     #[serde(skip, default)]
     pub auth_tip_shown: bool,
+    #[serde(skip, default)]
+    pub progress_token: Option<serde_json::Value>,
+    #[serde(skip, default)]
+    pub progress_tx: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
 }
 
 fn default_workflow_stage() -> String {
@@ -124,6 +128,8 @@ impl Default for ServerState {
             ast_cache: crate::mcp::tools::context_cache::AstResponseCache::default(),
             emitted_micro_rules: std::collections::HashMap::new(),
             auth_tip_shown: false,
+            progress_token: None,
+            progress_tx: None,
         }
     }
 }
@@ -282,6 +288,40 @@ impl ServerState {
             .as_ref()
             .map(|flag| flag.load(Ordering::Relaxed))
             .unwrap_or(false)
+    }
+
+    pub fn set_progress_sink(
+        &mut self,
+        token: Option<serde_json::Value>,
+        tx: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
+    ) {
+        self.progress_token = token;
+        self.progress_tx = tx;
+    }
+
+    pub fn clear_progress_sink(&mut self) {
+        self.progress_token = None;
+        self.progress_tx = None;
+    }
+
+    pub fn emit_progress(&self, progress: u64, total: Option<u64>, message: &str) {
+        if let (Some(token), Some(tx)) = (&self.progress_token, &self.progress_tx) {
+            let mut params = serde_json::json!({
+                "progressToken": token,
+                "progress": progress,
+                "message": message,
+            });
+            if let Some(t) = total
+                && let Some(obj) = params.as_object_mut()
+            {
+                obj.insert("total".to_string(), serde_json::json!(t));
+            }
+            let _ = tx.send(serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/progress",
+                "params": params
+            }));
+        }
     }
 }
 

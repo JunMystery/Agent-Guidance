@@ -39,7 +39,7 @@ pub fn analyze_cohesion(
     for sym in &symbols {
         if matches!(
             sym.kind.as_str(),
-            "struct" | "class" | "enum" | "interface" | "trait"
+            "struct" | "class" | "enum" | "interface" | "trait" | "record"
         ) && seen_types.insert(sym.name.clone())
         {
             type_names.push(sym.name.clone());

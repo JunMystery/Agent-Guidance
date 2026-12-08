@@ -33,7 +33,7 @@ pub struct CodeEmbeddingSpec {
 static CODE_MODEL_CACHE: OnceLock<RwLock<HashMap<String, Option<Arc<OnnxQuantizedModel>>>>> =
     OnceLock::new();
 
-fn expand_tilde(raw: &str) -> PathBuf {
+pub(crate) fn expand_tilde(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\"))
         && let Some(home) = dirs::home_dir()
@@ -99,6 +99,7 @@ pub fn resolve_code_embedding_spec(proj_path: &Path) -> Option<CodeEmbeddingSpec
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(expand_tilde)
+        .map(|p| if p.is_absolute() { p } else { proj_path.join(p) })
         .or_else(|| env_path.as_deref().map(expand_tilde));
 
     let hf_repo = ml_cfg
@@ -121,14 +122,9 @@ pub fn resolve_code_embedding_spec(proj_path: &Path) -> Option<CodeEmbeddingSpec
     let model_id = hf_repo
         .as_deref()
         .and_then(|r| r.rsplit('/').next())
-        .or_else(|| {
-            local_dir
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_str())
-        })
-        .unwrap_or("custom-code-onnx")
-        .to_string();
+        .map(str::to_string)
+        .or_else(|| local_dir.as_deref().map(super::model::derive_custom_model_id))
+        .unwrap_or_else(|| "custom-code-onnx".to_string());
 
     let pooling = infer_code_pooling(ml_cfg.code_embedding_pooling.as_deref(), hint);
     let prompt_style = infer_code_prompt(ml_cfg.code_embedding_prefix, hint);
@@ -157,31 +153,46 @@ pub fn resolve_code_embedding_spec(proj_path: &Path) -> Option<CodeEmbeddingSpec
     })
 }
 
-fn load_from_spec(spec: &CodeEmbeddingSpec) -> Option<Arc<OnnxQuantizedModel>> {
+fn load_from_spec(spec: &CodeEmbeddingSpec) -> (Option<Arc<OnnxQuantizedModel>>, bool) {
     let opts = OnnxLoadOptions {
         model_id: spec.model_id.clone(),
         pooling: spec.pooling,
         prompt_style: spec.prompt_style,
         max_length: spec.max_length,
     };
+    let mut attempted_existing = false;
 
     if let Some(ref dir) = spec.local_dir
-        && let Ok(model) = OnnxQuantizedModel::load_from_dir_with_options(dir, opts.clone())
+        && OnnxQuantizedModel::discover_model_file(dir).is_ok()
     {
-        return Some(Arc::new(model));
+        attempted_existing = true;
+        match OnnxQuantizedModel::load_from_dir_with_options(dir, opts.clone()) {
+            Ok(model) => return (Some(Arc::new(model)), false),
+            Err(e) => {
+                tracing::warn!("Code embedding ONNX load failed for {:?}: {}", dir, e);
+            }
+        }
     }
 
     if let Some(ref repo) = spec.hf_repo
         && let Some((onnx_path, tok_path)) = find_hf_onnx_files_in_repo(&Cache::from_env(), repo)
-        && let Ok(model) = OnnxQuantizedModel::load_from_files(&onnx_path, &tok_path, opts)
     {
-        return Some(Arc::new(model));
+        attempted_existing = true;
+        match OnnxQuantizedModel::load_from_files(&onnx_path, &tok_path, opts) {
+            Ok(model) => return (Some(Arc::new(model)), false),
+            Err(e) => {
+                tracing::warn!("Code embedding ONNX load failed for {:?}: {}", onnx_path, e);
+            }
+        }
     }
 
-    None
+    (None, attempted_existing)
 }
 
 pub fn try_code_embedding_model(proj_path: &Path) -> Option<Arc<OnnxQuantizedModel>> {
+    if !super::providers::ensure_onnx_runtime_ready() {
+        return None;
+    }
     let spec = resolve_code_embedding_spec(proj_path)?;
     let slot = CODE_MODEL_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
 
@@ -191,8 +202,10 @@ pub fn try_code_embedding_model(proj_path: &Path) -> Option<Arc<OnnxQuantizedMod
         return cached.clone();
     }
 
-    let loaded = load_from_spec(&spec);
-    if let Ok(mut guard) = slot.write() {
+    let (loaded, cache_negative) = load_from_spec(&spec);
+    if (loaded.is_some() || cache_negative)
+        && let Ok(mut guard) = slot.write()
+    {
         if guard.len() >= MAX_CODE_MODELS_CACHED
             && !guard.contains_key(&spec.cache_key)
             && let Some(evict) = guard.keys().next().cloned()
@@ -258,6 +271,34 @@ code_embedding_max_length = 16
         assert_eq!(spec2.prompt_style, PromptStyle::E5Prefix);
         assert_eq!(spec2.max_length, 128);
         assert!(spec2.local_dir.is_some());
+
+        std::fs::write(
+            tmp.join(".agent-guidance.toml"),
+            "[ml]\ncode_embedding_path = \"models/code\"\n",
+        )
+        .unwrap();
+        let spec3 = resolve_code_embedding_spec(&tmp).expect("relative path spec should resolve");
+        assert_eq!(spec3.local_dir, Some(tmp.join("models/code")));
+
+        std::fs::write(
+            tmp.join(".agent-guidance.toml"),
+            "[ml]\ncode_embedding_path = \"models/jina-code-int8/onnx/model_quantized.onnx\"\n",
+        )
+        .unwrap();
+        let spec4 = resolve_code_embedding_spec(&tmp).expect("direct onnx spec should resolve");
+        assert_eq!(spec4.model_id, "jina-code-int8");
+
+        let empty_model_dir = tmp.join("empty_model_dir");
+        std::fs::create_dir_all(&empty_model_dir).unwrap();
+        std::fs::write(
+            tmp.join(".agent-guidance.toml"),
+            "[ml]\ncode_embedding_path = \"empty_model_dir\"\n",
+        )
+        .unwrap();
+        let spec_empty = resolve_code_embedding_spec(&tmp).expect("empty dir spec should resolve");
+        let (loaded, cache_negative) = load_from_spec(&spec_empty);
+        assert!(loaded.is_none());
+        assert!(!cache_negative, "Empty directory without weights must not negatively cache None");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -1,5 +1,5 @@
 use super::candle::pack_padded_batch;
-use super::onnx::{extract_logits, infer_is_multilingual};
+use super::onnx::{discover_reranker_onnx, extract_logits, infer_is_multilingual};
 use candle_core::Device;
 
 #[test]
@@ -67,4 +67,21 @@ fn test_infer_is_multilingual() {
     assert!(!infer_is_multilingual("ms-marco-MiniLM-L-6-v2/onnx/model_quint8_avx2.onnx"));
     assert!(infer_is_multilingual("cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/model_quantized.onnx"));
     assert!(infer_is_multilingual("bge-reranker-v2-m3/model_int8.onnx"));
+}
+
+#[test]
+fn test_discover_reranker_onnx_accepts_direct_onnx_file_only() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_ce_direct_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let onnx_file = temp_dir.join("custom_reranker.onnx");
+    let bad_file = temp_dir.join("not_onnx.bin");
+    std::fs::write(&onnx_file, b"dummy").unwrap();
+    std::fs::write(&bad_file, b"dummy").unwrap();
+
+    assert_eq!(discover_reranker_onnx(&onnx_file).unwrap(), onnx_file);
+    assert!(discover_reranker_onnx(&bad_file).is_err());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }

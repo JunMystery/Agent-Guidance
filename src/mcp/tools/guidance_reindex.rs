@@ -14,12 +14,14 @@ pub(crate) fn handle_reindex(
         .unwrap_or(".");
     let proj_path = detect_project_path(proj_path_arg, state);
 
+    state.emit_progress(0, Some(100), "Scanning skill catalog...");
     crate::ml::embeddings::cache::clear_passage_cache();
     crate::context::cache::invalidate_snapshot(&proj_path);
 
     let all_skills = load_all_skills(&proj_path);
     let count = all_skills.len();
     let fp = crate::ml::embeddings::catalog_fingerprint(&all_skills);
+    state.emit_progress(40, Some(100), &format!("Loaded {} skills; refreshing vectors...", count));
 
     let model_status = if let Some(vecs) = crate::ml::embeddings::precomputed::load_precomputed_cache(&all_skills) {
         let dim = vecs.first().map(|v| v.len()).unwrap_or(0);
@@ -49,6 +51,7 @@ pub(crate) fn handle_reindex(
     } else {
         "Metadata indexed (embedding model not loaded; passage_vectors.bin rebuild on-demand)".to_string()
     };
+    state.emit_progress(100, Some(100), "Skill semantic index refreshed");
 
     Ok(format!(
         "# Skill Semantic Index Refreshed\n\n- Total Skills: {}\n- Catalog Fingerprint: {:016x}\n- Status: {}\n- Cache Path: `{}`\n\nAll workspace and embedded skills reindexed with rich semantic passages.",

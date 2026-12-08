@@ -417,3 +417,63 @@ fn test_ast_cache_boundary_invalidation_and_bounded_eviction() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_enclosing_function_span_doc_comment_overlap_and_multi_fn_guard() {
+    use crate::mcp::tools::context_read::enclosing_function_span;
+
+    let mut lines = vec![
+        "// doc line 1".to_string(),
+        "// doc line 2".to_string(),
+        "pub fn long_worker() {".to_string(),
+    ];
+    for i in 1..=20 {
+        lines.push(format!("    let _x_{} = {};", i, i));
+    }
+    lines.push("}".to_string());
+    lines.push("pub fn second_worker() {".to_string());
+    for i in 1..=20 {
+        lines.push(format!("    let _y_{} = {};", i, i));
+    }
+    lines.push("}".to_string());
+    let src = lines.join("\n");
+
+    // 2 doc lines + 14 lines inside long_worker -> 14/16 = 87.5% (>= 75%)
+    assert!(enclosing_function_span(&src, "src/lib.rs", 1, 16).is_some());
+    // Spanning equally across two functions (< 75% overlap in either)
+    assert!(enclosing_function_span(&src, "src/lib.rs", 10, 40).is_none());
+}
+
+#[test]
+fn test_heuristic_symbol_fallback_emits_cap_notice_at_ceiling() {
+    let temp_dir = std::env::temp_dir().join(format!("read_heur_cap_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    // Non-AST extension (.rb) forces heuristic scanner
+    let mut lines = vec!["def big_ruby_job()".to_string()];
+    for i in 1..=850 {
+        lines.push(format!("  step_{} = {}", i, i));
+    }
+    lines.push("end".to_string());
+    std::fs::write(temp_dir.join("worker.rb"), lines.join("\n")).unwrap();
+
+    let mut state = ServerState::new();
+    let res = handle_tool_call(
+        "project_context",
+        json!({
+            "operation": "read",
+            "project_path": temp_dir.to_str().unwrap(),
+            "relative_path": "worker.rb",
+            "target_symbol": "big_ruby_job"
+        }),
+        &mut state,
+    )
+    .unwrap();
+    let text = res["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Symbol Read Cap Applied (`was_capped=true`)"), "Got: {}", text);
+    assert!(text.contains("Continue with `start_line=801`"), "Got: {}", text);
+    assert!(!text.contains("step_850"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

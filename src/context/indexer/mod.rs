@@ -212,8 +212,8 @@ impl IncrementalIndexer {
             }
             let full_path = self.project_path.join(&clean_str);
             if !full_path.exists() {
-                // File was deleted
-                let _ = self.db.delete_file(&clean_str);
+                // File or parent directory was deleted
+                let _ = self.db.delete_file_or_dir_prefix(&clean_str);
                 continue;
             }
 
@@ -286,14 +286,50 @@ impl IncrementalIndexer {
         Ok(true)
     }
 
-    /// Background embedding of all symbols that do not have vectors yet
-    pub fn embed_symbols(&self) -> Result<usize> {
-        embedder::embed_symbols_batched_for_project(&self.db, &self.project_path, 100, 32)
+    pub fn has_unembedded_for_model(&self, model_version: &str) -> bool {
+        self.db.has_unembedded_for_model(model_version)
     }
 
-    /// Background embedding of all code chunks (RAG) that do not have vectors yet
+    fn embed_in_batches(
+        &self,
+        batch_size: usize,
+        cap: usize,
+        mut step: impl FnMut(&CodeGraphDb, &Path, usize, usize) -> Result<usize>,
+    ) -> Result<usize> {
+        let mut total = 0;
+        while total < cap {
+            let remaining = (cap - total).min(batch_size);
+            let embedded = step(&self.db, &self.project_path, remaining, 32)?;
+            if embedded == 0 {
+                break;
+            }
+            total += embedded;
+        }
+        Ok(total)
+    }
+
+    /// Background embedding of symbols without vectors, bounded at `cap` items per pass.
+    pub fn embed_symbols_bounded(&self, cap: usize) -> Result<usize> {
+        self.embed_in_batches(128, cap, |db, proj, limit, bs| {
+            embedder::embed_symbols_batched_for_project(db, proj, limit, bs)
+        })
+    }
+
+    /// Background embedding of code chunks without vectors, bounded at `cap` items per pass.
+    pub fn embed_chunks_bounded(&self, cap: usize) -> Result<usize> {
+        self.embed_in_batches(64, cap, |db, proj, limit, bs| {
+            embedder::embed_chunks_batched_for_project(db, proj, limit, bs)
+        })
+    }
+
+    /// Background embedding of all symbols that do not have vectors yet (batched up to 4096 per pass)
+    pub fn embed_symbols(&self) -> Result<usize> {
+        self.embed_symbols_bounded(4096)
+    }
+
+    /// Background embedding of all code chunks (RAG) that do not have vectors yet (batched up to 4096 per pass)
     pub fn embed_chunks(&self) -> Result<usize> {
-        embedder::embed_chunks_batched_for_project(&self.db, &self.project_path, 50, 32)
+        self.embed_chunks_bounded(4096)
     }
 
     /// Background refresh of GraphRAG hierarchical community clustering
@@ -388,6 +424,63 @@ mod batch_tx_guard_tests {
 
         // Orphaned gone.rs must be pruned from files table
         assert!(indexer.db.get_file_metadata("src/gone.rs").unwrap().is_none());
+
+        drop(indexer);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_embed_symbols_loops_beyond_single_batch_128() {
+        let dir = std::env::temp_dir().join(format!(
+            "ag_multi_batch_emb_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+
+        let indexer = IncrementalIndexer::new(&dir).unwrap();
+        let active_model =
+            crate::ml::embeddings::code_model::active_code_embedding_model_id(&dir);
+        indexer.db.upsert_file("src/many.rs", "h_many", 100, 1).unwrap();
+        for i in 0..150 {
+            let name = format!("sym_{}", i);
+            let sig = format!("fn {}()", name);
+            let passage = embedder::format_symbol_passage(
+                "function",
+                "src/many.rs",
+                &name,
+                Some(&sig),
+                None,
+                None,
+            );
+            let hash = compute_hash(&passage);
+            indexer
+                .db
+                .store_cached_embedding(&hash, &[1.0, 0.0, 0.0, 0.0], &active_model)
+                .unwrap();
+            indexer
+                .db
+                .insert_symbol(
+                    &format!("src/many.rs::fn::{}::L{}", name, i + 1),
+                    &name,
+                    "function",
+                    "src/many.rs",
+                    None,
+                    i + 1,
+                    i + 1,
+                    Some(&sig),
+                )
+                .unwrap();
+        }
+
+        assert!(indexer.has_unembedded_for_model(&active_model));
+        let embedded = indexer.embed_symbols().unwrap();
+        assert_eq!(embedded, 150, "Must loop past single-batch 128 cap");
+        assert!(!indexer.has_unembedded_for_model(&active_model));
 
         drop(indexer);
         let _ = std::fs::remove_dir_all(&dir);

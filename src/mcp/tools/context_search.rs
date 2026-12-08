@@ -2,7 +2,9 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::mcp::state::ServerState;
-use super::helpers::{embed_query_for_project, ensure_indexed};
+use super::helpers::{
+    embed_query_for_project, embed_query_with_model_for_project, ensure_indexed,
+};
 
 pub(crate) fn handle_search(
     query: &str,
@@ -21,19 +23,32 @@ pub(crate) fn handle_search(
     let mut top_hit: Option<(String, Option<String>, usize, f64, &'static str)> = None;
 
     if let Some(ref db) = db_opt {
-        let exec = crate::context::search::execute_ranked_search(
+        let active_model =
+            crate::ml::embeddings::code_model::active_code_embedding_model_id(proj_path);
+        let exec = crate::context::search::execute_ranked_search_for_model(
             db,
             query,
             intent,
             10,
+            Some(active_model.as_str()),
             |q| embed_query_for_project(proj_path, q),
         );
         source = exec.source;
         detected_intent = exec.intent;
 
         if let Some(first) = exec.results.first() {
+            let is_synthetic_range = first.name.starts_with('L')
+                && first.name[1..].split_once('-').is_some_and(|(a, b)| {
+                    !a.is_empty()
+                        && !b.is_empty()
+                        && a.bytes().all(|c| c.is_ascii_digit())
+                        && b.bytes().all(|c| c.is_ascii_digit())
+                });
             let sym_opt = match first.source {
                 "symbol_fts" | "symbol_vector" if !first.name.is_empty() => Some(first.name.clone()),
+                "hybrid_rrf" if !first.name.is_empty() && !is_synthetic_range => {
+                    Some(first.name.clone())
+                }
                 _ => None,
             };
             top_hit = Some((
@@ -53,7 +68,8 @@ pub(crate) fn handle_search(
                 "symbol_vector" => format!("({:.2}) [sym:vec]", r.score),
                 "content_fts" => format!("({:.2}) [fts]", r.score),
                 "content_vector" => format!("({:.2}) [rag]", r.score),
-                other => format!("({}) [{}]", r.score, other),
+                "hybrid_rrf" => format!("({:.2}) [hybrid]", r.score),
+                other => format!("({:.2}) [{}]", r.score, other),
             };
 
             let line_fmt = if let Some(end) = r.end_line {
@@ -233,10 +249,10 @@ pub(crate) fn handle_navigate(
 
         // 5. Vector Semantic section (only embed when vector scopes are requested)
         if matches!(scope, "all" | "symbols" | "content")
-            && let Some(qv) = embed_query_for_project(proj_path, trimmed_query)
+            && let Some((model_id, qv)) = embed_query_with_model_for_project(proj_path, trimmed_query)
         {
             if (scope == "all" || scope == "symbols")
-                && let Ok(sym_vecs) = db.vector_search_symbols(&qv, 5, 0.65)
+                && let Ok(sym_vecs) = db.vector_search_symbols_for_model(&qv, 5, 0.50, Some(&model_id))
                 && !sym_vecs.is_empty()
             {
                 let lines: Vec<String> = sym_vecs
@@ -252,7 +268,7 @@ pub(crate) fn handle_navigate(
             }
 
             if (scope == "all" || scope == "content")
-                && let Ok(chunk_vecs) = db.vector_search_chunks(&qv, 5, 0.60)
+                && let Ok(chunk_vecs) = db.vector_search_chunks_for_model(&qv, 5, 0.45, Some(&model_id))
                 && !chunk_vecs.is_empty()
             {
                 let lines: Vec<String> = chunk_vecs

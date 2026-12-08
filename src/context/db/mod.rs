@@ -65,8 +65,7 @@ impl CodeGraphDb {
     }
 }
 
-pub fn sanitize_fts5_query(query: &str) -> String {
-    // Strip FTS5 operators and special chars: double quotes, asterisks, AND, OR, NOT, NEAR, etc.
+fn sanitize_fts5_tokens(query: &str) -> Vec<String> {
     let cleaned: String = query
         .chars()
         .map(|c| {
@@ -78,7 +77,7 @@ pub fn sanitize_fts5_query(query: &str) -> String {
         })
         .collect();
 
-    let tokens: Vec<&str> = cleaned
+    cleaned
         .split_whitespace()
         .filter(|t| {
             !t.eq_ignore_ascii_case("AND")
@@ -86,8 +85,13 @@ pub fn sanitize_fts5_query(query: &str) -> String {
                 && !t.eq_ignore_ascii_case("NOT")
                 && !t.eq_ignore_ascii_case("NEAR")
         })
-        .collect();
+        .map(str::to_string)
+        .collect()
+}
 
+pub fn sanitize_fts5_query(query: &str) -> String {
+    // Strip FTS5 operators and special chars: double quotes, asterisks, AND, OR, NOT, NEAR, etc.
+    let tokens = sanitize_fts5_tokens(query);
     if tokens.is_empty() {
         String::new()
     } else {
@@ -96,6 +100,38 @@ pub fn sanitize_fts5_query(query: &str) -> String {
             .map(|t| format!("\"{}\"", t))
             .collect::<Vec<_>>()
             .join(" ")
+    }
+}
+
+const FTS_STOP_WORDS: &[&str] = &[
+    "how", "to", "use", "what", "is", "the", "a", "an", "in", "for",
+    "of", "on", "with", "do", "does", "can", "should", "guide", "docs",
+    "test", "tests", "find", "search", "get", "check", "view", "run",
+];
+
+/// Builds a relaxed `OR`-joined FTS5 query from >= 2 non-stopword content tokens (capped at 8).
+pub fn sanitize_fts5_or_query(query: &str) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let mut selected = Vec::new();
+    for tok in sanitize_fts5_tokens(query) {
+        if tok.chars().count() < 2 {
+            continue;
+        }
+        let lower = tok.to_lowercase();
+        if FTS_STOP_WORDS.contains(&lower.as_str()) {
+            continue;
+        }
+        if seen.insert(lower) {
+            selected.push(format!("\"{}\"", tok));
+            if selected.len() >= 8 {
+                break;
+            }
+        }
+    }
+    if selected.len() < 2 {
+        String::new()
+    } else {
+        selected.join(" OR ")
     }
 }
 

@@ -94,10 +94,14 @@ pub(crate) fn handle_load(state: &mut ServerState, proj_path: &Path) -> String {
         Ok(mut loaded) => {
             let prev_cancel = state.cancellation.clone();
             let prev_roots = state.workspace_roots.clone();
+            let prev_progress_token = state.progress_token.clone();
+            let prev_progress_tx = state.progress_tx.clone();
             if loaded.workspace_roots.is_empty() {
                 loaded.workspace_roots = prev_roots;
             }
             loaded.cancellation = prev_cancel;
+            loaded.progress_token = prev_progress_token;
+            loaded.progress_tx = prev_progress_tx;
             *state = loaded;
             apply_zero_trust_reset(state, true);
             format!(
@@ -192,9 +196,13 @@ pub(crate) fn handle_clear(
     let prev_cancel = state.cancellation.clone();
     let prev_roots = state.workspace_roots.clone();
     let prev_client = state.agent_client_name.clone();
+    let prev_progress_token = state.progress_token.clone();
+    let prev_progress_tx = state.progress_tx.clone();
     let mut fresh = ServerState::with_client_name(prev_client);
     fresh.workspace_roots = prev_roots;
     fresh.cancellation = prev_cancel;
+    fresh.progress_token = prev_progress_token;
+    fresh.progress_tx = prev_progress_tx;
     *state = fresh;
 
     if clear_all {
@@ -252,10 +260,14 @@ pub(crate) fn handle_switch(
                 let prev_id = state.session_id.clone();
                 let prev_cancel = state.cancellation.clone();
                 let prev_roots = state.workspace_roots.clone();
+                let prev_progress_token = state.progress_token.clone();
+                let prev_progress_tx = state.progress_tx.clone();
                 if loaded.workspace_roots.is_empty() {
                     loaded.workspace_roots = prev_roots;
                 }
                 loaded.cancellation = prev_cancel;
+                loaded.progress_token = prev_progress_token;
+                loaded.progress_tx = prev_progress_tx;
                 *state = loaded;
 
                 format!(

@@ -93,7 +93,7 @@ Agent-Guidance/
 ├── tests/                   # Rust integration and JS frontend adversarial tests
 ├── src/                     # Rust source code
 │   ├── main.rs              # Binary entrypoint — CLI flags, auto-detect daemon/proxy
-│   ├── cli/                 # CLI subcommands (cleanup, setup-server, status/stats)
+│   ├── cli/                 # CLI subcommands (cleanup, setup-runtime, setup-server, status/stats)
 │   ├── client/              # Remote ML worker HTTP client & SQLite cache
 │   ├── config/              # TOML configuration store & hot-reload watcher
 │   ├── daemon/              # Detached singleton daemon (Named Pipe / Unix socket, 60s cooldown, tray)
@@ -104,7 +104,7 @@ Agent-Guidance/
 │   ├── mcp/                 # MCP protocol engine (router/, tools/, state/, snapshots, db/, config/)
 │   ├── ml/                  # Candle BERT / ONNX embeddings (no ndarray), cross-encoder, remote worker
 │   └── optimizer/           # Token compressor, AST skeletonizer & zoom slicer
-├── Cargo.toml               # Rust package metadata (v2.0.5)
+├── Cargo.toml               # Rust package metadata (v2.0.7)
 ├── AGENTS.md                # Agent execution protocol (Codex / universal)
 ├── CLAUDE.md                # Agent execution protocol (Claude Code)
 ├── GEMINI.md                # Agent execution protocol (Gemini / Antigravity)
@@ -118,7 +118,7 @@ Agent-Guidance/
 | Module | Path | Role |
 |---|---|---|
 | Entrypoint | `src/main.rs` | CLI flags (`--setup`, `--upgrade`, `--cleanup`, `--dashboard`, `--server`, `--uninstall`), daemon/proxy dispatch |
-| CLI & Server Setup | `src/cli/` | `--cleanup --retention-days`, `--setup-server` (`AGENT_GUIDANCE_API_KEY` templates), `--set-server`, `--stats` |
+| CLI & Server Setup | `src/cli/` | `--cleanup --retention-days`, `--setup-runtime`, `--setup-server` (`AGENT_GUIDANCE_API_KEY` templates), `--set-server`, `--stats` |
 | Daemon & Tray | `src/daemon/` | Named Pipe / Unix socket lifecycle, 26-IDE process detector, 60s `Instant`-based idle cooldown, cross-platform tray |
 | MCP Router | `src/mcp/router/` | JSON-RPC dispatcher, tool schemas (`tools.rs`), resource router (`resources.rs`), initialize handshake |
 | MCP Tools | `src/mcp/tools/` | 6 tool dispatchers (`task_pipeline`, `select_skills`, `guidance`, `project_context`, `workflow_gate`, `session_continuity`) |

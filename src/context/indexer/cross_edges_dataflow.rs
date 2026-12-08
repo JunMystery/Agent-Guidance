@@ -26,7 +26,7 @@ pub fn resolve_dataflow_edges(
             Err(_) => continue,
         };
         let lang = AstLanguage::from_path(rel_path);
-        if lang.is_tier1() {
+        if lang.supports_dataflow() {
             if let Some(tree) = AstEngine::parse(&content, lang) {
                 let df_data = extract_dataflow(tree.root_node(), content.as_bytes(), lang);
                 for (func_name, params, call_args) in df_data {

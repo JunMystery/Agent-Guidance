@@ -112,6 +112,16 @@ pub fn lookup_passage_vectors(skills: &[SkillItem]) -> Option<Arc<Vec<Vec<f32>>>
     lookup_passage_vectors_in(cache, skills)
 }
 
+fn precomputed_vec_for_embedded<'a>(
+    precomputed_map: Option<&'a HashMap<String, Vec<f32>>>,
+    skill: &SkillItem,
+) -> Option<&'a Vec<f32>> {
+    if !matches!(skill.source, SkillSource::Embedded) {
+        return None;
+    }
+    precomputed_map.and_then(|m| lookup_precomputed_vector(m, skill))
+}
+
 pub fn lookup_cached_skill_vectors_by_name(skills: &[SkillItem]) -> HashMap<String, Vec<f32>> {
     if skills.is_empty() {
         return HashMap::new();
@@ -123,12 +133,15 @@ pub fn lookup_cached_skill_vectors_by_name(skills: &[SkillItem]) -> HashMap<Stri
             .map(|(skill, vec)| (skill.name.clone(), vec.clone()))
             .collect();
     }
+    if try_cached_model().is_some_and(|m| m.model_id() != super::model::DEFAULT_EMBEDDING_MODEL_ID) {
+        return HashMap::new();
+    }
     let Some((_, precomputed_map)) = load_precomputed_map() else {
         return HashMap::new();
     };
     let mut found = HashMap::with_capacity(skills.len());
     for skill in skills {
-        if let Some(vec) = precomputed_map.get(&skill.name.to_lowercase()) {
+        if let Some(vec) = precomputed_vec_for_embedded(Some(&precomputed_map), skill) {
             found.insert(skill.name.clone(), vec.clone());
         }
     }
@@ -178,8 +191,23 @@ pub fn warmup_cache() {
         })
         .collect();
 
+    let custom_onnx_env = std::env::var("AGENT_GUIDANCE_ONNX_PATH")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty());
+    let uses_default_model = if custom_onnx_env {
+        cached_model()
+            .map(|m| m.model_id() == super::model::DEFAULT_EMBEDDING_MODEL_ID)
+            .unwrap_or(true)
+    } else {
+        try_cached_model()
+            .map(|m| m.model_id() == super::model::DEFAULT_EMBEDDING_MODEL_ID)
+            .unwrap_or(true)
+    };
+
     // 1. Precomputed cache (embedded in binary) — instant, no model needed
-    if let Some(cached) = load_precomputed_cache(&candidates) {
+    if uses_default_model
+        && let Some(cached) = load_precomputed_cache(&candidates)
+    {
         store_passage_cache(cached, &candidates);
         mark_warmup_complete();
         info!(
@@ -191,7 +219,9 @@ pub fn warmup_cache() {
     }
 
     // 2. On-disk cache (~/.agent-guidance/vectors.bin)
-    if let Some(cached) = load_passage_cache(&candidates) {
+    if uses_default_model
+        && let Some(cached) = load_passage_cache(&candidates)
+    {
         store_passage_cache(cached, &candidates);
         mark_warmup_complete();
         info!(
@@ -207,7 +237,11 @@ pub fn warmup_cache() {
         "Computing passage embeddings for {} skills...",
         candidates.len()
     );
-    let precomputed_map = load_precomputed_map().map(|(_, m)| m);
+    let precomputed_map = if uses_default_model {
+        load_precomputed_map().map(|(_, m)| m)
+    } else {
+        None
+    };
     let missing_indices: Vec<usize> = candidates
         .iter()
         .enumerate()
@@ -248,7 +282,9 @@ pub fn warmup_cache() {
 
     let vecs: Vec<Vec<f32>> = slots.into_iter().flatten().collect();
     if vecs.len() == candidates.len() {
-        save_passage_cache(&vecs, &candidates);
+        if uses_default_model {
+            save_passage_cache(&vecs, &candidates);
+        }
         store_passage_cache(vecs, &candidates);
         mark_warmup_complete();
         info!(
@@ -328,24 +364,28 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
         return vectors;
     }
 
-    if let Some(cached) = load_precomputed_cache(candidates) {
-        return store_passage_cache_into(cache, gpu_slot, cached, candidates, true);
+    let uses_default_model = model.model_id() == super::model::DEFAULT_EMBEDDING_MODEL_ID;
+    if uses_default_model {
+        if let Some(cached) = load_precomputed_cache(candidates) {
+            return store_passage_cache_into(cache, gpu_slot, cached, candidates, true);
+        }
+
+        if let Some(cached) = load_passage_cache(candidates) {
+            return store_passage_cache_into(cache, gpu_slot, cached, candidates, true);
+        }
     }
 
-    if let Some(cached) = load_passage_cache(candidates) {
-        return store_passage_cache_into(cache, gpu_slot, cached, candidates, true);
-    }
-
-    // Reuse precomputed vectors for known skills and embed only missing skills synchronously if <= 64
-    let precomputed_map = load_precomputed_map().map(|(_, m)| m);
+    // Reuse precomputed vectors only for unmodified embedded skills under the default model
+    let precomputed_map = if uses_default_model {
+        load_precomputed_map().map(|(_, m)| m)
+    } else {
+        None
+    };
     let missing_indices: Vec<usize> = candidates
         .iter()
         .enumerate()
         .filter_map(|(idx, cand)| {
-            let found = precomputed_map
-                .as_ref()
-                .and_then(|m| m.get(&cand.name.to_lowercase()))
-                .is_some();
+            let found = precomputed_vec_for_embedded(precomputed_map.as_ref(), cand).is_some();
             if found { None } else { Some(idx) }
         })
         .collect();
@@ -362,17 +402,23 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
                 .spawn(move || {
                     let _guard = BgEmbedGuard;
                     if let Ok(model_guard) = cached_model() {
-                        let pre_map = load_precomputed_map().map(|(_, m)| m);
+                        let bg_uses_default =
+                            model_guard.model_id() == super::model::DEFAULT_EMBEDDING_MODEL_ID;
+                        let pre_map = if bg_uses_default {
+                            load_precomputed_map().map(|(_, m)| m)
+                        } else {
+                            None
+                        };
                         let mut vecs = Vec::with_capacity(cand_owned.len());
                         for cand in &cand_owned {
-                            if let Some(v) = pre_map.as_ref().and_then(|m| m.get(&cand.name.to_lowercase())) {
+                            if let Some(v) = precomputed_vec_for_embedded(pre_map.as_ref(), cand) {
                                 vecs.push(v.clone());
                             } else if let Ok(v) = model_guard.embed_text(&cand.to_search_passage(), Some("passage")) {
                                 vecs.push(v);
                             }
                         }
                         if vecs.len() == cand_owned.len() {
-                            if cand_owned.len() >= MIN_GPU_MATRIX_SKILLS {
+                            if bg_uses_default && cand_owned.len() >= MIN_GPU_MATRIX_SKILLS {
                                 save_passage_cache(&vecs, &cand_owned);
                             }
                             store_passage_cache(vecs, &cand_owned);
@@ -403,11 +449,7 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
     });
     let mut vecs: Vec<Option<Vec<f32>>> = candidates
         .iter()
-        .map(|cand| {
-            precomputed_map
-                .as_ref()
-                .and_then(|m| m.get(&cand.name.to_lowercase()).cloned())
-        })
+        .map(|cand| precomputed_vec_for_embedded(precomputed_map.as_ref(), cand).cloned())
         .collect();
     for (idx, maybe_vec) in missing_vecs {
         vecs[idx] = maybe_vec;
@@ -416,9 +458,50 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
     if vecs.len() != candidates.len() {
         return Arc::new(Vec::new());
     }
-    if candidates.len() >= MIN_GPU_MATRIX_SKILLS {
+    if uses_default_model && candidates.len() >= MIN_GPU_MATRIX_SKILLS {
         save_passage_cache(&vecs, candidates);
     }
     store_passage_cache_into(cache, gpu_slot, vecs, candidates, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_lookup_cached_skill_vectors_ignores_modified_workspace_override() {
+        let embedded_path = list_embedded_skills()
+            .into_iter()
+            .next()
+            .expect("embedded skills must exist");
+        let name = embedded_path
+            .split('/')
+            .next()
+            .unwrap_or(&embedded_path)
+            .to_string();
+
+        let workspace_override = SkillItem {
+            name: name.clone(),
+            relative_path: embedded_path.clone(),
+            source: SkillSource::LocalWorkspace("override".to_string()),
+            content: "# Modified override".to_string(),
+        };
+        assert!(
+            lookup_cached_skill_vectors_by_name(&[workspace_override]).is_empty(),
+            "LocalWorkspace skill must not reuse stale embedded vector"
+        );
+
+        let embedded = SkillItem {
+            name: name.clone(),
+            relative_path: embedded_path.clone(),
+            source: SkillSource::Embedded,
+            content: get_embedded_skill(&embedded_path).unwrap_or_default(),
+        };
+        let found = lookup_cached_skill_vectors_by_name(&[embedded]);
+        assert!(
+            found.contains_key(&name),
+            "Unmodified embedded skill should resolve from precomputed vectors"
+        );
+    }
 }
 

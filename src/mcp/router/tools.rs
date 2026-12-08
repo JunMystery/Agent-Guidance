@@ -3,9 +3,27 @@ use serde_json::{Value, json};
 pub fn get_tools_list() -> Value {
     json!({
         "tools": [
-            {
+            tool_task_pipeline(),
+            tool_select_skills(),
+            tool_guidance(),
+            tool_project_context(),
+            tool_workflow_gate(),
+            tool_session_continuity(),
+        ]
+    })
+}
+
+fn tool_task_pipeline() -> Value {
+    json!({
                 "name": "task_pipeline",
                 "description": "CALL FIRST before any coding task. Initializes workspace context, resets phase state, detects architecture, and checks modularity blueprint in ONE call. You MUST pass project_path and phase.",
+                "annotations": {
+                    "title": "Initialize Task Pipeline",
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "idempotentHint": false,
+                    "openWorldHint": false
+                },
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -17,10 +35,20 @@ pub fn get_tools_list() -> Value {
                     },
                     "required": ["task", "project_path", "phase"]
                 }
-            },
-            {
+    })
+}
+
+fn tool_select_skills() -> Value {
+    json!({
                 "name": "select_skills",
                 "description": "Confirm which proposed or catalog skills to load into the active conversation context. Returns compressed SKILL.md contents inline. Pass skill names (e.g. ['android-clean-architecture']), or pass an empty array [] to skip all.",
+                "annotations": {
+                    "title": "Load Selected Skills",
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "idempotentHint": true,
+                    "openWorldHint": false
+                },
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -52,10 +80,20 @@ pub fn get_tools_list() -> Value {
                     },
                     "required": ["skills"]
                 }
-            },
-            {
+    })
+}
+
+fn tool_guidance() -> Value {
+    json!({
                 "name": "guidance",
                 "description": "Standards catalog, 2-stage vector search across embedded and workspace skills, pre-code architecture blueprints, and empirical verification contracts.",
+                "annotations": {
+                    "title": "Standards & Skill Guidance",
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "idempotentHint": true,
+                    "openWorldHint": false
+                },
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -74,10 +112,20 @@ pub fn get_tools_list() -> Value {
                     },
                     "required": ["operation"]
                 }
-            },
-            {
+    })
+}
+
+fn tool_project_context() -> Value {
+    json!({
                 "name": "project_context",
                 "description": "MANDATORY code reader & GraphRAG engine for large repositories (5k-50k LOC). Combines lexical index, symbol index, and call graph. Replaces full-file dumps with function-aware bounded reads (default 400L whole-file / up to 800L per symbol, configurable via .agent-guidance.toml) and AST skeletons.",
+                "annotations": {
+                    "title": "Codebase Context & GraphRAG",
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "idempotentHint": false,
+                    "openWorldHint": false
+                },
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -140,10 +188,20 @@ pub fn get_tools_list() -> Value {
                     },
                     "required": ["operation", "project_path"]
                 }
-            },
-            {
+    })
+}
+
+fn tool_workflow_gate() -> Value {
+    json!({
                 "name": "workflow_gate",
                 "description": "Manage active workflow stage ('check', 'status', 'set_stage', 'set_architecture', 'advance', 'approve_plan', 'pass_verification'), authorize code edit permissions with diff impact guard ('authorize_edit'), or restore snapshots ('rollback').",
+                "annotations": {
+                    "title": "Workflow & Edit Safety Gate",
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "idempotentHint": false,
+                    "openWorldHint": false
+                },
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -163,10 +221,20 @@ pub fn get_tools_list() -> Value {
                     },
                     "required": ["action"]
                 }
-            },
-            {
+    })
+}
+
+fn tool_session_continuity() -> Value {
+    json!({
                 "name": "session_continuity",
                 "description": "Persist, restore, or clear task session states, switch sessions, generate session modification diffs, record project learnings into .agent-context/learnings.md, or generate cross-agent handoff summaries.",
+                "annotations": {
+                    "title": "Session Continuity & Snapshots",
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "idempotentHint": false,
+                    "openWorldHint": false
+                },
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -211,7 +279,5 @@ pub fn get_tools_list() -> Value {
                     },
                     "required": ["operation"]
                 }
-            }
-        ]
     })
 }

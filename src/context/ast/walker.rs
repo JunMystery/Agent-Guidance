@@ -2,6 +2,7 @@
 
 use tree_sitter::Node;
 use super::types::{AstCall, AstLanguage, AstSymbol};
+use super::walker_clike::{clike_caller_name, extract_clike_call, match_clike_symbol_node};
 
 /// Extracts all top-level and nested symbols from an AST root.
 pub fn extract_symbols(root: Node, source: &[u8], lang: AstLanguage) -> Vec<AstSymbol> {
@@ -155,6 +156,9 @@ fn match_symbol_node<'a>(
             }
             _ => None,
         },
+        AstLanguage::Java | AstLanguage::C | AstLanguage::Cpp | AstLanguage::CSharp => {
+            match_clike_symbol_node(node, source, lang)
+        }
         _ => None,
     }
 }
@@ -170,19 +174,38 @@ fn collect_calls(
     let caller = match k {
         "function_item" | "function_definition" | "function_declaration"
         | "method_definition" | "method_declaration" => {
-            node.child_by_field_name("name").map(|n| node_text(&n, source))
+            if matches!(lang, AstLanguage::Java | AstLanguage::C | AstLanguage::Cpp | AstLanguage::CSharp) {
+                clike_caller_name(node, source, lang)
+            } else {
+                node.child_by_field_name("name").map(|n| node_text(&n, source))
+            }
         }
-        _ => None,
+        _ => clike_caller_name(node, source, lang),
     };
     let active_caller = caller.or(current_caller);
 
-    let is_call = match lang {
-        AstLanguage::Python => k == "call",
-        _ => k == "call_expression",
-    };
+    if let Some((callee_name, receiver, namespace)) = extract_clike_call(node, source, lang) {
+        if !callee_name.is_empty() {
+            calls.push(AstCall {
+                caller_name: active_caller.map(|s| s.to_string()),
+                callee_name,
+                line: node.start_position().row + 1,
+                receiver,
+                namespace,
+            });
+        }
+    } else {
+        let is_call = match lang {
+            AstLanguage::Python => k == "call",
+            AstLanguage::Rust | AstLanguage::TypeScript | AstLanguage::Tsx | AstLanguage::JavaScript | AstLanguage::Go => {
+                k == "call_expression"
+            }
+            _ => false,
+        };
 
-    if is_call {
-        if let Some(func_node) = node.child_by_field_name("function") {
+        if is_call
+            && let Some(func_node) = node.child_by_field_name("function")
+        {
             let (callee_name, receiver, namespace) = extract_callee_details(func_node, source);
             if !callee_name.is_empty() {
                 calls.push(AstCall {
@@ -216,11 +239,11 @@ fn extract_callee_details(func_node: Node, source: &[u8]) -> (String, Option<Str
         let rec = func_node.child_by_field_name("object").map(|o| node_text(&o, source).to_string());
         return (node_text(&prop, source).to_string(), rec, None);
     }
-    if func_node.kind() == "scoped_identifier" {
-        if let Some(name_node) = func_node.child_by_field_name("name") {
-            let path_node = func_node.child_by_field_name("path").map(|p| node_text(&p, source).to_string());
-            return (node_text(&name_node, source).to_string(), path_node.clone(), path_node);
-        }
+    if func_node.kind() == "scoped_identifier"
+        && let Some(name_node) = func_node.child_by_field_name("name")
+    {
+        let path_node = func_node.child_by_field_name("path").map(|p| node_text(&p, source).to_string());
+        return (node_text(&name_node, source).to_string(), path_node.clone(), path_node);
     }
     (node_text(&func_node, source).to_string(), None, None)
 }

@@ -3,7 +3,7 @@ use rusqlite::params;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::CodeGraphDb;
-use super::sanitize_fts5_query;
+use super::{sanitize_fts5_or_query, sanitize_fts5_query};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AliasResult {
@@ -16,12 +16,11 @@ pub struct AliasResult {
 
 
 impl CodeGraphDb {
-    pub fn search_symbols(
+    fn search_symbols_with_fts(
         &self,
-        query: &str,
+        safe_query: &str,
         limit: usize,
     ) -> Result<Vec<(String, String, usize)>> {
-        let safe_query = sanitize_fts5_query(query);
         if safe_query.is_empty() {
             return Ok(Vec::new());
         }
@@ -48,6 +47,24 @@ impl CodeGraphDb {
             results.push(r?);
         }
         Ok(results)
+    }
+
+    pub fn search_symbols(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, String, usize)>> {
+        let safe_query = sanitize_fts5_query(query);
+        self.search_symbols_with_fts(&safe_query, limit)
+    }
+
+    pub fn search_symbols_relaxed(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, String, usize)>> {
+        let safe_query = sanitize_fts5_or_query(query);
+        self.search_symbols_with_fts(&safe_query, limit)
     }
 
     // --- Plan 01: Alias Learning Methods ---

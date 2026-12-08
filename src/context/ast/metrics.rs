@@ -144,6 +144,7 @@ pub fn is_test_file_path(rel_path: &str) -> bool {
         .unwrap_or("");
     lower.starts_with("tests/")
         || lower.contains("/tests/")
+        || lower.contains("/src/test/")
         || lower.contains("/__tests__/")
         || lower.ends_with("_test.rs")
         || lower.ends_with("_tests.rs")
@@ -155,6 +156,13 @@ pub fn is_test_file_path(rel_path: &str) -> bool {
         || lower.ends_with(".spec.js")
         || lower.ends_with("_test.go")
         || lower.ends_with("_test.py")
+        || lower.ends_with("_test.c")
+        || lower.ends_with("_test.cc")
+        || lower.ends_with("_test.cpp")
+        || file_name.ends_with("test.java")
+        || file_name.ends_with("tests.java")
+        || file_name.ends_with("test.cs")
+        || file_name.ends_with("tests.cs")
         || (file_name.starts_with("test_") && file_name.ends_with(".py"))
 }
 

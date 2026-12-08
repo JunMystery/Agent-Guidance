@@ -37,6 +37,10 @@ const KNOWN_IDE_COMMANDS: &[&str] = &[
     "run_workflow",
     "conversations",
     "swarm_monitor",
+    "boost",
+    "teamwork",
+    "browser",
+    "ponytail",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

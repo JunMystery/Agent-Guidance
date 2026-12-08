@@ -69,12 +69,14 @@ fn run_embed_batch(
     if let Some(p) = proj_path
         && let Some(code_model) = try_code_embedding_model(p)
     {
+        let _permit = crate::ml::bg_embed_queue().acquire();
         let vectors = code_model.embed_batch(texts, Some("passage"), b_size)?;
         return Ok(Some((code_model.model_id().to_string(), vectors)));
     }
     let Some(model_guard) = crate::ml::embeddings::try_cached_model() else {
         return Ok(None);
     };
+    let _permit = crate::ml::bg_embed_queue().acquire();
     let vectors = model_guard.embed_batch(texts, Some("passage"), b_size)?;
     Ok(Some((model_guard.model_id().to_string(), vectors)))
 }

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
+use crate::catalog::language_detector::contains_word;
 use crate::catalog::store::SkillItem;
 use super::cache::{embed_skills_cache, GPU_SKILL_MATRIX};
 use super::precomputed::catalog_fingerprint;
@@ -8,6 +9,21 @@ pub struct HybridVectorSearchResult {
     pub hits: Vec<(f32, SkillItem)>,
     pub query_vec: Option<Vec<f32>>,
     pub candidate_vectors: HashMap<String, Vec<f32>>,
+}
+
+#[inline]
+fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if needle_lower.is_ascii() {
+        let nb = needle_lower.as_bytes();
+        return haystack
+            .as_bytes()
+            .windows(nb.len())
+            .any(|w| w.eq_ignore_ascii_case(nb));
+    }
+    haystack.to_lowercase().contains(needle_lower)
 }
 
 pub fn hybrid_vector_search(
@@ -34,7 +50,11 @@ pub fn hybrid_vector_search_with_context(
     crate::mcp::db::log_embed_query(query);
 
     let q_lower = query.to_lowercase();
-    let words: Vec<&str> = q_lower.split_whitespace().collect();
+    let clean_words: Vec<&str> = q_lower
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'))
+        .filter(|w| w.len() >= 3 && !crate::ml::is_generic_skill_stopword(w))
+        .collect();
 
     let model_res = super::cache::try_cached_model().ok_or_else(|| "Model warming up in background".to_string());
     let (q_vec, c_vecs) = match &model_res {
@@ -83,36 +103,41 @@ pub fn hybrid_vector_search_with_context(
                     }
                 };
 
-                let mut score = base_score;
-                let name_lower = cand.name.to_lowercase();
+                let mut exact_name_boost = 0.0f32;
+                let mut lexical_boost = 0.0f32;
                 let doc = cand.get_semantic_doc();
-                let intent_lower = doc.intent.to_lowercase();
-                let actions_lower: String = doc.action_triggers.join(" ").to_lowercase();
+                let sf = doc.search_fields();
 
-                if name_lower == q_lower {
-                    score += 0.5;
-                } else if name_lower.contains(&q_lower) {
-                    score += 0.3;
-                } else if !intent_lower.is_empty() && intent_lower.contains(&q_lower) {
-                    score += 0.25;
+                if sf.name_lower == q_lower {
+                    exact_name_boost = 0.35;
+                } else if contains_word(&sf.name_lower, &q_lower)
+                    || (q_lower.len() >= 5 && sf.name_lower.contains(&q_lower))
+                {
+                    exact_name_boost = 0.25;
+                } else if !sf.intent_lower.is_empty() && sf.intent_lower.contains(&q_lower) {
+                    lexical_boost += 0.20;
                 }
 
-                for w in &words {
-                    let clean_w = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
-                    if crate::ml::is_generic_skill_stopword(clean_w) || clean_w.len() < 3 {
-                        continue;
+                for clean_w in &clean_words {
+                    let match_field = |field: &str| -> bool {
+                        if clean_w.len() < 5 {
+                            contains_word(field, clean_w)
+                        } else {
+                            field.contains(clean_w)
+                        }
+                    };
+                    if match_field(&sf.name_lower) {
+                        lexical_boost += 0.08;
                     }
-                    if name_lower.contains(clean_w) {
-                        score += 0.1;
+                    if match_field(&sf.actions_lower) {
+                        lexical_boost += 0.10;
                     }
-                    if actions_lower.contains(clean_w) {
-                        score += 0.12;
-                    }
-                    if intent_lower.contains(clean_w) {
-                        score += 0.08;
+                    if match_field(&sf.intent_lower) {
+                        lexical_boost += 0.06;
                     }
                 }
 
+                let score = base_score + exact_name_boost + lexical_boost.min(0.25);
                 scored.push((score, i));
             }
 
@@ -135,63 +160,52 @@ pub fn hybrid_vector_search_with_context(
     }
 
     for (i, cand) in candidates.iter().enumerate() {
-        let name_lower = cand.name.to_lowercase();
         let doc = cand.get_semantic_doc();
-        let intent_lower = doc.intent.to_lowercase();
-        let desc_lower = doc.description.to_lowercase();
-        let triggers_lower: String = doc.triggers.join(" ").to_lowercase();
-        let actions_lower: String = doc.action_triggers.join(" ").to_lowercase();
-        let keywords_lower: String = doc.keywords.join(" ").to_lowercase();
-        let rules_lower: String = doc.micro_rules.join(" ").to_lowercase();
-        let content_lower = cand.content.to_lowercase();
+        let sf = doc.search_fields();
         let mut score = 0.0f32;
 
-        if name_lower == q_lower {
+        if sf.name_lower == q_lower {
             score += 1.0;
-        } else if name_lower.contains(&q_lower) && q_lower.len() >= 3 {
+        } else if sf.name_lower.contains(&q_lower) && q_lower.len() >= 3 {
             score += 0.7;
         }
 
-        if !intent_lower.is_empty() && intent_lower.contains(&q_lower) {
+        if !sf.intent_lower.is_empty() && sf.intent_lower.contains(&q_lower) {
             score += 0.6;
         }
-        if !actions_lower.is_empty() && actions_lower.contains(&q_lower) {
+        if !sf.actions_lower.is_empty() && sf.actions_lower.contains(&q_lower) {
             score += 0.6;
         }
-        if !triggers_lower.is_empty() && triggers_lower.contains(&q_lower) {
+        if !sf.triggers_lower.is_empty() && sf.triggers_lower.contains(&q_lower) {
             score += 0.5;
         }
-        if !desc_lower.is_empty() && desc_lower.contains(&q_lower) {
+        if !sf.description_lower.is_empty() && sf.description_lower.contains(&q_lower) {
             score += 0.4;
         }
 
-        for w in &words {
-            let clean_w = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
-            if crate::ml::is_generic_skill_stopword(clean_w) || clean_w.len() < 3 {
-                continue;
-            }
-            if name_lower.contains(clean_w) {
+        for clean_w in &clean_words {
+            if sf.name_lower.contains(clean_w) {
                 score += 0.4;
             }
-            if actions_lower.contains(clean_w) {
+            if sf.actions_lower.contains(clean_w) {
                 score += 0.35;
             }
-            if intent_lower.contains(clean_w) {
+            if sf.intent_lower.contains(clean_w) {
                 score += 0.25;
             }
-            if triggers_lower.contains(clean_w) {
+            if sf.triggers_lower.contains(clean_w) {
                 score += 0.25;
             }
-            if rules_lower.contains(clean_w) {
+            if sf.rules_lower.contains(clean_w) {
                 score += 0.2;
             }
-            if desc_lower.contains(clean_w) {
+            if sf.description_lower.contains(clean_w) {
                 score += 0.15;
             }
-            if keywords_lower.contains(clean_w) {
+            if sf.keywords_lower.contains(clean_w) {
                 score += 0.2;
             }
-            if content_lower.contains(clean_w) {
+            if contains_ignore_case(&cand.content, clean_w) {
                 score += 0.05;
             }
         }

@@ -79,6 +79,34 @@ impl CodeGraphDb {
         Ok(())
     }
 
+    pub fn delete_file_or_dir_prefix(&self, file_or_dir_path: &str) -> Result<usize> {
+        let mut removed = 0usize;
+        let clean = file_or_dir_path.trim().trim_end_matches('/');
+        if clean.is_empty() {
+            return Ok(0);
+        }
+        let exact_changes = {
+            let _ = self.clear_file_data(clean);
+            self.conn.execute("DELETE FROM files WHERE path = ?", params![clean])?
+        };
+        removed += exact_changes;
+
+        let dir_prefix = format!("{}/%", escape_like_literal(clean));
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")?;
+        let child_paths: Vec<String> = stmt
+            .query_map(params![dir_prefix], |r| r.get(0))?
+            .filter_map(|r| r.ok())
+            .collect();
+        for child in child_paths {
+            if self.delete_file(&child).is_ok() {
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
     pub fn prune_orphaned_files(&self, project_path: &std::path::Path) -> Result<usize> {
         let mut stmt = self.conn.prepare("SELECT path FROM files")?;
         let recorded_paths: Vec<String> = stmt
@@ -178,12 +206,11 @@ impl CodeGraphDb {
         Ok(self.conn.last_insert_rowid())
     }
 
-    pub fn search_content_fts(
+    fn search_content_with_fts(
         &self,
-        query: &str,
+        safe_query: &str,
         limit: usize,
     ) -> Result<Vec<(String, usize, usize, String)>> {
-        let safe_query = sanitize_fts5_query(query);
         if safe_query.is_empty() {
             return Ok(Vec::new());
         }
@@ -211,6 +238,24 @@ impl CodeGraphDb {
             results.push(r?);
         }
         Ok(results)
+    }
+
+    pub fn search_content_fts(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, usize, usize, String)>> {
+        let safe_query = sanitize_fts5_query(query);
+        self.search_content_with_fts(&safe_query, limit)
+    }
+
+    pub fn search_content_fts_relaxed(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, usize, usize, String)>> {
+        let safe_query = super::sanitize_fts5_or_query(query);
+        self.search_content_with_fts(&safe_query, limit)
     }
 
     pub fn search_related_symbols(&self, symbol_name: &str) -> Result<Vec<(String, String, String)>> {
@@ -391,6 +436,26 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM data_flow_edges", [], |r| r.get(0))
             .unwrap();
         assert_eq!(remaining, 1);
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_delete_file_or_dir_prefix_purges_nested_without_sibling_collision() {
+        let dir = temp_db_path("dir_prefix_delete");
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = CodeGraphDb::open(&dir.join("graph.db")).unwrap();
+
+        db.upsert_file("src/feature/a.rs", "h1", 10, 1).unwrap();
+        db.upsert_file("src/feature/sub/b.rs", "h2", 10, 1).unwrap();
+        db.upsert_file("src/feature_other/c.rs", "h3", 10, 1).unwrap();
+
+        let removed = db.delete_file_or_dir_prefix("src/feature").unwrap();
+        assert_eq!(removed, 2);
+        assert!(db.get_file_metadata("src/feature/a.rs").unwrap().is_none());
+        assert!(db.get_file_metadata("src/feature/sub/b.rs").unwrap().is_none());
+        assert!(db.get_file_metadata("src/feature_other/c.rs").unwrap().is_some());
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);

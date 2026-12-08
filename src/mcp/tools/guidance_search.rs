@@ -89,6 +89,10 @@ pub(crate) fn handle_search(
         query.trim()
     } else if !task_arg.trim().is_empty() {
         task_arg.trim()
+    } else if !workflow_arg.trim().is_empty() {
+        workflow_arg.trim()
+    } else if !tech_stack_arg.trim().is_empty() {
+        tech_stack_arg.trim()
     } else if let Some(active) = &state.active_task {
         active.as_str()
     } else if let Some(intent) = &state.user_intent_summary {

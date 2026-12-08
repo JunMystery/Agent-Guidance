@@ -117,6 +117,36 @@ impl AstLanguage {
                 | AstLanguage::JavaScript
                 | AstLanguage::Python
                 | AstLanguage::Go
+                | AstLanguage::Java
+                | AstLanguage::C
+                | AstLanguage::Cpp
+                | AstLanguage::CSharp
+        )
+    }
+
+    /// Returns true if trait/interface dispatch extraction supports this language.
+    pub fn supports_trait_dispatch(&self) -> bool {
+        matches!(
+            self,
+            AstLanguage::Rust
+                | AstLanguage::TypeScript
+                | AstLanguage::Tsx
+                | AstLanguage::JavaScript
+                | AstLanguage::Python
+                | AstLanguage::Go
+        )
+    }
+
+    /// Returns true if intra-procedural data-flow extraction supports this language.
+    pub fn supports_dataflow(&self) -> bool {
+        matches!(
+            self,
+            AstLanguage::Rust
+                | AstLanguage::TypeScript
+                | AstLanguage::Tsx
+                | AstLanguage::JavaScript
+                | AstLanguage::Python
+                | AstLanguage::Go
         )
     }
 
@@ -125,10 +155,6 @@ impl AstLanguage {
         matches!(
             self,
             AstLanguage::Kotlin
-                | AstLanguage::Java
-                | AstLanguage::C
-                | AstLanguage::Cpp
-                | AstLanguage::CSharp
                 | AstLanguage::Swift
                 | AstLanguage::Php
                 | AstLanguage::Ruby

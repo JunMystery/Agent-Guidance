@@ -40,7 +40,7 @@ def read_cargo_version(cargo_path):
 def set_cargo_version(cargo_path, new_version):
     content = cargo_path.read_text(encoding="utf-8")
     updated = re.sub(r'^(version\s*=\s*")[^"]+(")', f'\\g<1>{new_version}\\g<2>', content, count=1, flags=re.MULTILINE)
-    cargo_path.write_text(updated, encoding="utf-8")
+    cargo_path.write_text(updated, encoding="utf-8", newline="\n")
     print(f"  [OK] Updated Cargo.toml to version {new_version}")
 
 def replace_in_file(path, pattern, replacement):
@@ -50,7 +50,7 @@ def replace_in_file(path, pattern, replacement):
     content = path.read_text(encoding="utf-8")
     updated, count = re.subn(pattern, replacement, content)
     if count > 0:
-        path.write_text(updated, encoding="utf-8")
+        path.write_text(updated, encoding="utf-8", newline="\n")
         print(f"  [OK] Updated {path.relative_to(get_project_root())} ({count} replacements)")
     else:
         print(f"  [INFO] No matches found in {path.relative_to(get_project_root())}")
@@ -138,11 +138,21 @@ def main():
         f'releases/download/{v_version}/'
     )
 
-    # 7. README.md badge
+    # 7. README.md badge, release tag link, and comparison table header
     replace_in_file(
         root / "README.md",
         r'badge/Version-v[0-9\.]+-blue\.svg',
         f'badge/Version-{v_version}-blue.svg'
+    )
+    replace_in_file(
+        root / "README.md",
+        r'releases/tag/v[0-9\.]+',
+        f'releases/tag/{v_version}'
+    )
+    replace_in_file(
+        root / "README.md",
+        r'With Agent Guidance \(v[0-9\.]+\)',
+        f'With Agent Guidance ({v_version})'
     )
 
     # 8. Cargo.lock

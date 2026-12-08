@@ -51,6 +51,11 @@ pub fn ml_queue() -> &'static SyncMlQueue {
     QUEUE.get_or_init(|| SyncMlQueue::new(2))
 }
 
+pub fn bg_embed_queue() -> &'static SyncMlQueue {
+    static BG_QUEUE: OnceLock<SyncMlQueue> = OnceLock::new();
+    BG_QUEUE.get_or_init(|| SyncMlQueue::new(1))
+}
+
 pub fn inference_pool() -> &'static ThreadPool {
     static POOL: OnceLock<ThreadPool> = OnceLock::new();
     POOL.get_or_init(|| {
@@ -72,6 +77,15 @@ pub fn download_models() -> anyhow::Result<()> {
         .unwrap_or(false);
     let fetch_safetensors = !ort_ready || want_fp32;
 
+    let mut failures: Vec<String> = Vec::new();
+    let mut fetch_required = |repo_api: &hf_hub::api::sync::ApiRepo, label: &str, file: &str| {
+        if let Err(e) = repo_api.get(file) {
+            let msg = format!("{} ({}): {}", label, file, e);
+            eprintln!("  [FAIL] {}", msg);
+            failures.push(msg);
+        }
+    };
+
     println!(
         "  Downloading embedding model ({} Int8 ONNX, ~34MB)...",
         embeddings::model::DEFAULT_EMBEDDING_HF_REPO
@@ -80,12 +94,16 @@ pub fn download_models() -> anyhow::Result<()> {
         embeddings::model::DEFAULT_EMBEDDING_HF_REPO.into(),
         RepoType::Model,
     ));
-    let _ = emb.get("config.json");
-    let _ = emb.get("tokenizer.json");
-    let _ = emb.get(embeddings::model::DEFAULT_EMBEDDING_ONNX_FILE);
+    fetch_required(&emb, embeddings::model::DEFAULT_EMBEDDING_HF_REPO, "config.json");
+    fetch_required(&emb, embeddings::model::DEFAULT_EMBEDDING_HF_REPO, "tokenizer.json");
+    fetch_required(
+        &emb,
+        embeddings::model::DEFAULT_EMBEDDING_HF_REPO,
+        embeddings::model::DEFAULT_EMBEDDING_ONNX_FILE,
+    );
     if fetch_safetensors {
         println!("  Downloading embedding FP32 safetensors fallback (~133MB)...");
-        let _ = emb.get("model.safetensors");
+        fetch_required(&emb, embeddings::model::DEFAULT_EMBEDDING_HF_REPO, "model.safetensors");
     }
 
     let ce_onnx_file = cross_encoder::onnx::default_reranker_onnx_file();
@@ -97,12 +115,12 @@ pub fn download_models() -> anyhow::Result<()> {
         cross_encoder::onnx::DEFAULT_RERANKER_HF_REPO.into(),
         RepoType::Model,
     ));
-    let _ = ce.get("config.json");
-    let _ = ce.get("tokenizer.json");
-    let _ = ce.get(ce_onnx_file);
+    fetch_required(&ce, cross_encoder::onnx::DEFAULT_RERANKER_HF_REPO, "config.json");
+    fetch_required(&ce, cross_encoder::onnx::DEFAULT_RERANKER_HF_REPO, "tokenizer.json");
+    fetch_required(&ce, cross_encoder::onnx::DEFAULT_RERANKER_HF_REPO, ce_onnx_file);
     if fetch_safetensors {
         println!("  Downloading cross-encoder FP32 safetensors fallback (~91MB)...");
-        let _ = ce.get("model.safetensors");
+        fetch_required(&ce, cross_encoder::onnx::DEFAULT_RERANKER_HF_REPO, "model.safetensors");
     }
 
     if let Ok(code_repo) = std::env::var("AGENT_GUIDANCE_CODE_EMBEDDING_REPO") {
@@ -111,15 +129,40 @@ pub fn download_models() -> anyhow::Result<()> {
             println!("  Downloading optional code-embedding ONNX model ({})...", trimmed);
             let code_hub = api.repo(Repo::new(trimmed.to_string(), RepoType::Model));
             let _ = code_hub.get("config.json");
-            let _ = code_hub
+            if let Err(e) = code_hub
                 .get("tokenizer.json")
-                .or_else(|_| code_hub.get("onnx/tokenizer.json"));
-            if code_hub.get("onnx/model_quantized.onnx").is_err() {
-                let _ = code_hub
-                    .get("onnx/model_int8.onnx")
-                    .or_else(|_| code_hub.get("model_int8.onnx"));
+                .or_else(|_| code_hub.get("onnx/tokenizer.json"))
+            {
+                eprintln!("  [WARN] Optional code-embedding tokenizer not fetched ({}): {}", trimmed, e);
+            }
+            let fetched_weights = [
+                "onnx/model_quantized.onnx",
+                "onnx/model_int8.onnx",
+                "onnx/model_uint8.onnx",
+                "onnx/model_qint8_arm64.onnx",
+                "onnx/model_quint8_avx2.onnx",
+                "onnx/model.onnx",
+                "model_quantized.onnx",
+                "model_int8.onnx",
+                "model.onnx",
+            ]
+            .iter()
+            .any(|candidate| code_hub.get(candidate).is_ok());
+            if !fetched_weights {
+                eprintln!(
+                    "  [WARN] Optional code-embedding ONNX weights not found in {} (checked standard ONNX paths)",
+                    trimmed
+                );
             }
         }
+    }
+
+    if !failures.is_empty() {
+        anyhow::bail!(
+            "Failed to download {} required ML model artifact(s):\n  - {}",
+            failures.len(),
+            failures.join("\n  - ")
+        );
     }
 
     println!("  [OK] ML models cached at ~/.cache/huggingface/hub/");

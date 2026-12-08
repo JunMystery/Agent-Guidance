@@ -47,13 +47,57 @@ pub(crate) fn format_search_output(
     ))
 }
 
-/// Extracts and formats the `description` field from YAML frontmatter bounded by `---`.
+fn format_short_description(raw: &str) -> Option<String> {
+    let cleaned = raw
+        .trim()
+        .trim_matches(|c| matches!(c, '"' | '\'' | '`'))
+        .trim();
+    if cleaned.is_empty() || matches!(cleaned, ">" | "|" | ">-" | "|-") {
+        return None;
+    }
+    let normalized = cleaned.replace(['\u{2014}', '\u{2013}'], "-");
+    let first_sentence = normalized.split(". ").next().unwrap_or(&normalized).trim();
+    let short = if first_sentence.chars().count() > 50 {
+        let truncated = truncate_chars(first_sentence, 47).trim_end();
+        format!("{}...", truncated)
+    } else {
+        first_sentence.to_string()
+    };
+    Some(short)
+}
+
+fn extract_plain_markdown_summary(clean: &str) -> Option<String> {
+    let mut in_fence = false;
+    let mut first_prose: Option<String> = None;
+    for line in clean.lines() {
+        let t = line.trim();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence || t.is_empty() || t == "---" || t == "***" || t == "___" {
+            continue;
+        }
+        if t.starts_with('#') {
+            let heading = t.trim_start_matches('#').trim();
+            if !heading.is_empty() {
+                return Some(heading.to_string());
+            }
+        } else if first_prose.is_none() {
+            first_prose = Some(t.to_string());
+        }
+    }
+    first_prose
+}
+
+/// Extracts and formats the `description` field from YAML frontmatter bounded by `---`,
+/// falling back to the first markdown heading or prose line for plain-markdown skills.
 pub(crate) fn extract_description(content: &str) -> Option<String> {
     let clean = content.strip_prefix('\u{feff}').unwrap_or(content);
     let mut lines = clean.lines();
     let first = lines.find(|l| !l.trim().is_empty())?;
     if first.trim() != "---" {
-        return None;
+        return extract_plain_markdown_summary(clean).and_then(|s| format_short_description(&s));
     }
 
     let mut raw_desc: Option<String> = None;
@@ -97,21 +141,5 @@ pub(crate) fn extract_description(content: &str) -> Option<String> {
         raw_desc = Some(block_parts.join(" "));
     }
 
-    let val = raw_desc?;
-    let cleaned = val
-        .trim()
-        .trim_matches(|c| matches!(c, '"' | '\'' | '`'))
-        .trim();
-    if cleaned.is_empty() || matches!(cleaned, ">" | "|" | ">-" | "|-") {
-        return None;
-    }
-    let normalized = cleaned.replace(['\u{2014}', '\u{2013}'], "-");
-    let first_sentence = normalized.split(". ").next().unwrap_or(&normalized).trim();
-    let short = if first_sentence.chars().count() > 50 {
-        let truncated = truncate_chars(first_sentence, 47).trim_end();
-        format!("{}...", truncated)
-    } else {
-        first_sentence.to_string()
-    };
-    Some(short)
+    raw_desc.and_then(|val| format_short_description(&val))
 }

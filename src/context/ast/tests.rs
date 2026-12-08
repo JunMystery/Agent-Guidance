@@ -254,4 +254,180 @@ deploy_service() {
         let npm_calls = AstEngine::extract_calls(npm, AstLanguage::NpmManifest);
         assert!(npm_calls.iter().any(|c| c.callee_name == "react"));
     }
+
+    #[test]
+    fn test_ast_tier1_c_cpp_java_csharp_symbols_calls_and_skeleton() {
+        assert!(AstLanguage::Java.is_tier1());
+        assert!(AstLanguage::C.is_tier1());
+        assert!(AstLanguage::Cpp.is_tier1());
+        assert!(AstLanguage::CSharp.is_tier1());
+
+        let c_code = r#"
+typedef struct Point {
+    int x;
+    int y;
+} Point;
+
+int* create_buf(int size) {
+    return alloc_mem(size);
+}
+"#;
+        let c_syms = AstEngine::extract_symbols(c_code, AstLanguage::C);
+        assert!(c_syms.iter().any(|s| s.name == "Point" && s.kind == "struct"));
+        assert!(c_syms.iter().any(|s| s.name == "create_buf" && s.kind == "function"));
+        let c_calls = AstEngine::extract_calls(c_code, AstLanguage::C);
+        assert!(c_calls.iter().any(|c| {
+            c.caller_name.as_deref() == Some("create_buf") && c.callee_name == "alloc_mem"
+        }));
+
+        let cpp_code = r#"
+namespace engine {
+    template <typename T>
+    class Pool {
+    public:
+        void acquire() {
+            metrics.inc();
+            std::log();
+        }
+    };
+}
+"#;
+        let cpp_syms = AstEngine::extract_symbols(cpp_code, AstLanguage::Cpp);
+        assert!(cpp_syms.iter().any(|s| s.name == "engine" && s.kind == "namespace"));
+        assert!(cpp_syms.iter().any(|s| s.name == "Pool" && s.kind == "class"));
+        assert!(cpp_syms.iter().any(|s| s.name == "acquire" && s.kind == "function"));
+        let cpp_calls = AstEngine::extract_calls(cpp_code, AstLanguage::Cpp);
+        assert!(cpp_calls.iter().any(|c| c.callee_name == "inc" && c.receiver.as_deref() == Some("metrics")));
+        assert!(cpp_calls.iter().any(|c| c.callee_name == "log" && c.namespace.as_deref() == Some("std")));
+
+        let java_code = r#"
+public class OrderService {
+    public OrderService() {
+        initPool();
+    }
+    public void submit(Client client) {
+        client.send();
+    }
+}
+"#;
+        let java_syms = AstEngine::extract_symbols(java_code, AstLanguage::Java);
+        assert!(java_syms.iter().any(|s| s.name == "OrderService" && s.kind == "class"));
+        assert!(java_syms.iter().any(|s| s.name == "submit" && s.kind == "function"));
+        let java_calls = AstEngine::extract_calls(java_code, AstLanguage::Java);
+        assert!(java_calls.iter().any(|c| c.callee_name == "send" && c.receiver.as_deref() == Some("client")));
+        let java_skel = AstEngine::generate_skeleton(java_code, AstLanguage::Java, "OrderService.java").unwrap();
+        assert!(java_skel.contains("public void submit(Client client)"));
+        assert!(!java_skel.contains("client.send();"));
+
+        let cs_code = r#"
+namespace MyApp.Jobs;
+
+public class Worker {
+    public void Execute() {
+        logger.Info();
+    }
+}
+"#;
+        let cs_syms = AstEngine::extract_symbols(cs_code, AstLanguage::CSharp);
+        assert!(
+            cs_syms.iter().any(|s| s.name == "MyApp.Jobs" && s.kind == "namespace"),
+            "expected C# file-scoped namespace: {:?}",
+            cs_syms
+        );
+        assert!(cs_syms.iter().any(|s| s.name == "Worker" && s.kind == "class"));
+        assert!(cs_syms.iter().any(|s| s.name == "Execute" && s.kind == "function"));
+    }
+
+    #[test]
+    fn test_tier1_clike_function_metrics_extracts_names_and_complexity() {
+        let c_src = r#"
+int* compute_item(int n) {
+    if (n > 0) {
+        for (int i = 0; i < n; i++) {
+            if (i % 2 == 0) { return 0; }
+        }
+    }
+    return 0;
+}
+"#;
+        let mut thresh = crate::context::quality::QualityThresholds::default();
+        thresh.max_cyclomatic = 1;
+        let c_rep = crate::context::ast::metrics::analyze_file_quality_with_thresholds(
+            c_src,
+            "src/calc.c",
+            thresh.clone(),
+            None,
+        );
+        assert!(
+            c_rep.flagged_functions.iter().any(|f| f.name == "compute_item" && f.cyclomatic > 1),
+            "expected C function name and cyclomatic > 1: {:?}",
+            c_rep.flagged_functions
+        );
+
+        let cpp_src = r#"
+class Engine {
+public:
+    int run_loop(int* items) {
+        int sum = 0;
+        for (auto x : items) {
+            sum += x > 0 ? x : 0;
+        }
+        return sum;
+    }
+};
+"#;
+        let cpp_rep = crate::context::ast::metrics::analyze_file_quality_with_thresholds(
+            cpp_src,
+            "src/engine.cpp",
+            thresh.clone(),
+            None,
+        );
+        assert!(
+            cpp_rep.flagged_functions.iter().any(|f| f.name == "run_loop" && f.cyclomatic > 1),
+            "expected C++ method name and range-for complexity > 1: {:?}",
+            cpp_rep.flagged_functions
+        );
+
+        let java_src = r#"
+public class OrderRunner {
+    public OrderRunner(int[] ids) {
+        for (int id : ids) {
+            if (id > 0) { System.out.println(id); }
+        }
+    }
+}
+"#;
+        let java_rep = crate::context::ast::metrics::analyze_file_quality_with_thresholds(
+            java_src,
+            "src/OrderRunner.java",
+            thresh.clone(),
+            None,
+        );
+        assert!(
+            java_rep.flagged_functions.iter().any(|f| f.name == "OrderRunner" && f.cyclomatic > 1),
+            "expected Java constructor and enhanced-for complexity > 1: {:?}",
+            java_rep.flagged_functions
+        );
+
+        let cs_src = r#"
+public class JobRunner {
+    public JobRunner(int[] items) {
+        foreach (var item in items) {
+            if (item > 0) { Run(item); }
+        }
+    }
+}
+"#;
+        let cs_rep = crate::context::ast::metrics::analyze_file_quality_with_thresholds(
+            cs_src,
+            "src/JobRunner.cs",
+            thresh,
+            None,
+        );
+        assert!(
+            cs_rep.flagged_functions.iter().any(|f| f.name == "JobRunner" && f.cyclomatic > 1),
+            "expected C# constructor and foreach complexity > 1: {:?}",
+            cs_rep.flagged_functions
+        );
+    }
 }

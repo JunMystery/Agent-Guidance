@@ -37,7 +37,6 @@ pub struct OnnxQuantizedModel {
     session: Mutex<ort::session::Session>,
     tokenizer: Tokenizer,
     pub provider: ExecutionProvider,
-    pub model_name: String,
     pub model_id: String,
     pub has_token_type_ids: bool,
     pub pad_token_id: i64,
@@ -53,13 +52,24 @@ impl OnnxQuantizedModel {
 
     pub fn load_from_dir_with_options(model_dir: &Path, opts: OnnxLoadOptions) -> Result<Self> {
         let (onnx_path, _) = Self::discover_model_file(model_dir)?;
-        let tokenizer_path = [
-            model_dir.join("tokenizer.json"),
-            model_dir.join("onnx").join("tokenizer.json"),
-        ]
-        .into_iter()
-        .find(|p| p.exists())
-        .ok_or_else(|| anyhow::anyhow!("Tokenizer missing in {:?}", model_dir))?;
+        let search_root = if model_dir.is_file() {
+            model_dir.parent().unwrap_or(model_dir)
+        } else {
+            model_dir
+        };
+        let mut tok_candidates = vec![
+            search_root.join("tokenizer.json"),
+            search_root.join("onnx").join("tokenizer.json"),
+        ];
+        if model_dir.is_file()
+            && let Some(grandparent) = search_root.parent()
+        {
+            tok_candidates.push(grandparent.join("tokenizer.json"));
+        }
+        let tokenizer_path = tok_candidates
+            .into_iter()
+            .find(|p| p.exists())
+            .ok_or_else(|| anyhow::anyhow!("Tokenizer missing in {:?}", model_dir))?;
 
         Self::load_from_files(&onnx_path, &tokenizer_path, opts)
     }
@@ -82,6 +92,7 @@ impl OnnxQuantizedModel {
                 ..Default::default()
             }))
             .map_err(|e| anyhow::anyhow!("Tokenizer truncation error: {}", e))?;
+        tokenizer.with_padding(None);
 
         let pad_token_id = tokenizer
             .token_to_id("<pad>")
@@ -132,7 +143,6 @@ impl OnnxQuantizedModel {
             session: Mutex::new(session),
             tokenizer,
             provider,
-            model_name,
             model_id: opts.model_id,
             has_token_type_ids,
             pad_token_id,
@@ -146,14 +156,26 @@ impl OnnxQuantizedModel {
         &self.model_id
     }
 
-    pub(crate) fn apply_custom_model_name(&mut self) {
-        let trimmed = self.model_name.trim();
-        if !trimmed.is_empty() {
-            self.model_id = trimmed.to_string();
-        }
-    }
-
     pub(crate) fn discover_model_file(model_dir: &Path) -> Result<(PathBuf, bool)> {
+        if model_dir.is_file() {
+            let is_onnx = model_dir
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("onnx"));
+            if !is_onnx {
+                anyhow::bail!("Direct model path {:?} is not an .onnx file", model_dir);
+            }
+            let lower_name = model_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let is_quantized = ["quantized", "int8", "uint8", "qint8", "quint8", "q8", "q4", "bnb4"]
+                .iter()
+                .any(|tag| lower_name.contains(tag));
+            return Ok((model_dir.to_path_buf(), is_quantized));
+        }
+
         let candidates: Vec<(&str, bool)> = if cfg!(target_arch = "aarch64") {
             vec![
                 ("model_quantized.onnx", true),

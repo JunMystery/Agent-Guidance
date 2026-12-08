@@ -218,3 +218,27 @@ pub fn classify(x: i32) -> i32 {
     assert_eq!(fns[0].max_nesting, 1);
     assert_eq!(fns[0].cognitive, 5);
 }
+
+#[test]
+fn test_cohesion_counts_java_and_csharp_records() {
+    let java_src = r#"
+public class Container {
+    public record OrderDto(String id) {}
+    public record ItemDto(String sku) {}
+    public record AuditDto(long ts) {}
+}
+"#;
+    let java_report = analyze_file_quality(java_src, "src/DtoBundle.java");
+    assert!(java_report.cohesion.type_count >= 3, "Got {:?}", java_report.cohesion);
+    assert!(!java_report.cohesion.looks_cohesive);
+
+    let cs_src = r#"
+namespace Demo;
+public record OrderDto(string Id);
+public record ItemDto(string Sku);
+public record AuditDto(long Ts);
+"#;
+    let cs_report = analyze_file_quality(cs_src, "src/DtoBundle.cs");
+    assert_eq!(cs_report.cohesion.type_count, 3);
+    assert!(!cs_report.cohesion.looks_cohesive);
+}

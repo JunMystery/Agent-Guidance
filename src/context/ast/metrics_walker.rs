@@ -19,6 +19,8 @@ fn is_function_kind(kind: &str) -> bool {
             | "generator_function_declaration"
             | "method_definition"
             | "method_declaration"
+            | "constructor_declaration"
+            | "local_function_statement"
     )
 }
 
@@ -65,6 +67,10 @@ fn measure_function_node(node: Node, source: &[u8]) -> FunctionMetrics {
     let name = node
         .child_by_field_name("name")
         .and_then(|n| std::str::from_utf8(&source[n.start_byte()..n.end_byte()]).ok())
+        .or_else(|| {
+            node.child_by_field_name("declarator")
+                .and_then(|d| super::walker_clike::extract_c_declarator_name(d, source))
+        })
         .unwrap_or("<anonymous>")
         .to_string();
     let start_line = node.start_position().row + 1;
@@ -209,6 +215,9 @@ fn is_branch_or_loop_kind(kind: &str) -> bool {
         "for_expression"
             | "for_statement"
             | "for_in_statement"
+            | "enhanced_for_statement"
+            | "foreach_statement"
+            | "for_range_loop"
             | "while_expression"
             | "while_statement"
             | "loop_expression"
@@ -216,6 +225,7 @@ fn is_branch_or_loop_kind(kind: &str) -> bool {
             | "match_expression"
             | "match_statement"
             | "switch_statement"
+            | "switch_expression"
             | "expression_switch_statement"
             | "type_switch_statement"
             | "select_statement"

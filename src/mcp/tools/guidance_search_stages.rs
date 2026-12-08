@@ -18,12 +18,12 @@ pub fn discover_skills_two_stage(
     let selector = LLMSelector::new();
 
     // Stage 1: Search on pure user prompt without historical task/file pollution
-    let stage1_ctx = hybrid_vector_search_with_context(search_query, all_skills, 20);
+    let stage1_ctx = hybrid_vector_search_with_context(search_query, all_skills, 30);
     let stage1_gated = crate::ml::skill_graphrag_gate::apply_graphrag_context_gating_with_vectors(
         proj_path,
         search_query,
         stage1_ctx.hits,
-        20,
+        30,
         stage1_ctx.query_vec.as_deref(),
         Some(&stage1_ctx.candidate_vectors),
     );
