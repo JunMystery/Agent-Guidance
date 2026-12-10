@@ -427,6 +427,10 @@ fn test_skill_proposal_precision_and_recall_end_to_end() {
         "android compose app architecture",
         "godot game design roguelite",
         "optimize rust async code",
+        "design responsive dashboard layout with dark mode",
+        "build login page with form validation",
+        "Can you add JWT authentication middleware?",
+        "fix ui",
     ] {
         let (text, props) = run_query(domain);
         assert!(

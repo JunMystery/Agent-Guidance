@@ -8,6 +8,7 @@ import {
   focusCameraOnPoint,
   hitTestProjected,
   projectPoint,
+  projectSphere,
   stepCamera
 } from '../../js/render/graph3dEngine.js';
 import {
@@ -292,4 +293,77 @@ test('fitCameraToPoints custom fitFactor produces tighter framing than default',
   const pDefault = projectPoint(220, 120, -90, camDefault, 900, 640);
   const pTight = projectPoint(220, 120, -90, camTight, 900, 640);
   assert.ok(pTight.scale > pDefault.scale * 1.4, `Expected custom fitFactor to enlarge view (${pTight.scale} vs ${pDefault.scale})`);
+});
+
+test('3D globes fill all axes symmetrically and remain bounded inside projectSphere across camera viewpoints', () => {
+  const counts = [
+    ['Android-App', 358],
+    ['Master', 92],
+    ['backend', 69]
+  ];
+  const rawNodes = [];
+  const rawEdges = [];
+  for (const [mod, count] of counts) {
+    const start = rawNodes.length;
+    for (let i = 0; i < count; i++) {
+      const id = `${mod}/file_${i}.kt`;
+      rawNodes.push({ id, path: id, loc: 80 + i, in_degree: i === 0 ? 10 : 1, out_degree: 1 });
+      if (i > 0) rawEdges.push({ source: id, target: rawNodes[start].id, weight: 1 });
+    }
+  }
+
+  const { clusters, nodeMap, nodeArr } = layoutFileGraph(rawNodes, rawEdges);
+  for (const c of clusters) {
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+    const outerOctants = new Set();
+    for (const id of c.memberIds) {
+      const n = nodeMap.get(id);
+      const dx = n.pos3d.x - c.center3d.x;
+      const dy = n.pos3d.y - c.center3d.y;
+      const dz = n.pos3d.z - c.center3d.z;
+      minX = Math.min(minX, dx); maxX = Math.max(maxX, dx);
+      minY = Math.min(minY, dy); maxY = Math.max(maxY, dy);
+      minZ = Math.min(minZ, dz); maxZ = Math.max(maxZ, dz);
+      if (Math.hypot(dx, dy, dz) / c.radius3d >= 0.65) {
+        outerOctants.add((dx >= 0 ? 1 : 0) | (dy >= 0 ? 2 : 0) | (dz >= 0 ? 4 : 0));
+      }
+    }
+    const r = c.radius3d;
+    assert.ok(minX / r <= -0.75 && maxX / r >= 0.75, `${c.key} asymmetric X: [${(minX / r).toFixed(2)}, ${(maxX / r).toFixed(2)}]`);
+    assert.ok(minY / r <= -0.75 && maxY / r >= 0.75, `${c.key} asymmetric Y: [${(minY / r).toFixed(2)}, ${(maxY / r).toFixed(2)}]`);
+    assert.ok(minZ / r <= -0.75 && maxZ / r >= 0.75, `${c.key} asymmetric Z: [${(minZ / r).toFixed(2)}, ${(maxZ / r).toFixed(2)}]`);
+    assert.equal(outerOctants.size, 8, `${c.key} should populate all 8 outer octants, got ${outerOctants.size}`);
+  }
+
+  const W = 900, H = 560;
+  const cam = createCameraState({ mode: '3d', fov: 640 });
+  const fitPts = nodeArr.map((n) => ({ ...n.pos3d, radius: n.radius }));
+  for (const c of clusters) fitPts.push({ ...c.center3d, radius: c.radius3d + 18 });
+  fitCameraToPoints(cam, fitPts, W, H, true, 1.58);
+
+  for (const yaw of [-2.4, -0.45, 0, 1.2, 2.5]) {
+    for (const pitch of [-1.25, -0.6, 0, 0.28, 0.6, 1.25]) {
+      cam.yaw = yaw;
+      cam.pitch = pitch;
+      for (const c of clusters) {
+        const guide = projectSphere(c.center3d.x, c.center3d.y, c.center3d.z, c.radius3d * 1.02, cam, W, H);
+        let minDx = Infinity, maxDx = -Infinity, minDy = Infinity, maxDy = -Infinity;
+        let maxRadialDist = 0;
+        for (const id of c.memberIds) {
+          const n = nodeMap.get(id);
+          const pn = projectPoint(n.pos3d.x, n.pos3d.y, n.pos3d.z, cam, W, H);
+          const dx = (pn.sx - guide.sx) / guide.screenR;
+          const dy = (pn.sy - guide.sy) / guide.screenR;
+          minDx = Math.min(minDx, dx); maxDx = Math.max(maxDx, dx);
+          minDy = Math.min(minDy, dy); maxDy = Math.max(maxDy, dy);
+          maxRadialDist = Math.max(maxRadialDist, Math.hypot(dx, dy));
+        }
+        const minReach = Math.min(-minDx, maxDx, -minDy, maxDy);
+        assert.ok(maxRadialDist <= 1.0, `${c.key} escaped sphere guide at yaw=${yaw} pitch=${pitch}: ${maxRadialDist}`);
+        assert.ok(minReach >= 0.70, `${c.key} left blank gap at yaw=${yaw} pitch=${pitch}: minReach=${minReach}`);
+      }
+    }
+  }
 });

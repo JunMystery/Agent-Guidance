@@ -174,8 +174,8 @@ pub fn apply_graphrag_context_gating_with_vectors(
             && !has_explicit_name_token
             && !is_universal_skill
         {
-            // Soft-gating penalty for low contextual relevance
-            let penalty = (max_sim / 0.55).clamp(0.50, 1.0);
+            // Soft-gating penalty for low contextual relevance without dropping skills below CE rescue
+            let penalty = 0.85 + 0.15 * (max_sim / 0.55).clamp(0.0, 1.0);
             adjusted_score *= penalty;
         }
 

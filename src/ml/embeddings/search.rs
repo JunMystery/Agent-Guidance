@@ -53,7 +53,10 @@ pub fn hybrid_vector_search_with_context(
     let clean_words: Vec<&str> = q_lower
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'))
-        .filter(|w| w.len() >= 3 && !crate::ml::is_generic_skill_stopword(w))
+        .filter(|w| {
+            (w.len() >= 3 || crate::ml::is_meaningful_short_tech_token(w))
+                && !crate::ml::is_generic_skill_stopword(w)
+        })
         .collect();
 
     let model_res = super::cache::try_cached_model().ok_or_else(|| "Model warming up in background".to_string());
@@ -134,6 +137,8 @@ pub fn hybrid_vector_search_with_context(
                     }
                     if match_field(&sf.intent_lower) {
                         lexical_boost += 0.06;
+                    } else if match_field(&sf.description_lower) || match_field(&sf.triggers_lower) {
+                        lexical_boost += 0.04;
                     }
                 }
 
@@ -184,28 +189,35 @@ pub fn hybrid_vector_search_with_context(
         }
 
         for clean_w in &clean_words {
-            if sf.name_lower.contains(clean_w) {
+            let match_field = |field: &str| -> bool {
+                if clean_w.len() < 5 {
+                    contains_word(field, clean_w)
+                } else {
+                    field.contains(clean_w)
+                }
+            };
+            if match_field(&sf.name_lower) {
                 score += 0.4;
             }
-            if sf.actions_lower.contains(clean_w) {
+            if match_field(&sf.actions_lower) {
                 score += 0.35;
             }
-            if sf.intent_lower.contains(clean_w) {
+            if match_field(&sf.intent_lower) {
                 score += 0.25;
             }
-            if sf.triggers_lower.contains(clean_w) {
+            if match_field(&sf.triggers_lower) {
                 score += 0.25;
             }
-            if sf.rules_lower.contains(clean_w) {
+            if match_field(&sf.rules_lower) {
                 score += 0.2;
             }
-            if sf.description_lower.contains(clean_w) {
+            if match_field(&sf.description_lower) {
                 score += 0.15;
             }
-            if sf.keywords_lower.contains(clean_w) {
+            if match_field(&sf.keywords_lower) {
                 score += 0.2;
             }
-            if contains_ignore_case(&cand.content, clean_w) {
+            if clean_w.len() >= 4 && contains_ignore_case(&cand.content, clean_w) {
                 score += 0.05;
             }
         }

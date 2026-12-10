@@ -80,7 +80,13 @@ pub fn detect_language_profile(files: &[FileEntry], task_prompt: &str) -> Projec
             "py" | "pyw" => {
                 profile.primary_languages.insert("python".to_string());
             }
-            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" => {
+            "jsx" | "tsx" => {
+                profile.primary_languages.insert("javascript".to_string());
+                profile.primary_languages.insert("typescript".to_string());
+                profile.secondary_tech.insert("web".to_string());
+                profile.secondary_tech.insert("frontend".to_string());
+            }
+            "js" | "ts" | "mjs" | "cjs" => {
                 profile.primary_languages.insert("javascript".to_string());
                 profile.primary_languages.insert("typescript".to_string());
             }

@@ -255,12 +255,25 @@ test('dense all-files mode separates 2D clusters without overlap and fills 3D gl
 
   const main = clusters[0];
   let core = 0, mid = 0, outer = 0;
+  let minX = Infinity, maxX = -Infinity;
+  let minY = Infinity, maxY = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
   for (const id of main.memberIds) {
     const n = nodeMap.get(id);
-    const ratio = Math.hypot(n.pos3d.x - main.center3d.x, n.pos3d.y - main.center3d.y, n.pos3d.z - main.center3d.z) / main.radius3d;
+    const dx = n.pos3d.x - main.center3d.x;
+    const dy = n.pos3d.y - main.center3d.y;
+    const dz = n.pos3d.z - main.center3d.z;
+    minX = Math.min(minX, dx); maxX = Math.max(maxX, dx);
+    minY = Math.min(minY, dy); maxY = Math.max(maxY, dy);
+    minZ = Math.min(minZ, dz); maxZ = Math.max(maxZ, dz);
+    const ratio = Math.hypot(dx, dy, dz) / main.radius3d;
     if (ratio < 0.45) core++;
     else if (ratio < 0.78) mid++;
     else outer++;
   }
+  const r = main.radius3d;
   assert.ok(core >= 5 && mid >= 16 && outer >= 26, `Expected uniform 3D fill, got core=${core} mid=${mid} outer=${outer}`);
+  assert.ok(minX / r <= -0.70 && maxX / r >= 0.70, `Expected balanced 3D X span, got [${(minX / r).toFixed(2)}, ${(maxX / r).toFixed(2)}]`);
+  assert.ok(minY / r <= -0.70 && maxY / r >= 0.70, `Expected balanced 3D Y span, got [${(minY / r).toFixed(2)}, ${(maxY / r).toFixed(2)}]`);
+  assert.ok(minZ / r <= -0.70 && maxZ / r >= 0.70, `Expected balanced 3D Z span, got [${(minZ / r).toFixed(2)}, ${(maxZ / r).toFixed(2)}]`);
 });

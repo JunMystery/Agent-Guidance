@@ -25,11 +25,17 @@ export function extractModuleCluster(filePath = '') {
   return parts.length >= 2 ? parts[0] : 'root';
 }
 
+// Plastic-constant R2 sequence constants decorrelate sphere direction from radial rank.
+const R2_ALPHA_1 = 0.7548776662466927;
+const R2_ALPHA_2 = 0.5698402909980532;
+
 export function unitSphereDirection(idx, total) {
   if (total <= 1) return { x: 0, y: 0, z: 0 };
-  const y = 1 - ((idx + 0.5) / total) * 2;
+  const u = (0.5 + (idx + 1) * R2_ALPHA_1) % 1;
+  const v = (0.5 + (idx + 1) * R2_ALPHA_2) % 1;
+  const y = 1 - 2 * u;
   const r = Math.sqrt(Math.max(0, 1 - y * y));
-  const theta = GOLDEN_ANGLE * idx + 0.4;
+  const theta = v * Math.PI * 2;
   return { x: Math.cos(theta) * r, y, z: Math.sin(theta) * r };
 }
 

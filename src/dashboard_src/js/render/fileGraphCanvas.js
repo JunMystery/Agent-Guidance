@@ -15,6 +15,7 @@ import {
   focusCameraOnPoint,
   hitTestProjected,
   projectPoint,
+  projectSphere,
   setupCanvasDpr,
   stepCamera
 } from './graph3dEngine.js';
@@ -49,18 +50,18 @@ function drawClusterGuides(ctx, clusters, cam, W, H, isoSet, selectedClusterKey,
   const projected = clusters.map((c) => {
     const center = cam.mode === '2d' ? c.center2d : c.center3d;
     const rawRadius = cam.mode === '2d' ? c.radius2d : c.radius3d * 1.02;
-    const p = projectPoint(center.x, center.y, center.z || 0, cam, W, H);
-    return { c, p, rawRadius };
+    const p = projectSphere(center.x, center.y, center.z || 0, rawRadius, cam, W, H);
+    return { c, p };
   });
   if (cam.mode === '3d') projected.sort((a, b) => a.p.sz - b.p.sz);
 
   const reservedBoxes = [];
   const titleHits = [];
 
-  for (const { c, p, rawRadius } of projected) {
+  for (const { c, p } of projected) {
     const isClusterFocus = selectedClusterKey === c.key || hoverClusterKey === c.key;
     const hasActiveMember = clusterHasActiveMember(c, isoSet);
-    const screenR = Math.max(22, rawRadius * p.scale);
+    const screenR = Math.max(22, p.screenR);
     const depthAlpha = cam.mode === '2d' ? 1 : (0.34 + 0.66 * p.depthNorm);
     const visAlpha = hasActiveMember ? depthAlpha : depthAlpha * 0.14;
 

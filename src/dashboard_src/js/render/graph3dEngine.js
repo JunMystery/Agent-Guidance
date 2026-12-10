@@ -109,6 +109,31 @@ export function projectPoint(x, y, z, cam, W, H) {
   };
 }
 
+export function projectSphere(x, y, z, radius, cam, W, H) {
+  const p = projectPoint(x, y, z, cam, W, H);
+  if (cam.mode === '2d' || radius <= 0) {
+    return { ...p, screenR: Math.max(0, radius * p.scale) };
+  }
+  const d = Math.max(120, cam.baseDistance - p.sz);
+  if (radius >= d * 0.85) {
+    return { ...p, screenR: radius * p.scale };
+  }
+  const denom = d * d - radius * radius;
+  const shift = (d * d) / denom;
+  const optX = W * 0.5 + cam.panX;
+  const optY = H * 0.5 + cam.panY;
+  const dx = p.sx - optX;
+  const dy = p.sy - optY;
+  const rho = Math.hypot(dx, dy) / Math.max(1e-6, p.scale);
+  const focal = cam.fov * Math.max(0.2, cam.zoom);
+  return {
+    ...p,
+    sx: optX + dx * shift,
+    sy: optY + dy * shift,
+    screenR: (focal * radius * Math.sqrt(rho * rho + denom)) / denom
+  };
+}
+
 function lerpScalar(curr, target, factor) {
   const diff = target - curr;
   return Math.abs(diff) < 1e-4 ? target : curr + diff * factor;

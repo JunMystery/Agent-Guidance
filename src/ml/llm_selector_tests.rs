@@ -415,3 +415,99 @@
             results.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
         );
     }
+
+    #[test]
+    fn test_short_tech_token_fix_ui_preserved() {
+        let selector = LLMSelector::new();
+        let candidates = vec![(
+            0.85,
+            SkillItem {
+                name: "frontend-ui-design".to_string(),
+                relative_path: "frontend-ui-design/SKILL.md".to_string(),
+                source: SkillSource::Embedded,
+                content: "---\nname: frontend-ui-design\ndescription: UI layout and component patterns\nactions: [design ui]\nintent: Build ui interfaces\n---\nUI patterns."
+                    .to_string(),
+            },
+        )];
+
+        let ui_results = selector.keyword_fallback("fix ui", candidates.clone(), 5);
+        assert!(
+            !ui_results.is_empty() && ui_results[0].1.name == "frontend-ui-design",
+            "2-char tech token 'ui' in 'fix ui' must match UI skill: {:?}",
+            ui_results.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
+        );
+
+        let profile = crate::catalog::language_detector::ProjectLanguageProfile::default();
+        assert!(selector.rerank("Fix skill proposal", candidates, &profile, 5).is_empty());
+    }
+
+    #[test]
+    fn test_frontend_domain_prompt_cues_compatible_with_backend_secondary_tech() {
+        use super::super::llm_selector_filter::is_skill_candidate_compatible;
+        use crate::catalog::language_detector::ProjectLanguageProfile;
+
+        let mut rust_db_profile = ProjectLanguageProfile::default();
+        rust_db_profile.primary_languages.insert("rust".to_string());
+        rust_db_profile.secondary_tech.insert("database".to_string());
+
+        let frontend_design = SkillItem {
+            name: "frontend-design".to_string(),
+            relative_path: "frontend-design/SKILL.md".to_string(),
+            source: SkillSource::Embedded,
+            content: String::new(),
+        };
+
+        assert!(is_skill_candidate_compatible(
+            &frontend_design,
+            "design responsive dashboard layout with dark mode",
+            &rust_db_profile
+        ));
+        assert!(is_skill_candidate_compatible(
+            &frontend_design,
+            "build login page with form validation",
+            &rust_db_profile
+        ));
+        assert!(!is_skill_candidate_compatible(
+            &frontend_design,
+            "optimize database index",
+            &rust_db_profile
+        ));
+    }
+
+    #[test]
+    fn test_keyword_fallback_mixed_non_ascii_with_single_english_tech_keyword() {
+        let selector = LLMSelector::new();
+        let auth_candidates = vec![(
+            0.80,
+            SkillItem {
+                name: "auth-patterns".to_string(),
+                relative_path: "auth-patterns/SKILL.md".to_string(),
+                source: SkillSource::Embedded,
+                content: "---\nname: auth-patterns\ndescription: Authentication and login workflows\nactions: [login]\nintent: Implement login flow\n---\nLogin form and session patterns."
+                    .to_string(),
+            },
+        )];
+
+        let vn_results = selector.keyword_fallback(
+            "xây dựng trang login cho ứng dụng",
+            auth_candidates.clone(),
+            5,
+        );
+        assert!(
+            !vn_results.is_empty() && vn_results[0].1.name == "auth-patterns",
+            "Mixed Vietnamese + single English tech keyword must match in keyword_fallback: {:?}",
+            vn_results.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
+        );
+
+        let unrelated = vec![(
+            0.95,
+            SkillItem {
+                name: "token-card".to_string(),
+                relative_path: "token-card/SKILL.md".to_string(),
+                source: SkillSource::Embedded,
+                content: "---\nname: token-card\ndescription: Reference usage in README.\n---\nREADME."
+                    .to_string(),
+            },
+        )];
+        assert!(selector.keyword_fallback("Fix typo in README", unrelated, 5).is_empty());
+    }

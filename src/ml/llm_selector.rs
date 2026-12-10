@@ -1,9 +1,9 @@
-use crate::catalog::language_detector::contains_word;
+use crate::catalog::language_detector::{contains_word, contains_word_prefix};
 use crate::catalog::store::SkillItem;
 use rayon::prelude::*;
 pub use super::cross_encoder::cached_cross_encoder;
 
-const MAX_CROSS_ENCODER_CANDIDATES: usize = 10;
+const MAX_CROSS_ENCODER_CANDIDATES: usize = 20;
 const CROSS_ENCODER_BATCH_SIZE: usize = 8;
 
 pub(crate) fn query_contains_non_ascii_alpha(query: &str) -> bool {
@@ -16,7 +16,7 @@ fn extract_meaningful_keywords(task: &str) -> Vec<String> {
         .map(|s| s.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-').to_string())
         .filter(|s| {
             !s.is_empty()
-                && s.chars().count() >= 3
+                && (s.chars().count() >= 3 || super::is_meaningful_short_tech_token(s))
                 && s.chars().any(|c| c.is_alphabetic())
                 && !super::is_generic_skill_stopword(s)
         })
@@ -105,12 +105,21 @@ impl LLMSelector {
                                 .count();
                             let doc = skill.get_semantic_doc();
                             let sf = doc.search_fields();
+                            let match_doc = |field: &str, kw: &str| -> bool {
+                                if kw.len() < 5 {
+                                    contains_word(field, kw)
+                                } else {
+                                    contains_word_prefix(field, kw)
+                                }
+                            };
                             let doc_token_hits = task_keywords
                                 .iter()
                                 .filter(|kw| {
-                                    contains_word(&sf.intent_lower, kw)
-                                        || contains_word(&sf.actions_lower, kw)
-                                        || contains_word(&sf.description_lower, kw)
+                                    match_doc(&sf.intent_lower, kw)
+                                        || match_doc(&sf.actions_lower, kw)
+                                        || match_doc(&sf.description_lower, kw)
+                                        || match_doc(&sf.triggers_lower, kw)
+                                        || match_doc(&sf.keywords_lower, kw)
                                 })
                                 .count();
 
@@ -118,16 +127,20 @@ impl LLMSelector {
                                 ce_prob + 0.5
                             } else if ce_prob >= 0.60 {
                                 ce_prob + (name_token_hits.min(2) as f32) * 0.05
-                            } else if ce_prob >= 0.05 && name_token_hits > 0 && *base_score >= 0.70 {
+                            } else if name_token_hits > 0
+                                && (*base_score >= 0.79 || (ce_prob >= 0.02 && *base_score >= 0.70))
+                            {
                                 let base_clamped = base_score.clamp(0.0, 1.0);
-                                let token_boost =
-                                    0.25 + (name_token_hits.saturating_sub(1).min(2) as f32) * 0.08;
-                                ce_prob * 0.50 + base_clamped * 0.45 + token_boost
-                            } else if ce_prob >= 0.08 && doc_token_hits > 0 && *base_score >= 0.72 {
+                                let token_boost = 0.16 + (name_token_hits.min(3) as f32) * 0.06;
+                                ce_prob * 0.40 + base_clamped * 0.62 + token_boost
+                            } else if (doc_token_hits >= 2 && *base_score >= 0.80)
+                                || (ce_prob >= 0.04 && doc_token_hits > 0 && *base_score >= 0.74)
+                            {
                                 let base_clamped = base_score.clamp(0.0, 1.0);
-                                let token_boost =
-                                    0.25 + (doc_token_hits.saturating_sub(1).min(2) as f32) * 0.06;
-                                ce_prob * 0.50 + base_clamped * 0.45 + token_boost
+                                let token_boost = 0.14 + (doc_token_hits.min(3) as f32) * 0.05;
+                                ce_prob * 0.45 + base_clamped * 0.62 + token_boost
+                            } else if ce_prob >= 0.20 && *base_score >= 0.76 {
+                                (ce_prob * 0.55 + base_score.clamp(0.0, 1.0) * 0.72).min(0.95)
                             } else {
                                 ce_prob
                             };
@@ -172,6 +185,7 @@ impl LLMSelector {
         if task_keywords.is_empty() {
             return Vec::new();
         }
+        let is_non_ascii = query_contains_non_ascii_alpha(task);
 
         let mut scored: Vec<(f32, usize)> = candidates
             .iter()
@@ -258,7 +272,8 @@ impl LLMSelector {
                 // on multi-term queries so one incidental word (e.g. "README") does not trigger
                 // unrelated skills when ML models are unavailable.
                 let has_sufficient_coverage = has_name_match
-                    || (has_action_or_intent_match && (task_keywords.len() < 2 || matched_keywords >= 2));
+                    || (has_action_or_intent_match
+                        && (is_non_ascii || task_keywords.len() < 2 || matched_keywords >= 2));
                 if has_sufficient_coverage && (base_clamped + bonus >= 0.70) {
                     Some((base_clamped + bonus, i))
                 } else {

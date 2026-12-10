@@ -16,6 +16,7 @@ import {
   focusCameraOnPoint,
   hitTestProjected,
   projectPoint,
+  projectSphere,
   setupCanvasDpr,
   stepCamera
 } from './graph3dEngine.js';
@@ -127,17 +128,17 @@ function drawClusterRings(ctx, clusters, cam, W, H, activeSet, selectedClusterKe
   const projected = clusters.map((c) => {
     const center = cam.mode === '2d' ? c.center2d : c.center3d;
     const rawR = cam.mode === '2d' ? c.radius2d : c.radius3d * 1.02;
-    return { c, p: projectPoint(center.x, center.y, center.z || 0, cam, W, H), rawR };
+    return { c, p: projectSphere(center.x, center.y, center.z || 0, rawR, cam, W, H) };
   });
   if (cam.mode === '3d') projected.sort((a, b) => a.p.sz - b.p.sz);
 
   const reservedBoxes = [];
   const titleHits = [];
 
-  for (const { c, p, rawR } of projected) {
+  for (const { c, p } of projected) {
     const isFocus = selectedClusterKey === c.key || hoverClusterKey === c.key;
     const hasMember = clusterHasMember(c, activeSet);
-    const r = Math.max(20, rawR * p.scale);
+    const r = Math.max(20, p.screenR);
     const baseAlpha = cam.mode === '2d' ? 1 : (0.34 + 0.66 * p.depthNorm);
     const alpha = hasMember ? baseAlpha : baseAlpha * 0.14;
 

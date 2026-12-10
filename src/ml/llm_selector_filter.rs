@@ -81,6 +81,7 @@ pub fn is_skill_candidate_compatible(
         ("springboot", &["java"]),
         ("quarkus", &["java"]),
         ("micronaut", &["java"]),
+        ("bean-validation", &["java"]),
         ("django", &["python"]),
         ("fastapi", &["python"]),
         ("flask", &["python"]),
@@ -117,22 +118,55 @@ pub fn is_skill_candidate_compatible(
     }
 
     // Check domain tech affinity (e.g. database, sql, docker, frontend)
-    let domain_keywords = [
-        ("database", "database"),
-        ("sql", "sql"),
-        ("docker", "docker"),
-        ("devops", "devops"),
-        ("frontend", "frontend"),
-        ("bash", "bash"),
-        ("shell", "shell"),
+    let domain_keywords: &[(&str, &str, &[&str])] = &[
+        (
+            "database",
+            "database",
+            &[
+                "database", "db", "sql", "postgres", "postgresql", "mysql", "sqlite",
+                "mongodb", "redis", "schema", "migration", "migrations", "query", "queries",
+            ],
+        ),
+        (
+            "sql",
+            "sql",
+            &[
+                "sql", "database", "db", "postgres", "postgresql", "mysql", "sqlite",
+                "schema", "migration", "query", "queries",
+            ],
+        ),
+        (
+            "docker",
+            "docker",
+            &["docker", "dockerfile", "container", "containers", "compose", "kubernetes", "k8s"],
+        ),
+        (
+            "devops",
+            "devops",
+            &[
+                "devops", "docker", "kubernetes", "k8s", "ci", "cd", "deploy",
+                "deployment", "pipeline", "terraform", "nginx",
+            ],
+        ),
+        (
+            "frontend",
+            "frontend",
+            &[
+                "frontend", "ui", "ux", "css", "html", "layout", "dashboard",
+                "responsive", "component", "components", "page", "form", "modal",
+                "navbar", "theme", "styling", "a11y", "accessibility", "browser",
+                "react", "vue", "svelte", "angular", "nextjs", "tailwind",
+            ],
+        ),
+        ("bash", "bash", &["bash", "shell", "sh", "zsh", "cli", "script", "scripts"]),
+        ("shell", "shell", &["shell", "bash", "sh", "zsh", "powershell", "terminal"]),
     ];
 
-    for (kw, domain) in domain_keywords {
+    for (kw, domain, cues) in domain_keywords {
         if has_token(&name_lower, &relative_lower, kw)
             && !profile.secondary_tech.is_empty()
-            && !profile.secondary_tech.contains(domain)
-            && !contains_word(task_lower, kw)
-            && !contains_word(task_lower, domain)
+            && !profile.secondary_tech.contains(*domain)
+            && !cues.iter().any(|cue| contains_word(task_lower, cue))
         {
             return false;
         }
