@@ -227,13 +227,42 @@ pub fn detect_mentioned_skills(text: &str, known_skill_names: &[String]) -> Vec<
     matched.into_iter().map(|(_, name)| name).collect()
 }
 
+const ACTION_REQUEST_VERBS: &[&str] = &[
+    "implement", "build", "create", "add", "fix", "refactor", "migrate",
+    "deploy", "optimize", "setup", "configure", "write", "update", "design",
+    "audit", "review", "debug", "triển khai", "tạo", "thêm", "sửa", "viết",
+    "tối ưu", "thiết kế", "xây dựng",
+];
+
+const POLITE_REQUEST_PREFIXES: &[&str] = &[
+    "can you ", "could you ", "would you ", "will you ", "please ",
+    "bạn có thể ", "giúp tôi ", "hãy ",
+];
+
+const PURE_QUESTION_MARKERS: &[&str] = &[
+    "how to", "what is", "what are", "why is", "why does", "where is",
+    "explain", "tại sao", "làm thế nào", "là gì", "giải thích",
+];
+
+const IMPLEMENT_START_VERBS: &[&str] = &[
+    "implement", "build", "create", "add", "fix", "refactor",
+    "migrate", "deploy", "optimize", "design", "write",
+];
+
 pub fn is_informational_question(text: &str) -> bool {
     let trimmed = text.trim();
+    let lower = trimmed.to_lowercase();
+    let has_pure_question_marker = PURE_QUESTION_MARKERS.iter().any(|m| contains_word(&lower, m));
+
     if trimmed.ends_with('?') || trimmed.ends_with("?\"") || trimmed.ends_with("?'") {
-        return true;
+        let is_polite_action_request = POLITE_REQUEST_PREFIXES.iter().any(|p| lower.starts_with(p))
+            && ACTION_REQUEST_VERBS.iter().any(|v| contains_word(&lower, v))
+            && !has_pure_question_marker;
+        if !is_polite_action_request {
+            return true;
+        }
     }
 
-    let lower = trimmed.to_lowercase();
     const QUESTION_PATTERNS: &[&str] = &[
         "how to", "how do", "how can", "how does", "what is", "what are",
         "why is", "why does", "where is", "when to", "who is", "which is",
@@ -243,8 +272,16 @@ pub fn is_informational_question(text: &str) -> bool {
         "cho hỏi", "giải thích", "so sánh"
     ];
 
+    let starts_with_implement_verb = lower
+        .split_whitespace()
+        .next()
+        .is_some_and(|w| IMPLEMENT_START_VERBS.contains(&w));
+
     for pat in QUESTION_PATTERNS {
         if contains_word(&lower, pat) {
+            if matches!(*pat, "explain" | "compare") && starts_with_implement_verb {
+                continue;
+            }
             return true;
         }
     }
@@ -279,6 +316,10 @@ mod tests {
         assert!(is_informational_question("what is Clean Architecture"));
         assert!(is_informational_question("giải thích cho tôi file này"));
         assert!(!is_informational_question("tạo chức năng đăng nhập cho tôi"));
+        assert!(!is_informational_question("Can you add JWT authentication middleware?"));
+        assert!(!is_informational_question("Could you refactor the login form?"));
+        assert!(is_informational_question("What is JWT authentication?"));
+        assert!(is_informational_question("Can you explain how JWT works?"));
     }
 
     #[test]

@@ -169,6 +169,13 @@ pub fn download_models() -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn is_meaningful_short_tech_token(word: &str) -> bool {
+    matches!(
+        word,
+        "ui" | "ux" | "db" | "ci" | "cd" | "go" | "js" | "ts" | "ai" | "ml" | "pr"
+    )
+}
+
 pub fn is_generic_skill_stopword(word: &str) -> bool {
     let clean = word
         .trim()

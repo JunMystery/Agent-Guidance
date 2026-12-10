@@ -134,7 +134,13 @@ pub fn handle_search(state: &WorkerState, req: SearchRequest) -> Result<SearchRe
         if let Ok(logits) = ce.score_batch(&req.query, &excerpts) {
             for (item, ce_logit) in candidate_items.iter_mut().zip(logits) {
                 let ce_prob = sigmoid(ce_logit);
-                item.score = item.score.clamp(0.0, 1.0) * 0.4 + ce_prob * 0.6;
+                let base = item.score.clamp(0.0, 1.0);
+                let blended = base * 0.4 + ce_prob * 0.6;
+                item.score = if ce_prob >= 0.20 && base >= 0.76 {
+                    blended.max((ce_prob * 0.55 + base * 0.72).min(0.95))
+                } else {
+                    blended
+                };
             }
             candidate_items.sort_by(|a, b| b.score.total_cmp(&a.score));
         }
