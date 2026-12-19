@@ -12,11 +12,10 @@ pub fn generate_code_skeleton(content: &str, file_path: &str) -> String {
 
     // 1. Try native Tree-Sitter AST parsing first for supported languages
     let lang = crate::context::ast::AstLanguage::from_path(file_path);
-    if lang.is_supported() {
-        if let Some(ast_skeleton) = crate::context::ast::AstEngine::generate_skeleton(content, lang, file_path) {
+    if lang.is_supported()
+        && let Some(ast_skeleton) = crate::context::ast::AstEngine::generate_skeleton(content, lang, file_path) {
             return ast_skeleton;
         }
-    }
 
     let mut skeleton = Vec::new();
     let mut i = 0;

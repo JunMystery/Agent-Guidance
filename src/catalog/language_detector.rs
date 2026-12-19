@@ -72,7 +72,7 @@ pub fn detect_language_profile(files: &[FileEntry], task_prompt: &str) -> Projec
     let mut profile = ProjectLanguageProfile::default();
 
     // Map extensions to primary programming languages
-    for (ext, _count) in &ext_counts {
+    for ext in ext_counts.keys() {
         match ext.as_str() {
             "rs" => {
                 profile.primary_languages.insert("rust".to_string());

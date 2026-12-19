@@ -233,13 +233,12 @@ pub async fn daemon_main(port: u16, project_path: Option<String>) {
 
 fn checkpoint_usage_db() {
     let db_path = crate::mcp::db::get_db_path();
-    if db_path.exists() {
-        if let Ok(conn) = rusqlite::Connection::open_with_flags(
+    if db_path.exists()
+        && let Ok(conn) = rusqlite::Connection::open_with_flags(
             &db_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         ) {
             let _ = conn.busy_timeout(Duration::from_millis(2000));
             let _ = conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
         }
-    }
 }

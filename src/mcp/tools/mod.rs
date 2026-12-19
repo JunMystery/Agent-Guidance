@@ -156,7 +156,8 @@ pub fn handle_tool_call(
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    let res = match handle_tool_call_internal(name, arguments, state) {
+    
+    match handle_tool_call_internal(name, arguments, state) {
         Ok(mut val) => {
             let duration = start_time.elapsed().as_millis() as u64;
 
@@ -217,8 +218,7 @@ pub fn handle_tool_call(
             crate::mcp::db::log_tool_call(name, op.as_deref(), target.as_deref(), 0, 0, duration, Some(&err.1), Some(logged_proj.as_ref()));
             Err(err)
         }
-    };
-    res
+    }
 }
 
 fn handle_tool_call_internal(

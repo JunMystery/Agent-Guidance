@@ -70,11 +70,10 @@ pub fn discover_skills_two_stage(
     let mut seen = std::collections::HashSet::new();
     let mut prioritized = Vec::new();
     for mentioned in mentioned_skills {
-        if let Some(item) = all_skills.iter().find(|s| s.name == *mentioned) {
-            if seen.insert(item.name.clone()) {
+        if let Some(item) = all_skills.iter().find(|s| s.name == *mentioned)
+            && seen.insert(item.name.clone()) {
                 prioritized.push((1.0, item.clone()));
             }
-        }
     }
     for (score, item) in boosted {
         if seen.insert(item.name.clone()) {

@@ -82,9 +82,9 @@ cargo test --bin agent-guidance
 
 Agent Guidance enforces strict internal code quality gates that all pull requests must respect:
 
-1. **300 LOC Hard Ceiling**:
-   - Every source code file (`.rs`) MUST remain strictly `< 300 LOC` (aim for `< 150 LOC` per sub-module).
-   - Decompose complex services into dedicated sub-modules rather than growing monolithic files.
+1. **Project-Adaptive Cohesion & Function Complexity**:
+   - File-size limits adapt to the repository baseline (`code_graph.db` + `.agent-guidance.toml`) with no hard 300/150 LOC file cap.
+   - Keep cohesive files intact; split mixed domains or complex functions following repo conventions (target functions `<= 60 LOC`, cyclomatic `<= 10`, cognitive `<= 15`, nesting `<= 4`).
 2. **Single Responsibility & Naming**:
    - Do NOT create junk-drawer files or compound plural suffixes (`*services.rs`, `*helpers.rs`, `*utils.rs`, `*controllers.rs`).
    - Each module must have a clear, singular purpose.

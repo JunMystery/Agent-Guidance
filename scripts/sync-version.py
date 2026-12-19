@@ -155,6 +155,28 @@ def main():
         f'With Agent Guidance ({v_version})'
     )
 
+    # 7b. Release workflow example & agent docs metadata
+    replace_in_file(
+        root / ".github" / "workflows" / "release.yml",
+        r'\(e\.g\. v[0-9\.]+\)',
+        f'(e.g. {v_version})'
+    )
+    replace_in_file(
+        root / "docs" / "development.md",
+        r'Rust package metadata \(v[0-9\.]+\)',
+        f'Rust package metadata ({v_version})'
+    )
+    replace_in_file(
+        root / "docs" / "reference" / "repo-map-for-agents.md",
+        r'for the MCP server \(v[0-9\.]+\)',
+        f'for the MCP server ({v_version})'
+    )
+    replace_in_file(
+        root / "docs" / "reference" / "repo-map-for-agents.md",
+        r'Rust package metadata \(v[0-9\.]+;',
+        f'Rust package metadata ({v_version};'
+    )
+
     # 8. Cargo.lock
     try:
         subprocess.run(["cargo", "check"], cwd=root, check=True, capture_output=True)

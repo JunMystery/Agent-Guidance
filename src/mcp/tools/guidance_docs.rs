@@ -43,14 +43,13 @@ pub(crate) fn handle_get(
     if cfg.server.is_remote() {
         let client = crate::client::default_client();
         let clean_id = crate::mcp::tools::skills::clean_skill_identifier(id);
-        if let Ok(slice) = client.slice_skill(&clean_id, task_context) {
-            if !slice.content.trim().is_empty() {
+        if let Ok(slice) = client.slice_skill(&clean_id, task_context)
+            && !slice.content.trim().is_empty() {
                 if !id.is_empty() {
                     crate::mcp::db::log_skill_load(id);
                 }
                 return Ok(slice.content);
             }
-        }
     }
 
     if let Some((_, content, _)) = crate::mcp::tools::skills_resolver::resolve_skill(
@@ -98,14 +97,13 @@ pub(crate) fn handle_docs(
             Ok(remote_res) => {
                 let mut docs_sections = Vec::new();
                 for hit in remote_res.skills {
-                    if let Ok(s) = client.slice_skill(&hit.name, search_term) {
-                        if !s.content.trim().is_empty() {
+                    if let Ok(s) = client.slice_skill(&hit.name, search_term)
+                        && !s.content.trim().is_empty() {
                             docs_sections.push(format!(
                                 "### Doc Skill: {}\nPath: skills/{}/SKILL.md\n\n{}",
                                 hit.name, hit.name, s.content
                             ));
                         }
-                    }
                 }
                 if !docs_sections.is_empty() {
                     return Ok(format!(

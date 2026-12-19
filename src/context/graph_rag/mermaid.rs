@@ -114,12 +114,11 @@ pub fn generate_architecture_mermaid(
         if let (Some(src_comm), Some(tgt_comm)) = (
             entity_to_comm.get(edge.source_id.as_str()),
             entity_to_comm.get(edge.target_id.as_str()),
-        ) {
-            if src_comm != tgt_comm && !rendered_edges.contains(&(src_comm.clone(), tgt_comm.clone())) {
+        )
+            && src_comm != tgt_comm && !rendered_edges.contains(&(src_comm.clone(), tgt_comm.clone())) {
                 out.push_str(&format!("    {} --> {}\n", src_comm, tgt_comm));
                 rendered_edges.insert((src_comm.clone(), tgt_comm.clone()));
             }
-        }
     }
 
     out

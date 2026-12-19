@@ -192,7 +192,7 @@ pub fn format_reusable_report(
                 sym.name, sym.file_path, sym.symbol_kind, sym.fan_in, shared_tag, sym.reusability_score
             ));
         }
-        out.push_str("\n");
+        out.push('\n');
     }
 
     if !clone_pairs.is_empty() {

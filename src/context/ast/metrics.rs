@@ -240,7 +240,7 @@ pub fn analyze_file_quality_with_thresholds(
         .into_iter()
         .filter(|f| f.is_flagged_with(&thresholds))
         .collect();
-    flagged.sort_by(|a, b| b.severity_score().cmp(&a.severity_score()));
+    flagged.sort_by_key(|b| std::cmp::Reverse(b.severity_score()));
 
     let file_loc_exceeded = total_lines > thresholds.soft_file_loc;
     let should_warn_file_loc = file_loc_exceeded

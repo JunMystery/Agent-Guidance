@@ -55,8 +55,8 @@ fn collect_function_dataflow(
         _ => (false, None, node, None),
     };
 
-    if is_func {
-        if let Some(func_name) = func_name_opt {
+    if is_func
+        && let Some(func_name) = func_name_opt {
             let params = extract_formal_parameters(target_node, source, lang);
             let mut param_names: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
             let mut alias_map: HashMap<String, String> = HashMap::new();
@@ -68,7 +68,6 @@ fn collect_function_dataflow(
 
             results.push((func_name, params, call_args));
         }
-    }
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
@@ -183,15 +182,14 @@ fn analyze_body_dataflow(
 
     // 2. Call expression inspection
     let is_call = if lang == AstLanguage::Python { k == "call" } else { k == "call_expression" };
-    if is_call {
-        if let Some(func_node) = node.child_by_field_name("function") {
+    if is_call
+        && let Some(func_node) = node.child_by_field_name("function") {
             let callee_name = extract_callee_name(func_node, source);
             if !callee_name.is_empty() {
                 let line = node.start_position().row + 1;
                 extract_arguments_from_call(node, source, &callee_name, line, params, alias_map, call_args);
             }
         }
-    }
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {

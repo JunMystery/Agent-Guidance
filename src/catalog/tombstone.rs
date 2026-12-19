@@ -107,12 +107,12 @@ mod tests {
 
     #[test]
     fn test_add_and_remove_tombstones() {
-        let _ = add_tombstones(&["test-tomb-x", "test-tomb-y"]);
+        let _ = add_tombstones(["test-tomb-x", "test-tomb-y"]);
         let current = load_tombstones();
         assert!(current.contains("test-tomb-x"));
         assert!(current.contains("test-tomb-y"));
 
-        let _ = remove_tombstones(&["test-tomb-x", "test-tomb-y"]);
+        let _ = remove_tombstones(["test-tomb-x", "test-tomb-y"]);
         let after = load_tombstones();
         assert!(!after.contains("test-tomb-x"));
         assert!(!after.contains("test-tomb-y"));

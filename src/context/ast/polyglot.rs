@@ -183,14 +183,13 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
         .collect();
 
     for sym in &mut symbols {
-        if sym.kind == "function" && sym.parent_symbol.is_none() {
-            if let Some((parent_name, _, _)) = type_spans
+        if sym.kind == "function" && sym.parent_symbol.is_none()
+            && let Some((parent_name, _, _)) = type_spans
                 .iter()
                 .find(|(_, start, end)| sym.start_line > *start && sym.end_line <= *end)
             {
                 sym.parent_symbol = Some(parent_name.clone());
             }
-        }
     }
 
     symbols
@@ -203,8 +202,8 @@ pub fn extract_calls(content: &str, lang: AstLanguage) -> Vec<AstCall> {
 
     if matches!(lang, AstLanguage::Shell) {
         for (idx, line) in content.lines().enumerate() {
-            if let Some(cap) = SHELL_SOURCE_RE.captures(line) {
-                if let Some(target) = cap.get(1) {
+            if let Some(cap) = SHELL_SOURCE_RE.captures(line)
+                && let Some(target) = cap.get(1) {
                     calls.push(AstCall {
                         caller_name: None,
                         callee_name: target.as_str().to_string(),
@@ -213,7 +212,6 @@ pub fn extract_calls(content: &str, lang: AstLanguage) -> Vec<AstCall> {
                         namespace: None,
                     });
                 }
-            }
         }
     }
 

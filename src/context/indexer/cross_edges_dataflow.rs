@@ -26,8 +26,8 @@ pub fn resolve_dataflow_edges(
             Err(_) => continue,
         };
         let lang = AstLanguage::from_path(rel_path);
-        if lang.supports_dataflow() {
-            if let Some(tree) = AstEngine::parse(&content, lang) {
+        if lang.supports_dataflow()
+            && let Some(tree) = AstEngine::parse(&content, lang) {
                 let df_data = extract_dataflow(tree.root_node(), content.as_bytes(), lang);
                 for (func_name, params, call_args) in df_data {
                     file_func_params
@@ -40,7 +40,6 @@ pub fn resolve_dataflow_edges(
                     }
                 }
             }
-        }
     }
 
     if all_call_args.is_empty() {
@@ -74,7 +73,8 @@ pub fn resolve_dataflow_edges(
         }
     }
 
-    let mut records: Vec<(String, String, String, String, usize, usize, String, f64)> = Vec::new();
+    type DataflowRecord = (String, String, String, String, usize, usize, String, f64);
+    let mut records: Vec<DataflowRecord> = Vec::new();
 
     // 3. Resolve caller symbol ID, callee symbol ID, and target parameter name
     for (file_path, caller_name, arg) in all_call_args {
@@ -154,14 +154,11 @@ fn resolve_target_param(
     file_func_params: &HashMap<String, HashMap<String, Vec<FormalParam>>>,
     id_to_meta: &HashMap<&str, (&str, &str)>,
 ) -> String {
-    if let Some(&(file_path, name)) = id_to_meta.get(target_id) {
-        if let Some(func_map) = file_func_params.get(file_path) {
-            if let Some(params) = func_map.get(name) {
-                if let Some(param) = params.get(arg_index) {
+    if let Some(&(file_path, name)) = id_to_meta.get(target_id)
+        && let Some(func_map) = file_func_params.get(file_path)
+            && let Some(params) = func_map.get(name)
+                && let Some(param) = params.get(arg_index) {
                     return param.name.clone();
                 }
-            }
-        }
-    }
     format!("arg{}", arg_index)
 }

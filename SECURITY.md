@@ -56,4 +56,4 @@ Please include:
 
 - **Bearer Token Protection**: When binding the remote server worker to `0.0.0.0`, always configure a strong `--api-key` to prevent unauthorized network access.
 - **Stdio Isolation**: Keep your IDE client MCP configurations scoped to trusted environments.
-- **Workflow State Enforcement**: Do not bypass `workflow_gate` stage checks or 300 LOC limits with unverified scripts.
+- **Workflow State Enforcement**: Do not bypass `workflow_gate` stage checks or adaptive cohesion/complexity advisories with unverified scripts.

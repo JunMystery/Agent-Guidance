@@ -7,6 +7,7 @@ pub(crate) fn format_search_output(
     formatted_results: &[String],
     options: &[String],
     engine_name: &str,
+    auto_select_skills: bool,
 ) -> Result<String, (i32, String)> {
     let results_body = if formatted_results.is_empty() {
         "No matching skills found.".to_string()
@@ -32,6 +33,11 @@ pub(crate) fn format_search_output(
     let next_step_prompt = if formatted_results.is_empty() {
         format!(
             "-> No matching skills found. Proceed to planning or `project_context`.{}",
+            gen_ui_note
+        )
+    } else if auto_select_skills {
+        format!(
+            "-> SKILL_AUTO_SELECT: Auto Skill Selection is ON. Evaluate the matched skills above and immediately call `select_skills(skills=[...])` with only genuinely relevant skill(s) (or `select_skills(skills=[])` if none apply) — do NOT prompt the user with `ask_question`.{}",
             gen_ui_note
         )
     } else {
@@ -124,8 +130,8 @@ pub(crate) fn extract_description(content: &str) -> Option<String> {
             }
         }
 
-        if !line.starts_with([' ', '\t']) {
-            if let Some(rest) = t.strip_prefix("description:") {
+        if !line.starts_with([' ', '\t'])
+            && let Some(rest) = t.strip_prefix("description:") {
                 let val = rest.trim();
                 if matches!(val, ">" | "|" | ">-" | "|-" | "") {
                     collecting_block = true;
@@ -134,7 +140,6 @@ pub(crate) fn extract_description(content: &str) -> Option<String> {
                     break;
                 }
             }
-        }
     }
 
     if raw_desc.is_none() && !block_parts.is_empty() {

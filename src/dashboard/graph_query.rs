@@ -231,13 +231,11 @@ pub fn load_connected_graph_data(conn: &Connection, max_nodes: usize) -> Result<
         let mut n_stmt = conn.prepare(&n_sql)?;
 
         for (nid, _) in ranked_neighbors.into_iter().take(remaining_budget) {
-            if let Ok(mut q) = n_stmt.query([&nid]) {
-                if let Ok(Some(row)) = q.next() {
-                    if let Ok((id, val)) = parse_node_row(&row, has_rich_cols) {
+            if let Ok(mut q) = n_stmt.query([&nid])
+                && let Ok(Some(row)) = q.next()
+                    && let Ok((id, val)) = parse_node_row(row, has_rich_cols) {
                         node_map.insert(id, val);
                     }
-                }
-            }
         }
     }
 

@@ -127,14 +127,13 @@ pub fn handle_api_server_config(mut request: Request) {
             }
 
             let mut ide_status = "Skipped".to_string();
-            if req_data.auto_configure_ide.unwrap_or(true) {
-                if let Ok(exe) = env::current_exe() {
+            if req_data.auto_configure_ide.unwrap_or(true)
+                && let Ok(exe) = env::current_exe() {
                     match run_setup(&exe) {
                         Ok(_) => ide_status = "Updated across IDEs".to_string(),
                         Err(e) => ide_status = format!("Partial error: {}", e),
                     }
                 }
-            }
 
             let (api_key_configured, safe_cfg) = redacted_config(cfg);
             let payload = json!({
@@ -182,13 +181,15 @@ pub fn handle_api_test_connection(mut request: Request) {
         return;
     }
 
-    let mut test_server = ServerConfig::default();
-    test_server.url = req_data.url.trim().to_string();
-    test_server.api_key = resolve_test_api_key(
-        &req_data.url,
-        req_data.api_key,
-        &current_config().server,
-    );
+    let mut test_server = ServerConfig {
+        url: req_data.url.trim().to_string(),
+        api_key: resolve_test_api_key(
+            &req_data.url,
+            req_data.api_key,
+            &current_config().server,
+        ),
+        ..Default::default()
+    };
     if let Some(t) = req_data.timeout_ms {
         test_server.timeout_ms = t;
     }
@@ -219,9 +220,11 @@ mod tests {
 
     #[test]
     fn test_resolve_test_api_key_fallback() {
-        let mut cfg = ServerConfig::default();
-        cfg.url = "http://10.0.0.5:11998".to_string();
-        cfg.api_key = "stored_secret".to_string();
+        let cfg = ServerConfig {
+            url: "http://10.0.0.5:11998".to_string(),
+            api_key: "stored_secret".to_string(),
+            ..Default::default()
+        };
 
         assert_eq!(resolve_test_api_key("http://10.0.0.5:11998/", None, &cfg), "stored_secret");
         assert_eq!(resolve_test_api_key("http://10.0.0.5:11998", Some("  ".into()), &cfg), "stored_secret");

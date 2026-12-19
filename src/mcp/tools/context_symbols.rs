@@ -164,14 +164,14 @@ pub(crate) fn handle_references(
     let search_term = if query.is_empty() { rel_path } else { query };
 
     // Fast Path 2: Query SQLite CodeGraphDb FTS5 index (< 5ms)
-    if let Ok(db) = CodeGraphDb::open_for_project(proj_path) {
-        if let Ok(hits) = db.search_content_fts(search_term, 30) {
+    if let Ok(db) = CodeGraphDb::open_for_project(proj_path)
+        && let Ok(hits) = db.search_content_fts(search_term, 30) {
             let term_lower = search_term.to_lowercase();
             for (path, start_line, end_line, snippet) in hits {
                 let mut reported_line = start_line;
                 let mut reported_snip = snippet.lines().next().unwrap_or(&snippet).trim().to_string();
-                if let Ok(full_file) = validate_path(proj_path, &path) {
-                    if let Ok(file_content) = std::fs::read_to_string(&full_file) {
+                if let Ok(full_file) = validate_path(proj_path, &path)
+                    && let Ok(file_content) = std::fs::read_to_string(&full_file) {
                         for (idx, line_text) in file_content.lines().enumerate() {
                             let line_no = idx + 1;
                             if line_no >= start_line && line_no <= end_line && line_text.to_lowercase().contains(&term_lower) {
@@ -181,7 +181,6 @@ pub(crate) fn handle_references(
                             }
                         }
                     }
-                }
                 let bounded = if reported_snip.chars().count() > 100 {
                     crate::mcp::tools::helpers::truncate_chars(&reported_snip, 100).to_string()
                 } else {
@@ -193,15 +192,14 @@ pub(crate) fn handle_references(
                 }
             }
         }
-    }
 
     // Fallback: Filesystem scan (depth 12) if DB is empty/uninitialized
     if refs.is_empty() {
         let files = scan_project(proj_path, 12);
         let query_lower = search_term.to_lowercase();
         for file in files.iter().filter(|f| f.file_type == "file") {
-            if let Ok(path) = validate_path(proj_path, &file.path) {
-                if let Ok(content) = std::fs::read_to_string(&path) {
+            if let Ok(path) = validate_path(proj_path, &file.path)
+                && let Ok(content) = std::fs::read_to_string(&path) {
                     for (line_num, line) in content.lines().enumerate() {
                         if line.to_lowercase().contains(&query_lower) {
                             let trimmed = line.trim();
@@ -217,7 +215,6 @@ pub(crate) fn handle_references(
                         }
                     }
                 }
-            }
             if refs.len() >= 30 {
                 break;
             }

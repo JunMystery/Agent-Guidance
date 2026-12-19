@@ -47,13 +47,11 @@ pub fn save_hierarchy(project_path: &Path, hierarchy: &CommunityHierarchy) -> Re
 
 pub fn load_hierarchy(project_path: &Path) -> Option<CommunityHierarchy> {
     let file_path = communities_file_path(project_path);
-    if file_path.exists() {
-        if let Ok(content) = fs::read_to_string(&file_path) {
-            if let Ok(hierarchy) = serde_json::from_str::<CommunityHierarchy>(&content) {
+    if file_path.exists()
+        && let Ok(content) = fs::read_to_string(&file_path)
+            && let Ok(hierarchy) = serde_json::from_str::<CommunityHierarchy>(&content) {
                 return Some(hierarchy);
             }
-        }
-    }
     None
 }
 

@@ -308,8 +308,8 @@ pub(crate) fn handle_read(
             // 2. AST Semantic Context Slicing (Zoom Read)
             if let Some(symbol) = target_symbol.filter(|_| {
                 view_mode == "zoom" || view_mode == "slice"
-            }) {
-                if let Some(slice) = crate::optimizer::skeleton::generate_zoom_slice(&content, resolved_subpath, symbol) {
+            })
+                && let Some(slice) = crate::optimizer::skeleton::generate_zoom_slice(&content, resolved_subpath, symbol) {
                     let body = format!(
                         "```\n{}\n```\n[ag: Zoom Read (focus: {}) | {} folded functions, ~{}% token reduction]",
                         slice.sliced_content,
@@ -320,7 +320,6 @@ pub(crate) fn handle_read(
                     state.ast_cache.insert(cache_key, body.clone(), full_path, full_file_tokens);
                     return format!("{}{}", body, eval_auth(state));
                 }
-            }
 
             // 3. Fallback to isolated symbol snippet or bounded file content
             let mut display_lines = lines;
@@ -333,9 +332,9 @@ pub(crate) fn handle_read(
             if let Some(symbol) = target_symbol {
                 let lang = crate::context::ast::AstLanguage::from_path(resolved_subpath);
                 let mut ast_snippet = None;
-                if lang.is_supported() {
-                    if let Some(ast_sym) = crate::context::ast::AstEngine::find_symbol(&content, lang, symbol) {
-                        if ast_sym.start_line > 0
+                if lang.is_supported()
+                    && let Some(ast_sym) = crate::context::ast::AstEngine::find_symbol(&content, lang, symbol)
+                        && ast_sym.start_line > 0
                             && ast_sym.start_line <= total_lines
                             && ast_sym.end_line <= total_lines
                             && ast_sym.end_line >= ast_sym.start_line
@@ -343,8 +342,6 @@ pub(crate) fn handle_read(
                             line_offset = ast_sym.start_line;
                             ast_snippet = Some(display_lines[ast_sym.start_line - 1..ast_sym.end_line].to_vec());
                         }
-                    }
-                }
 
                 if let Some(snippet) = ast_snippet {
                     display_lines = snippet;
@@ -439,8 +436,8 @@ pub(crate) fn handle_read(
                 }
             }
 
-            if let Some(symbol) = target_symbol {
-                if !symbol_found && total_lines > read_budget.default_read_cap && !is_exempt {
+            if let Some(symbol) = target_symbol
+                && !symbol_found && total_lines > read_budget.default_read_cap && !is_exempt {
                     let skeleton = crate::optimizer::skeleton::generate_code_skeleton(&content, resolved_subpath);
                     let body = format!(
                         "# Symbol Not Found: '{}' in {} ({} total lines)\n\n> [!WARNING] Target symbol `{}` was not found. Falling back to AST Structural Skeleton.\n\n```\n{}\n```",
@@ -449,7 +446,6 @@ pub(crate) fn handle_read(
                     state.ast_cache.insert(cache_key, body.clone(), full_path, full_file_tokens);
                     return format!("{}{}", body, eval_auth(state));
                 }
-            }
 
             let count = display_lines.len();
             let render_cap = if symbol_found {

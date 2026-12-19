@@ -26,12 +26,10 @@ fn register_vscode_cli(bin_str: &str, server_id: &str) {
             if let Ok(output) = std::process::Command::new(cmd)
                 .args(["--add-mcp", &vscode_payload])
                 .output()
-            {
-                if output.status.success() {
+                && output.status.success() {
                     info!("Successfully registered with {} via CLI (--add-mcp)", cmd);
                     break;
                 }
-            }
         }
     }
 }
@@ -46,12 +44,10 @@ fn register_claude_cli(bin_str: &str, server_id: &str) {
         if let Ok(output) = std::process::Command::new(cmd)
             .args(["mcp", "add", "--scope", "user", server_id, "--", bin_str])
             .output()
-        {
-            if output.status.success() {
+            && output.status.success() {
                 info!("Successfully registered with Claude Code via CLI");
                 break;
             }
-        }
     }
 }
 
@@ -65,11 +61,9 @@ fn register_codex_cli(bin_str: &str, server_id: &str) {
         if let Ok(output) = std::process::Command::new(cmd)
             .args(["mcp", "add", server_id, "--", bin_str])
             .output()
-        {
-            if output.status.success() {
+            && output.status.success() {
                 info!("Successfully registered with Codex via CLI");
                 break;
             }
-        }
     }
 }

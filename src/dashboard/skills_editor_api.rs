@@ -22,12 +22,11 @@ pub fn handle_api_skills_content(request: Request) {
 
     for pair in query_param.split('&') {
         let mut parts = pair.split('=');
-        if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
-            if k == "name" {
+        if let (Some(k), Some(v)) = (parts.next(), parts.next())
+            && k == "name" {
                 skill_name = super::router::url_decode(v);
                 break;
             }
-        }
     }
 
     if !is_valid_skill_slug(&skill_name) {

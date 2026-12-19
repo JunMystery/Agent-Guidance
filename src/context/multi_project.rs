@@ -30,9 +30,9 @@ pub fn discover_linked_projects(primary_path: &Path) -> Vec<LinkedProject> {
 
     // 1. From .agent-context/linked_projects.json
     let config_file = primary_path.join(".agent-context").join("linked_projects.json");
-    if let Ok(content) = std::fs::read_to_string(&config_file) {
-        if let Ok(val) = serde_json::from_str::<Value>(&content) {
-            if let Some(arr) = val.as_array() {
+    if let Ok(content) = std::fs::read_to_string(&config_file)
+        && let Ok(val) = serde_json::from_str::<Value>(&content)
+            && let Some(arr) = val.as_array() {
                 for item in arr {
                     if let Some(path_str) = item.as_str() {
                         add_project_if_valid(primary_path, path_str, None, &primary_canonical, &mut projects);
@@ -45,8 +45,6 @@ pub fn discover_linked_projects(primary_path: &Path) -> Vec<LinkedProject> {
                     }
                 }
             }
-        }
-    }
 
     // 2. From AGENT_GUIDANCE_LINKED_PROJECTS environment variable
     if let Ok(env_val) = std::env::var("AGENT_GUIDANCE_LINKED_PROJECTS") {
@@ -102,13 +100,12 @@ pub fn search_linked_symbols(
 ) -> Vec<(String, String, String, usize)> {
     let mut results = Vec::new();
     for proj in linked {
-        if let Some(db) = proj.open_db() {
-            if let Ok(syms) = db.search_symbols(query, limit_per_project) {
+        if let Some(db) = proj.open_db()
+            && let Ok(syms) = db.search_symbols(query, limit_per_project) {
                 for (path, name, line) in syms {
                     results.push((proj.name.clone(), path, name, line));
                 }
             }
-        }
     }
     results
 }
@@ -121,13 +118,12 @@ pub fn search_linked_content(
 ) -> Vec<(String, String, usize, usize, String)> {
     let mut results = Vec::new();
     for proj in linked {
-        if let Some(db) = proj.open_db() {
-            if let Ok(hits) = db.search_content_fts(query, limit_per_project) {
+        if let Some(db) = proj.open_db()
+            && let Ok(hits) = db.search_content_fts(query, limit_per_project) {
                 for (path, start, end, snip) in hits {
                     results.push((proj.name.clone(), path, start, end, snip));
                 }
             }
-        }
     }
     results
 }

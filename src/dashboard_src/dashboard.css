@@ -48,6 +48,101 @@
   border-color: #3b82f6;
   outline: none;
 }
+.rules-policy-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin: 16px 20px;
+  padding: 14px 18px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-md, 8px);
+}
+.rules-policy-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rules-policy-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rules-policy-title {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.rules-policy-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.badge-policy-on {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+}
+.badge-policy-off {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+}
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.toggle-slider {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-tertiary, #334155);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+.toggle-slider::before {
+  content: "";
+  position: absolute;
+  height: 18px;
+  width: 18px;
+  left: 2px;
+  top: 2px;
+  background: #f8fafc;
+  border-radius: 50%;
+  transition: transform 0.18s ease;
+}
+.toggle-switch input:checked + .toggle-slider {
+  background: #22c55e;
+  border-color: #16a34a;
+}
+.toggle-switch input:checked + .toggle-slider::before {
+  transform: translateX(20px);
+}
+.toggle-switch input:focus-visible + .toggle-slider {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+.toggle-switch input:disabled + .toggle-slider {
+  opacity: 0.55;
+  cursor: wait;
+}
 
 /* Skill Editor Modal */
 .modal-backdrop {

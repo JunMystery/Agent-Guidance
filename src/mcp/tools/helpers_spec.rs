@@ -78,11 +78,10 @@ fn parse_numbers(s: &str) -> Option<(usize, usize)> {
         if start > 0 && end >= start {
             return Some((start, end));
         }
-    } else if let Ok(single) = s.parse::<usize>() {
-        if single > 0 {
+    } else if let Ok(single) = s.parse::<usize>()
+        && single > 0 {
             return Some((single, single));
         }
-    }
     None
 }
 

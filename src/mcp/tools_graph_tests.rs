@@ -107,8 +107,10 @@ fn test_query_graph_data_on_actual_project() {
     if res["graph_available"].as_bool().unwrap_or(false) {
         let total_nodes = res["total_nodes"].as_u64().unwrap_or(0);
         let communities = res["communities"].as_array();
-        if total_nodes > 0 && communities.is_some() {
-            println!("Actual project graph: nodes={}, communities={}", total_nodes, communities.unwrap().len());
+        if total_nodes > 0
+            && let Some(arr) = communities
+        {
+            println!("Actual project graph: nodes={}, communities={}", total_nodes, arr.len());
         }
     }
 }

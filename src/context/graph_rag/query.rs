@@ -61,7 +61,7 @@ pub fn execute_global_search(query: &str, hierarchy: &CommunityHierarchy) -> Que
         }
     }
 
-    scored_communities.sort_by(|a, b| b.0.cmp(&a.0));
+    scored_communities.sort_by_key(|b| std::cmp::Reverse(b.0));
 
     for (_, comm) in scored_communities.iter().take(6) {
         let mut block = format!(
@@ -96,15 +96,14 @@ pub fn execute_local_search(
     let mut sections = Vec::new();
 
     // 0. AI Agent Domain Summaries & Semantic Knowledge
-    if let Ok(summaries) = db.search_domain_summaries_fts(query, 3) {
-        if !summaries.is_empty() {
+    if let Ok(summaries) = db.search_domain_summaries_fts(query, 3)
+        && !summaries.is_empty() {
             let mut summary_block = String::from("### AI Agent Domain Summaries\n");
             for s in summaries {
                 summary_block.push_str(&format!("- **{}** (`{}`): {}\n", s.title, s.module_path, s.summary));
             }
             sections.push(summary_block);
         }
-    }
 
     // 1. Direct Multi-Hop Neighborhood Fetch
     if let Ok(Some(n)) = super::neighborhood::fetch_symbol_neighborhood(db, hierarchy, query) {
@@ -165,8 +164,8 @@ pub fn execute_local_search(
         }
     }
 
-    if let Ok(edges) = db.query_semantic_edges_for_symbol(query) {
-        if !edges.is_empty() {
+    if let Ok(edges) = db.query_semantic_edges_for_symbol(query)
+        && !edges.is_empty() {
             let mut edge_block = String::from("#### Semantic Edges (AI Inferred)\n");
             for e in edges.iter().take(6) {
                 let desc = e.description.as_deref().unwrap_or("—");
@@ -174,7 +173,6 @@ pub fn execute_local_search(
             }
             sections.push(edge_block);
         }
-    }
 
     Ok(QueryResult {
         mode: GraphRagQueryMode::Local,

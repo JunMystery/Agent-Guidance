@@ -16,7 +16,7 @@ pub fn get_tools_list() -> Value {
 fn tool_task_pipeline() -> Value {
     json!({
                 "name": "task_pipeline",
-                "description": "CALL FIRST before any coding task. Initializes workspace context, resets phase state, detects architecture, and checks modularity blueprint in ONE call. You MUST pass project_path and phase.",
+                "description": "CALL FIRST before any coding task. Initializes workspace context, resets phase state, detects architecture, checks adaptive cohesion blueprint, and bundles skill discovery (Auto Skill Selection ON by default, toggleable in Dashboard #rules) in ONE call. You MUST pass project_path and phase.",
                 "annotations": {
                     "title": "Initialize Task Pipeline",
                     "readOnlyHint": false,
@@ -41,7 +41,7 @@ fn tool_task_pipeline() -> Value {
 fn tool_select_skills() -> Value {
     json!({
                 "name": "select_skills",
-                "description": "Confirm which proposed or catalog skills to load into the active conversation context. Returns compressed SKILL.md contents inline. Pass skill names (e.g. ['android-clean-architecture']), or pass an empty array [] to skip all.",
+                "description": "Load proposed or catalog skills into the active conversation context. Returns compressed SKILL.md contents inline. When Auto Skill Selection is ON (default, toggleable in Dashboard #rules), call directly with genuinely relevant skill names (or [] to skip) without prompting the user; when OFF, user confirmation via user_confirmed=true is required.",
                 "annotations": {
                     "title": "Load Selected Skills",
                     "readOnlyHint": false,
@@ -67,7 +67,7 @@ fn tool_select_skills() -> Value {
                         },
                         "user_confirmed": {
                             "type": "boolean",
-                            "description": "Whether user explicitly confirmed/selected the skills"
+                            "description": "Whether user explicitly confirmed/selected the skills (required only when Auto Skill Selection is toggled OFF in Dashboard #rules)"
                         },
                         "autonomous": {
                             "type": "boolean",

@@ -198,7 +198,7 @@ pub(crate) fn handle(
                 .or_else(|| arguments.get("symbol"))
                 .or_else(|| arguments.get("name"))
                 .and_then(|t| t.as_str())
-                .or_else(|| if !query.is_empty() { Some(query) } else { None })
+                .or(if !query.is_empty() { Some(query) } else { None })
                 .unwrap_or("");
             handle_subgraph_bundle(&arguments, &proj_path, target, state)
         }

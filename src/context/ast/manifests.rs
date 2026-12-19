@@ -48,18 +48,16 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
             }
         }
         AstLanguage::CargoManifest => {
-            if let Ok(val) = content.parse::<toml::Value>() {
-                if let Some(pkg) = val.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()) {
+            if let Ok(val) = content.parse::<toml::Value>()
+                && let Some(pkg) = val.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()) {
                     symbols.push(build_sym(pkg, "manifest", 1, &lines, lang, None));
                 }
-            }
         }
         AstLanguage::NpmManifest => {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(content) {
-                if let Some(name) = val.get("name").and_then(|n| n.as_str()) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(content)
+                && let Some(name) = val.get("name").and_then(|n| n.as_str()) {
                     symbols.push(build_sym(name, "manifest", 1, &lines, lang, None));
                 }
-            }
         }
         AstLanguage::Cmake => {
             for cap in CMAKE_TARGET_RE.captures_iter(content) {

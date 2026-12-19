@@ -216,8 +216,7 @@ pub(crate) fn extract_skill_name(content: &str, fallback: &str) -> String {
             if !title.is_empty() {
                 let slug: String = title
                     .to_lowercase()
-                    .replace(' ', "-")
-                    .replace('_', "-")
+                    .replace([' ', '_'], "-")
                     .chars()
                     .filter(|c| c.is_alphanumeric() || *c == '-')
                     .collect();

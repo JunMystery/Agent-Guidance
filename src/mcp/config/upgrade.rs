@@ -236,11 +236,10 @@ pub fn run_upgrade() -> Result<()> {
     }
 
     let _ = fs::remove_dir_all(&tmp_dir);
-    if let Ok(mut entries) = fs::read_dir(&staging_root) {
-        if entries.next().is_none() {
+    if let Ok(mut entries) = fs::read_dir(&staging_root)
+        && entries.next().is_none() {
             let _ = fs::remove_dir(&staging_root);
         }
-    }
 
     println!("Successfully installed the latest release binary!");
     println!();

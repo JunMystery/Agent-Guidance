@@ -37,9 +37,9 @@ pub fn handle_api_skills_registry(request: Request) {
     let mut skill_items = Vec::new();
     let bin_path = skills_bin_path();
 
-    if bin_path.exists() {
-        if let Ok(bytes) = fs::read(&bin_path) {
-            if let Ok(bin) = SkillsBinary::deserialize(&bytes) {
+    if bin_path.exists()
+        && let Ok(bytes) = fs::read(&bin_path)
+            && let Ok(bin) = SkillsBinary::deserialize(&bytes) {
                 for rec in bin.skills {
                     let name = rec.name;
                     let sections = rec.content.matches("\n## ").count() + 1;
@@ -56,8 +56,6 @@ pub fn handle_api_skills_registry(request: Request) {
                     }));
                 }
             }
-        }
-    }
 
     // Also include any staged skills not yet compiled into binary
     for staged in staging_skills {

@@ -51,7 +51,7 @@ The web dashboard is organized into primary views accessible via the responsive 
 - **Executive Metric Cards & KPI Header**:
   - Total Operations / Tool Invocations executed across sessions.
   - Context Shielded (Avoided tokens vs. baseline density multiplier, strictly clamped $\ge 0$).
-  - Graph Precision (% AST noise filtered against the 300-line token read budget, strictly clamped $\ge 0\%$).
+  - Graph Precision (% AST noise filtered against the function-aware token read budget, strictly clamped $\ge 0\%$).
   - Average execution latency (ms).
   - Context reduction percentage (typically 30–50% savings).
   - Active IDE client sessions.
@@ -103,7 +103,7 @@ The visualizer offers 3 specialized modes to explore and analyze codebase archit
 - **Searchable Catalog (629 Embedded + Staged)**: Browse embedded and staged skills (`~/.agent-guidance/staging/skills/`), preview rendered markdown, create/edit overrides, revert overrides to embedded defaults, delete skills cleanly with tombstone tracking, and trigger incremental binary reindexing.
 
 ### 6. Tool Micro-Rules Editor (`#rules`)
-- **Per-Project & Global Rules**: Toggle or customize MCP tool micro-rules while automatically upgrading legacy hard-cap defaults to the 300 LOC soft cohesion + AST complexity guidance rules.
+- **Skill Selection Policy & Tool Micro-Rules**: Toggle **Auto Skill Selection** ON/OFF (ON by default, Global + Project override with instant auto-save) and customize MCP tool micro-rules while automatically upgrading legacy hard-cap defaults to project-adaptive cohesion, AST complexity, and Reusability-First guidance rules.
 
 ### 7. Server & Connection Settings (`#settings`)
 - **Remote ML Worker Configuration**: Switch between local standalone and Remote ML Worker modes, test server latency/health (automatically reusing the stored server key when testing the saved URL), configure Bearer keys (`api_key_configured` status flag without exposing raw secrets), and clear saved keys cleanly (`clear_api_key`).

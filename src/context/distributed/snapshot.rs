@@ -51,15 +51,14 @@ pub fn import_graph_snapshot(
 
     // 1. Verify Checksum
     let actual_checksum = compute_file_checksum(snapshot_file)?;
-    if let Some(expected) = expected_checksum {
-        if actual_checksum != expected {
+    if let Some(expected) = expected_checksum
+        && actual_checksum != expected {
             bail!(
                 "Snapshot checksum mismatch: expected {}, got {}",
                 expected,
                 actual_checksum
             );
         }
-    }
 
     // 2. Copy into unique staging file so caller's snapshot stays untouched, then verify SQLite integrity
     let agent_ctx = project_path.join(".agent-context");

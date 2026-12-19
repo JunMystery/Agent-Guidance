@@ -55,7 +55,7 @@ pub fn run_windows_tray(port: u16) {
 
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, port as isize);
 
-        let mut icon = LoadIconW(hinstance, 1 as *const u16);
+        let mut icon = LoadIconW(hinstance, std::ptr::dangling::<u16>());
         let mut owns_icon = false;
         if icon == 0 {
             icon = CreateIconFromResourceEx(
@@ -183,7 +183,7 @@ unsafe extern "system" fn tray_wnd_proc(
                         open_folder(std::path::Path::new(&appdata).join("agent-guidance").as_path());
                     }
                 } else if cmd == IDM_ABOUT {
-                    show_about_dialog(hwnd as isize, env!("CARGO_PKG_VERSION"));
+                    show_about_dialog(hwnd, env!("CARGO_PKG_VERSION"));
                 } else if cmd == IDM_EXIT {
                     PostQuitMessage(0);
                 }

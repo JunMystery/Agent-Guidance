@@ -22,11 +22,10 @@ pub fn get_db_path() -> PathBuf {
     if cfg!(test) {
         return std::env::temp_dir().join(format!("ag_test_usage_{}.db", std::process::id()));
     }
-    if let Ok(p) = std::env::var("AGENT_GUIDANCE_DB_PATH") {
-        if !p.trim().is_empty() {
+    if let Ok(p) = std::env::var("AGENT_GUIDANCE_DB_PATH")
+        && !p.trim().is_empty() {
             return PathBuf::from(p.trim());
         }
-    }
     dirs::home_dir()
         .map(|h| h.join(".agent-guidance").join("usage.db"))
         .unwrap_or_else(|| PathBuf::from("usage.db"))

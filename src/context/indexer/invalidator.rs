@@ -30,7 +30,7 @@ fn is_unsafe_rel_path(clean_path: &str) -> bool {
 pub fn is_file_dirty(project_path: &Path, rel_path: &str) -> bool {
     let clean_path = rel_path
         .trim()
-        .trim_start_matches(|c| c == '/' || c == '\\')
+        .trim_start_matches(['/', '\\'])
         .replace('\\', "/");
 
     if is_unsafe_rel_path(&clean_path) || crate::context::exclusion::is_excluded_path(&clean_path) {
@@ -75,7 +75,7 @@ pub fn invalidate_and_sync_file(
     let start = Instant::now();
     let clean_path = rel_path
         .trim()
-        .trim_start_matches(|c| c == '/' || c == '\\')
+        .trim_start_matches(['/', '\\'])
         .replace('\\', "/");
 
     let mut report = FileInvalidationReport {
@@ -126,11 +126,10 @@ pub fn sync_dirty_files(
 ) -> Result<Vec<FileInvalidationReport>> {
     let mut reports = Vec::new();
     for p in rel_paths {
-        if let Ok(rep) = invalidate_and_sync_file(project_path, p) {
-            if rep.reindexed {
+        if let Ok(rep) = invalidate_and_sync_file(project_path, p)
+            && rep.reindexed {
                 reports.push(rep);
             }
-        }
     }
     Ok(reports)
 }

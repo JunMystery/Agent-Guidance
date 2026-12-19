@@ -57,7 +57,7 @@ select_skills(
     skills: list[str],                 # required — skill names to load (e.g. ["android-clean-architecture"]), or [] to skip
     task: str | None = None,           # optional active task description for semantic section slicing
     project_path: str | None = None,   # absolute path of active repository workspace
-    user_confirmed: bool = False,      # user confirmation flag (mandatory when proposals are pending)
+    user_confirmed: bool = False,      # user confirmation flag (required only when Auto Skill Selection is toggled OFF in Dashboard #rules)
     user_message: str | None = None,   # optional message or feedback from user regarding skill selection
 ) -> str
 ```

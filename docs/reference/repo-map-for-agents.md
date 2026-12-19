@@ -15,7 +15,7 @@ Use this map before changing the repository. Prefer the smallest relevant source
 
 | Path | Description |
 |---|---|
-| `src/` | Rust 2024 source code for the MCP server (v2.0.7) |
+| `src/` | Rust 2024 source code for the MCP server (v2.0.8) |
 | `src/main.rs` | Binary entrypoint — daemon/proxy auto-detection, CLI flags |
 | `src/cli/` | CLI handlers (`cleanup.rs`, `setup_runtime.rs`, `setup_server.rs`, server/stats/delete-skill commands) |
 | `src/client/` | Remote ML worker HTTP client (`ureq`) and SQLite cache |
@@ -29,7 +29,7 @@ Use this map before changing the repository. Prefer the smallest relevant source
 | `src/dashboard/` | Embedded `tiny_http` dashboard backend, Origin/Bearer auth, REST APIs |
 | `src/dashboard_src/` | Dashboard SPA frontend (HTML5, Vanilla ES Modules, CSS) |
 | `packaging/npm/` | Cross-platform NPX/NPM runner and launcher tests |
-| `Cargo.toml` | Rust package metadata (v2.0.7; pure `candle`/`ort` tensors, no `ndarray`) |
+| `Cargo.toml` | Rust package metadata (v2.0.8; pure `candle`/`ort` tensors, no `ndarray`) |
 | `skills/` | 629 embedded on-demand skill capsules (`skills/<name>/SKILL.md`) |
 | `scripts/` | Installers, uninstallers, binary signing, and `sync-version.py` |
 | `docs/` | User, setup, architecture, and maintainer documentation |

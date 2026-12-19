@@ -29,13 +29,12 @@ pub fn scan_project_traits(
             Err(_) => continue,
         };
         let lang = AstLanguage::from_path(rel_path);
-        if lang.supports_trait_dispatch() {
-            if let Some(tree) = AstEngine::parse(&content, lang) {
+        if lang.supports_trait_dispatch()
+            && let Some(tree) = AstEngine::parse(&content, lang) {
                 let (specs, bindings) = extract_trait_bindings(tree.root_node(), content.as_bytes(), lang);
                 all_specs.extend(specs);
                 all_bindings.extend(bindings);
             }
-        }
     }
     (all_specs, all_bindings)
 }
@@ -48,16 +47,17 @@ pub fn resolve_dispatch_edges(
     name_to_syms: &HashMap<String, Vec<SymbolMeta>>,
 ) -> Result<usize> {
     let (_specs, bindings) = scan_project_traits(files, project_path);
-    let mut edges: Vec<(String, String, String, f64, f64, String, Option<usize>)> = Vec::new();
+    type DispatchEdge = (String, String, String, f64, f64, String, Option<usize>);
+    let mut edges: Vec<DispatchEdge> = Vec::new();
     let mut trait_method_to_impls: HashMap<String, Vec<String>> = HashMap::new();
 
     // 1. Resolve struct -> trait and concrete method -> trait method bindings
     for binding in &bindings {
         let trait_leaf = binding.trait_name.split("::").last()
-            .and_then(|s| s.split('.').last())
+            .and_then(|s| s.split('.').next_back())
             .unwrap_or(&binding.trait_name);
         let struct_leaf = binding.implementor_name.split("::").last()
-            .and_then(|s| s.split('.').last())
+            .and_then(|s| s.split('.').next_back())
             .unwrap_or(&binding.implementor_name);
 
         let trait_matches = name_to_syms.get(&binding.trait_name).or_else(|| name_to_syms.get(trait_leaf));

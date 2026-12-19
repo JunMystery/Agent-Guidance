@@ -45,7 +45,6 @@ pub(crate) fn handle(
     let autonomous = parse_bool(arguments.get("autonomous"));
     let user_msg = arguments.get("user_message").and_then(|u| u.as_str());
     let user_msg_approved = user_msg.map(ServerState::is_approval_message).unwrap_or(false);
-    let is_confirmed = user_confirmed || autonomous || user_msg_approved;
 
     let proposals = std::mem::take(&mut state.pending_skill_proposals);
 
@@ -60,6 +59,9 @@ pub(crate) fn handle(
         .and_then(|p| p.as_str())
         .unwrap_or(".");
     let proj_path = detect_project_path(proj_path_arg, state);
+    let (auto_select_skills, _) =
+        super::micro_rules::resolve_auto_select_skills(proj_path.to_str());
+    let is_confirmed = user_confirmed || autonomous || user_msg_approved || auto_select_skills;
 
     if let Some(gate_block) = check_confirmation_gate(&active_skills, is_confirmed, &proposals, &proj_path, state) {
         return Ok(gate_block);
@@ -125,8 +127,8 @@ pub(crate) fn handle(
                 }
             }
 
-            if resolved_content.is_none() {
-                if let Some((canonical_name, content, tag_str)) = resolve_skill(raw_req, &proposals, &all_skills, &proj_path) {
+            if resolved_content.is_none()
+                && let Some((canonical_name, content, tag_str)) = resolve_skill(raw_req, &proposals, &all_skills, &proj_path) {
                     let raw_tokens = estimate_tokens(&content, false);
                     let processed = if !task_to_use.is_empty() && !content.is_empty() {
                         crate::catalog::slicing::slice_skill_markdown(&content, task_to_use, 5)
@@ -137,7 +139,6 @@ pub(crate) fn handle(
                     };
                     resolved_content = Some((canonical_name, processed, tag_str.to_string(), raw_tokens));
                 }
-            }
 
             if let Some((canonical_name, processed, tag_str, raw_tokens)) = resolved_content {
                 crate::mcp::db::log_skill_load(&canonical_name);

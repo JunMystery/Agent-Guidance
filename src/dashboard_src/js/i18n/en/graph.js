@@ -124,7 +124,7 @@ export const graphEn = {
   'inspector.tier_context': 'Context Engine',
   'inspector.desc_context': 'AST code indexing, symbol signature extraction, and GraphRAG neighborhood mapping',
   'inspector.tier_governance': 'Governance & Workflow Gate',
-  'inspector.desc_governance': 'Enforces 300 LOC cap, edit approvals, and architectural pattern rules',
+  'inspector.desc_governance': 'Enforces project-adaptive cohesion, edit approvals, and architectural pattern rules',
   'inspector.tier_skills': 'Agent Skills Catalog',
   'inspector.desc_skills': 'Specialized domain agent instructions and workflow automated guidelines',
   'inspector.tier_app': 'Application Logic',

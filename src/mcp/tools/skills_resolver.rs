@@ -45,11 +45,10 @@ fn find_local_override(proj_path: &Path, skill_name: &str, rel_path: Option<&str
             return Some(found);
         }
     }
-    if let Some(rel) = rel_path {
-        if let Some(found) = read_local_skill_file(proj_path, rel) {
+    if let Some(rel) = rel_path
+        && let Some(found) = read_local_skill_file(proj_path, rel) {
             return Some(found);
         }
-    }
     None
 }
 

@@ -1,6 +1,7 @@
 //! Tests for AST parsing, symbol extraction, call detection, and skeleton generation.
 
 #[cfg(test)]
+#[allow(clippy::module_inception)]
 mod tests {
     use crate::context::ast::{AstEngine, AstLanguage};
 
@@ -350,8 +351,10 @@ int* compute_item(int n) {
     return 0;
 }
 "#;
-        let mut thresh = crate::context::quality::QualityThresholds::default();
-        thresh.max_cyclomatic = 1;
+        let thresh = crate::context::quality::QualityThresholds {
+            max_cyclomatic: 1,
+            ..Default::default()
+        };
         let c_rep = crate::context::ast::metrics::analyze_file_quality_with_thresholds(
             c_src,
             "src/calc.c",

@@ -142,11 +142,10 @@ pub fn handle_request(
             Ok(json!({}))
         }
         "client/connect" => {
-            if let Some(ref p) = params {
-                if let Some(name) = p.get("name").and_then(|n| n.as_str()) {
+            if let Some(ref p) = params
+                && let Some(name) = p.get("name").and_then(|n| n.as_str()) {
                     state.agent_client_name = Some(name.to_string());
                 }
-            }
             Ok(json!({}))
         }
         "ping" => Ok(json!({})),

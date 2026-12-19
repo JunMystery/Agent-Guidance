@@ -36,11 +36,10 @@ impl SkillItem {
         let content_hash = super::checksum::compute_sha256(self.content.as_bytes());
         let key = (self.name.clone(), content_hash);
         let cache = SEMANTIC_DOC_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
-        if let Ok(guard) = cache.read() {
-            if let Some(doc) = guard.get(&key) {
+        if let Ok(guard) = cache.read()
+            && let Some(doc) = guard.get(&key) {
                 return doc.clone();
             }
-        }
         let doc = Arc::new(super::indexer::SkillSemanticDocument::extract(
             &self.name,
             &self.content,

@@ -61,10 +61,10 @@ pub fn get_crash_log_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".agent-guidance").join("logs"))
 }
 
-fn rotate_crash_logs(dir: &PathBuf) {
+fn rotate_crash_logs(dir: &Path) {
     let main_log = dir.join("crash.log");
-    if let Ok(meta) = fs::metadata(&main_log) {
-        if meta.len() >= MAX_CRASH_FILE_BYTES {
+    if let Ok(meta) = fs::metadata(&main_log)
+        && meta.len() >= MAX_CRASH_FILE_BYTES {
             for i in (1..MAX_ROTATED_FILES).rev() {
                 let src = dir.join(format!("crash.{}.log", i));
                 let dst = dir.join(format!("crash.{}.log", i + 1));
@@ -72,7 +72,6 @@ fn rotate_crash_logs(dir: &PathBuf) {
             }
             let _ = fs::rename(&main_log, dir.join("crash.1.log"));
         }
-    }
 }
 
 fn write_emergency_crash_file(ts: i64, lvl: &str, src: &str, msg: &str, det: Option<&str>) {
@@ -205,7 +204,7 @@ pub(crate) fn log_mcp_direct(level: LogLevel, source: &str, message: &str, detai
 }
 
 pub fn query_mcp_logs(
-    db_path: &PathBuf,
+    db_path: &Path,
     level_filter: Option<&str>,
     search: Option<&str>,
     limit: usize,

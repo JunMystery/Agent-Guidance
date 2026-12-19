@@ -229,8 +229,7 @@ fn test_two_stage_skill_search_rejects_unrelated_media() {
     use crate::catalog::store::{SkillItem, SkillSource};
     use crate::catalog::language_detector::ProjectLanguageProfile;
 
-    let candidates = vec![
-        SkillItem {
+    let candidates = [SkillItem {
             name: "video-editing".to_string(),
             relative_path: "skills/video-editing/SKILL.md".to_string(),
             source: SkillSource::Embedded,
@@ -241,8 +240,7 @@ fn test_two_stage_skill_search_rejects_unrelated_media() {
             relative_path: "skills/github-ops/SKILL.md".to_string(),
             source: SkillSource::Embedded,
             content: "# GitHub Ops\nGit repository push, release and commit operations.".to_string(),
-        },
-    ];
+        }];
 
     let mut primary_langs = std::collections::HashSet::new();
     primary_langs.insert("rust".to_string());

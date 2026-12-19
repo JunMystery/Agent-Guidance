@@ -318,6 +318,6 @@ export async function compileSkillsBinary(force = false) {
   return resp.json();
 }
 
-export { fetchToolRules, saveToolRules, revertToolRules } from './rulesApi.js';
+export { fetchToolRules, saveToolRules, saveAutoSkillSelection, revertToolRules } from './rulesApi.js';
 
 

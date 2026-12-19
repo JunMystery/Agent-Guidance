@@ -11,8 +11,8 @@ Common usage patterns and workflows for AI agents using the Agent Guidance MCP s
 Every coding task follows a strict 6-step execution lifecycle:
 
 1. **Initialize Context & Discover Skills**: Call `task_pipeline(task="...", project_path="...", phase="plan")` to initialize project boundaries, detect architecture, auto-bundle domain skill proposals, and unlock the priority gate.
-2. **Inject Skills (Optional)**: Confirm proposed skills via `ask_question` and load on-demand guides with `select_skills(skills=[...], user_confirmed=true)`.
-3. **Inspect Code Graph**: Search and read symbols using token-bounded operations via `project_context(operation="search"|"read"|"symbols"|"callers"|"blast_radius", ...)` (300-line token read cap).
+2. **Inject Skills (Auto by Default)**: Auto Skill Selection is ON by default (toggleable in Dashboard `#rules`). When ON (`SKILL_AUTO_SELECT`), the agent evaluates matched skills and calls `select_skills(skills=[...])` directly without `ask_question`; when OFF (`SKILL_PROPOSAL`), confirm via `ask_question` and call `select_skills(skills=[...], user_confirmed=true)`.
+3. **Inspect Code Graph**: Search and read symbols using function-aware token-bounded operations via `project_context(operation="search"|"read"|"symbols"|"callers"|"blast_radius", ...)` (default `400L` whole-file / up to `800L` per symbol, configurable via `.agent-guidance.toml`).
 4. **Plan & Get User Approval**: Create/update `implementation_plan.md` and obtain explicit user consensus.
 5. **Authorize Edit**: Before creating or modifying any file, call `workflow_gate(action="authorize_edit", project_path="...", relative_path="...", risk_level="LOW", justification="...")`.
 6. **Empirical Verification**: Run tests and register proof via `guidance(operation="verify", verification_command="...", expected_output_keyword="...")`.
@@ -212,7 +212,7 @@ When user approves the plan, calling `approve_plan` automatically discovers and 
 
 ### Authorize File Edit (Single File & Batch Authorization)
 
-Authorize single files or batch related domain files together; when a file exceeds the 300 LOC soft limit or has high function complexity, AST quality and domain cohesion advisories are surfaced non-blockingly:
+Authorize single files or batch related domain files together; when a file exceeds the project-adaptive soft cohesion threshold or has high function complexity, AST quality and domain cohesion advisories are surfaced non-blockingly:
 
 ```json
 {
@@ -290,7 +290,8 @@ Outputs a structured provenance report:
 
 ## Token Guidance & Best Practices
 
-- **300 LOC Soft Limit & Function Complexity**: Treat 300 LOC as a soft cohesion warning rather than a hard blocker. Keep functions focused (15-40 LOC, warn > 60 LOC, cyclomatic <= 10, cognitive <= 15, nesting <= 4), organize by domain/feature, and run language static linters (`cargo clippy`, `eslint`, `ruff`, `golangci-lint`); tests, docs, data, configs, assets, and `.mdc` files are exempt.
+- **Project-Adaptive Cohesion & Function Complexity**: File-size thresholds adapt to the repository (`code_graph.db` + `.agent-guidance.toml`) with no hard 300/150 LOC file cap. Keep cohesive files intact, keep functions focused (`<= 60 LOC`, cyclomatic `<= 10`, cognitive `<= 15`, nesting `<= 4`), organize by domain/feature, and run language static linters (`cargo clippy`, `eslint`, `ruff`, `golangci-lint`); tests, docs, data, configs, assets, and `.mdc` files are exempt.
+- **Reusability-First & DRY**: Prefer reusable UI components, design tokens/assets, parameterized functions/helpers, and data-driven configs/constants over hardcoded code across all GUIs and languages (search existing shared code first; avoid premature over-abstraction).
 - **Rule Precedence Hierarchy**: User's main rules (`AGENTS.md`, `RULES.md`, system prompt) always take precedence over injected MCP tool micro-rules.
 - **Targeted Reads**: Prefer `target_symbol` or `start_line`/`end_line` ranges over whole-file dumps.
 - **Tree Scans**: Use `max_depth=3` (default) for balanced project overview.

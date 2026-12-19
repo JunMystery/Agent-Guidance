@@ -29,11 +29,10 @@ pub fn generate_dynamic_blueprint(proj_path: &Path, task: &str, arch_pattern: &s
                     let eff = resolve_file_thresholds(&profile, &file_path, lang);
 
                     // Fast metadata check: skip tiny files before reading from disk
-                    if let Ok(Some((_hash, size, _mod))) = db.get_file_metadata(&file_path) {
-                        if (size as usize) < eff.soft_file_loc.saturating_mul(16) {
+                    if let Ok(Some((_hash, size, _mod))) = db.get_file_metadata(&file_path)
+                        && (size as usize) < eff.soft_file_loc.saturating_mul(16) {
                             continue;
                         }
-                    }
 
                     let rel = Path::new(&file_path);
                     if rel.is_absolute()

@@ -94,8 +94,8 @@ fn check_python_mock_namespaces(content: &str, findings: &mut Vec<SafetyFinding>
         if head.is_empty() || bare.contains(head) {
             continue;
         }
-        if let Some(full_mod) = qualified.get(head) {
-            if !has_line_opt_out(content, t, "mock-namespace") {
+        if let Some(full_mod) = qualified.get(head)
+            && !has_line_opt_out(content, t, "mock-namespace") {
                 let suffix = target.strip_prefix(head).unwrap_or("");
                 findings.push(SafetyFinding {
                     code: "TEST_MOCK_NAMESPACE_MISMATCH",
@@ -107,7 +107,6 @@ fn check_python_mock_namespaces(content: &str, findings: &mut Vec<SafetyFinding>
                     ),
                 });
             }
-        }
     }
 }
 
@@ -129,11 +128,10 @@ fn check_js_mock_paths(content: &str, findings: &mut Vec<SafetyFinding>) {
             .split_once(" from ")
             .map(|(_, r)| r)
             .or_else(|| t.split_once("require(").map(|(_, r)| r));
-        if let Some(s) = slice.and_then(extract_quoted_literal) {
-            if s.starts_with('.') {
+        if let Some(s) = slice.and_then(extract_quoted_literal)
+            && s.starts_with('.') {
                 imported.push(s);
             }
-        }
     }
 
     for (idx, line) in content.lines().enumerate() {
@@ -155,8 +153,8 @@ fn check_js_mock_paths(content: &str, findings: &mut Vec<SafetyFinding>) {
             let norm_imp = strip_js_ext(imp);
             norm_imp.rsplit('/').next().unwrap_or("") == stem && norm_imp != norm_mock
         });
-        if let Some(actual_imp) = mismatch {
-            if !has_line_opt_out(content, t, "mock-namespace") {
+        if let Some(actual_imp) = mismatch
+            && !has_line_opt_out(content, t, "mock-namespace") {
                 findings.push(SafetyFinding {
                     code: "TEST_MOCK_NAMESPACE_MISMATCH",
                     severity: SafetySeverity::Block,
@@ -167,7 +165,6 @@ fn check_js_mock_paths(content: &str, findings: &mut Vec<SafetyFinding>) {
                     ),
                 });
             }
-        }
     }
 }
 

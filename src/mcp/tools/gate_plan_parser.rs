@@ -58,19 +58,17 @@ pub(crate) fn find_plan_artifact(
                         return Some(strip_verbatim_prefix(&can_p));
                     }
                 }
-            } else if let Ok(rel) = super::helpers::validate_path(proj_path, custom) {
-                if rel.exists() {
+            } else if let Ok(rel) = super::helpers::validate_path(proj_path, custom)
+                && rel.exists() {
                     return Some(strip_verbatim_prefix(&rel));
                 }
-            }
         }
     }
 
-    if let Some(sid) = session_id.filter(|s| !s.is_empty() && !s.starts_with("session_")) {
-        if let Some(brain_plan) = find_in_brain_dir(Some(sid)) {
+    if let Some(sid) = session_id.filter(|s| !s.is_empty() && !s.starts_with("session_"))
+        && let Some(brain_plan) = find_in_brain_dir(Some(sid)) {
             return Some(brain_plan);
         }
-    }
 
     for cand in &[proj_path.join("implementation_plan.md"), proj_path.join(".agent-context/implementation_plan.md")] {
         if cand.exists() {

@@ -6,11 +6,10 @@ use super::validate_path;
 pub(crate) fn clean_skill_identifier(raw: &str) -> String {
     let mut s = raw.trim().trim_matches(|c| matches!(c, '`' | '*' | '\'' | '"')).trim();
     s = s.trim_start_matches(|c: char| matches!(c, '-' | '*' | '\u{2022}') || c.is_whitespace());
-    if let Some(pos) = s.find(". ") {
-        if pos > 0 && s[..pos].chars().all(|c| c.is_ascii_digit()) {
+    if let Some(pos) = s.find(". ")
+        && pos > 0 && s[..pos].chars().all(|c| c.is_ascii_digit()) {
             s = s[pos + 2..].trim();
         }
-    }
     for prefix in &["(recommended)", "[recommended]", "recommended:"] {
         if s.to_ascii_lowercase().starts_with(prefix) {
             s = s[prefix.len()..].trim();

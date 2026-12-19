@@ -93,7 +93,7 @@ pub fn save_staging_skill(slug: &str, content: &str) -> anyhow::Result<()> {
     }
 
     // Auto-revive if skill was tombstoned
-    let _ = crate::catalog::tombstone::remove_tombstones(&[norm.as_str()]);
+    let _ = crate::catalog::tombstone::remove_tombstones([norm.as_str()]);
     Ok(())
 }
 

@@ -15,7 +15,8 @@
 
 ## Architectural & Code Quality Checklist
 <!-- All items must be checked before merging: -->
-- [ ] **300 LOC Hard Ceiling**: All new/modified source files are strictly `< 300 LOC` (aim for `< 150 LOC` per sub-module).
+- [ ] **Adaptive Cohesion & Function Complexity**: Cohesive files match repo topology (no hard 300/150 LOC cap); functions stay focused (`<= 60 LOC`, cyclomatic `<= 10`, cognitive `<= 15`, nesting `<= 4`).
+- [ ] **Reusability-First & DRY**: Reused existing shared components, tokens/assets, helpers, or configs instead of duplicating or hardcoding logic.
 - [ ] **Single Responsibility**: No compound plural junk-drawer files created (`*services.rs`, `*helpers.rs`, `*utils.rs`, etc.).
 - [ ] **Stdio Protocol Purity**: No raw `println!` debug statements outputting to `stdout` in server mode (all logging routed to `stderr` via `tracing`).
 - [ ] **Error Handling**: No bare `.unwrap()` or `.expect()` in production error paths; errors cleanly propagated via `Result`.

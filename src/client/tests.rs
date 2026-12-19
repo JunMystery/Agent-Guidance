@@ -6,10 +6,12 @@ use rusqlite::Connection;
 
 #[test]
 fn test_remote_client_construction() {
-    let mut config = ServerConfig::default();
-    config.url = "http://10.0.0.1:9000".to_string();
-    config.timeout_ms = 4000;
-    config.api_key = "bearer-test".to_string();
+    let config = ServerConfig {
+        url: "http://10.0.0.1:9000".to_string(),
+        timeout_ms: 4000,
+        api_key: "bearer-test".to_string(),
+        ..Default::default()
+    };
 
     let client = RemoteMlClient::new(&config);
     assert_eq!(client.config.url, "http://10.0.0.1:9000");

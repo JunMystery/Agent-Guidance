@@ -15,6 +15,7 @@ fn insert_test_file(conn: &Connection, path: &str) {
     ).unwrap();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn insert_test_symbol(conn: &Connection, id: &str, name: &str, kind: &str, path: &str, parent: Option<&str>, start: usize, end: usize) {
     conn.execute(
         "INSERT INTO symbols (id, name, kind, file_path, parent, start_line, end_line, signature)

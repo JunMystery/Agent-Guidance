@@ -57,11 +57,10 @@ impl RemoteMlClient {
         let url = self.config.endpoint_url("/api/skills/stats");
         let cached = get_cached_remote_stats();
         let mut req = self.prepare_request(self.agent.get(&url));
-        if let Some(ref c) = cached {
-            if !c.catalog_hash.is_empty() {
+        if let Some(ref c) = cached
+            && !c.catalog_hash.is_empty() {
                 req = req.set("If-None-Match", &format!("\"{}\"", c.catalog_hash));
             }
-        }
         let resp = match req.call() {
             Ok(r) => r,
             Err(ureq::Error::Status(304, _)) => {
@@ -81,11 +80,10 @@ impl RemoteMlClient {
             }
         };
 
-        if resp.status() == 304 {
-            if let Some(c) = cached {
+        if resp.status() == 304
+            && let Some(c) = cached {
                 return Ok(c);
             }
-        }
 
         let stats: SkillStatsResponse = resp
             .into_json()
@@ -131,8 +129,8 @@ impl RemoteMlClient {
             .map(|s| s.catalog_hash.as_str())
             .unwrap_or("");
 
-        if !cat_hash.is_empty() {
-            if let Some(cached_content) = get_cached_slice(skill_name, prompt, cat_hash) {
+        if !cat_hash.is_empty()
+            && let Some(cached_content) = get_cached_slice(skill_name, prompt, cat_hash) {
                 let token_count = estimate_tokens(&cached_content, false);
                 return Ok(SkillSliceResponse {
                     skill: skill_name.to_string(),
@@ -142,7 +140,6 @@ impl RemoteMlClient {
                     catalog_hash: cat_hash.to_string(),
                 });
             }
-        }
 
         let url = self.config.endpoint_url("/api/skills/slice");
         let payload = SkillSliceRequest {

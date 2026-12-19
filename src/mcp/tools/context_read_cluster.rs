@@ -160,9 +160,9 @@ pub(crate) fn handle_cluster_read(
                 } else if let Some(ref sym) = spec.target_symbol {
                     let ast_lang = AstLanguage::from_path(&resolved.resolved_subpath);
                     let mut sliced_lines = None;
-                    if ast_lang.is_supported() {
-                        if let Some(ast_sym) = AstEngine::find_symbol(&content, ast_lang, sym) {
-                            if ast_sym.start_line > 0 && ast_sym.end_line <= total_lines && ast_sym.end_line >= ast_sym.start_line {
+                    if ast_lang.is_supported()
+                        && let Some(ast_sym) = AstEngine::find_symbol(&content, ast_lang, sym)
+                            && ast_sym.start_line > 0 && ast_sym.end_line <= total_lines && ast_sym.end_line >= ast_sym.start_line {
                                 let s = ast_sym.start_line;
                                 let e = ast_sym.end_line.min(s + read_budget.max_symbol_read_cap.saturating_sub(1));
                                 let slice = &lines[s - 1..e];
@@ -188,8 +188,6 @@ pub(crate) fn handle_cluster_read(
                                 ));
                                 sliced_lines = Some(());
                             }
-                        }
-                    }
 
                     if sliced_lines.is_none() {
                         if let Some(slice) = crate::optimizer::skeleton::generate_zoom_slice(&content, &resolved.resolved_subpath, sym) {

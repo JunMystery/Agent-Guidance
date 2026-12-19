@@ -85,10 +85,10 @@ impl ServerState {
         }
 
         let path = Self::priority_gate_path();
-        if path.exists() {
-            if let Ok(content) = fs::read_to_string(&path) {
-                if let Ok(sentinel) = serde_json::from_str::<serde_json::Value>(&content) {
-                    if let Some(ts) = sentinel.get("timestamp").and_then(|t| t.as_u64()) {
+        if path.exists()
+            && let Ok(content) = fs::read_to_string(&path)
+                && let Ok(sentinel) = serde_json::from_str::<serde_json::Value>(&content)
+                    && let Some(ts) = sentinel.get("timestamp").and_then(|t| t.as_u64()) {
                         let now = SystemTime::now()
                             .duration_since(UNIX_EPOCH)
                             .unwrap_or_default()
@@ -123,9 +123,6 @@ impl ServerState {
                             return Ok(());
                         }
                     }
-                }
-            }
-        }
 
         Err("PRIORITY_REQUIRED: Priority gate locked. Call task_pipeline first to unlock gated tools.".to_string())
     }
@@ -154,10 +151,10 @@ impl ServerState {
 
     pub fn load_persisted_architecture(proj_path: &Path) -> Option<String> {
         let arch_file = proj_path.join(".agent-context").join("architecture.json");
-        if arch_file.exists() {
-            if let Ok(content) = fs::read_to_string(&arch_file) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                    if let Some(pat) = val.get("architecture_pattern").and_then(|p| p.as_str()) {
+        if arch_file.exists()
+            && let Ok(content) = fs::read_to_string(&arch_file)
+                && let Ok(val) = serde_json::from_str::<serde_json::Value>(&content)
+                    && let Some(pat) = val.get("architecture_pattern").and_then(|p| p.as_str()) {
                         let trimmed = pat.trim();
                         if !trimmed.is_empty()
                             && !trimmed.eq_ignore_ascii_case("auto")
@@ -166,9 +163,6 @@ impl ServerState {
                             return Some(trimmed.to_string());
                         }
                     }
-                }
-            }
-        }
         None
     }
 

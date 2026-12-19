@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Normalizes a path string to consistent POSIX forward slashes and trims leading slashes.
 pub fn clean_path(path: &str) -> String {
     path.trim()
-        .trim_start_matches(|c| c == '/' || c == '\\')
+        .trim_start_matches(['/', '\\'])
         .replace('\\', "/")
 }
 

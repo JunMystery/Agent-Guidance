@@ -3,7 +3,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::json_response;
 pub use super::projects_path::{is_temp_project_path, normalize_project_path};
@@ -108,7 +108,7 @@ pub fn list_tracked_projects(db_path: &Path) -> Result<Vec<TrackedProject>> {
     }
 
     let mut projects: Vec<TrackedProject> = map.into_values().collect();
-    projects.sort_by(|a, b| b.last_active.cmp(&a.last_active));
+    projects.sort_by_key(|b| std::cmp::Reverse(b.last_active));
 
     // Ensure current directory is included if active
     if let Ok(curr) = std::env::current_dir() {
@@ -140,7 +140,7 @@ pub fn list_tracked_projects(db_path: &Path) -> Result<Vec<TrackedProject>> {
 }
 
 /// HTTP API handler for GET /api/projects
-pub(crate) fn handle_api_projects(request: tiny_http::Request, db_path: &PathBuf) {
+pub(crate) fn handle_api_projects(request: tiny_http::Request, db_path: &Path) {
     match list_tracked_projects(db_path) {
         Ok(projects) => json_response(request, 200, &json!({ "success": true, "projects": projects })),
         Err(e) => json_response(request, 500, &json!({ "success": false, "error": e.to_string() })),
@@ -148,7 +148,7 @@ pub(crate) fn handle_api_projects(request: tiny_http::Request, db_path: &PathBuf
 }
 
 /// HTTP API handler for POST /api/projects/prune
-pub(crate) fn handle_api_prune(request: tiny_http::Request, db_path: &PathBuf) {
+pub(crate) fn handle_api_prune(request: tiny_http::Request, db_path: &Path) {
     if request.method() != &tiny_http::Method::Post {
         json_response(request, 405, &json!({ "success": false, "error": "Method not allowed" }));
         return;

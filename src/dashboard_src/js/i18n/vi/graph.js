@@ -124,7 +124,7 @@ export const graphVi = {
   'inspector.tier_context': 'Động Cơ Ngữ Cảnh AST',
   'inspector.desc_context': 'Lập chỉ mục AST mã nguồn, trích xuất chữ ký symbol và GraphRAG',
   'inspector.tier_governance': 'Quản Trị & Cổng Quy Trình',
-  'inspector.desc_governance': 'Thực thi giới hạn 300 LOC, phê duyệt chỉnh sửa và quy tắc kiến trúc',
+  'inspector.desc_governance': 'Thực thi ngưỡng gắn kết thích ứng dự án, phê duyệt chỉnh sửa và quy tắc kiến trúc',
   'inspector.tier_skills': 'Danh Mục Kỹ Năng Agent',
   'inspector.desc_skills': 'Tài liệu hướng dẫn agent theo chuyên ngành và quy trình tự động hoá',
   'inspector.tier_app': 'Nghiệp Vụ Ứng Dụng',

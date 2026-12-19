@@ -27,11 +27,10 @@ pub(crate) fn parse_graph_query(query_str: &str) -> GraphQueryParams {
                         view = Some(decoded);
                     }
                 }
-                "file" => {
-                    if !decoded.is_empty() {
+                "file"
+                    if !decoded.is_empty() => {
                         file = Some(decoded);
                     }
-                }
                 _ => {}
             }
         }
@@ -173,8 +172,8 @@ fn query_symbol_graph_data(conn: &rusqlite::Connection, project_path: &Path) -> 
     if let Ok(mut sem_stmt) = conn.prepare(
         "SELECT source_symbol, target_symbol, relation_type, confidence, description
          FROM semantic_edges LIMIT 500",
-    ) {
-        if let Ok(sem_edges) = sem_stmt.query_map([], |row| {
+    )
+        && let Ok(sem_edges) = sem_stmt.query_map([], |row| {
             let src: String = row.get(0)?;
             let tgt: String = row.get(1)?;
             let rel: String = row.get(2)?;
@@ -187,7 +186,6 @@ fn query_symbol_graph_data(conn: &rusqlite::Connection, project_path: &Path) -> 
         }) {
             for se in sem_edges.filter_map(|r| r.ok()) { edges.push(se); }
         }
-    }
 
     let comm_path = project_path.join(".agent-context").join("communities.json");
     let raw_comm: serde_json::Value = if comm_path.exists() {

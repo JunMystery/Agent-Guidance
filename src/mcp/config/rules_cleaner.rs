@@ -18,8 +18,8 @@ pub(crate) fn remove_global_rules(home: &Path) -> Result<()> {
         home.join(".codeium").join("windsurf").join("AGENTS.md"),
     ];
     for path in &targets {
-        if path.exists() {
-            if let Ok(content) = fs::read_to_string(path) {
+        if path.exists()
+            && let Ok(content) = fs::read_to_string(path) {
                 let cleaned = strip_tagged_section(
                     &content,
                     AGENT_GUIDANCE_TAG_START,
@@ -30,7 +30,6 @@ pub(crate) fn remove_global_rules(home: &Path) -> Result<()> {
                     info!("Cleaned rules from: {}", path.display());
                 }
             }
-        }
     }
     Ok(())
 }
@@ -61,8 +60,8 @@ pub(crate) fn remove_skills_enforcer(home: &Path) -> Result<()> {
             .join("SKILL.md"),
     ];
     for path in &targets {
-        if path.exists() {
-            if let Ok(content) = fs::read_to_string(path) {
+        if path.exists()
+            && let Ok(content) = fs::read_to_string(path) {
                 let cleaned = strip_tagged_section(
                     &content,
                     AGENT_GUIDANCE_SKILL_TAG_START,
@@ -76,7 +75,6 @@ pub(crate) fn remove_skills_enforcer(home: &Path) -> Result<()> {
                     info!("Cleaned skill enforcer: {}", path.display());
                 }
             }
-        }
     }
     Ok(())
 }

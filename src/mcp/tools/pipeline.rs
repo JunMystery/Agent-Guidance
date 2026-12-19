@@ -232,13 +232,15 @@ pub(crate) fn handle(
     };
 
     let next_step_prompt = if !skills_section.is_empty() {
-        if skills_section.contains("SKILL_PROPOSAL: MANDATORY USER INTERACTION REQUIRED") {
+        if skills_section.contains("SKILL_AUTO_SELECT:") {
+            "-> NEXT STEP: Auto Skill Selection is ON — evaluate matched skills and call `select_skills(skills=[...])` directly (or `select_skills(skills=[])` if none apply) without `ask_question`."
+        } else if skills_section.contains("SKILL_PROPOSAL: MANDATORY USER INTERACTION REQUIRED") {
             "-> NEXT STEP: Ask user via `ask_question`, then call `select_skills(skills=[...], user_confirmed=true)`."
         } else {
             "-> NEXT STEP: Skill discovery complete. Proceed to planning or `project_context`."
         }
     } else if phase == "plan" {
-        "-> NEXT STEP: Call `guidance(operation=\"search\", query=\"...\")`; ask via `ask_question` before `select_skills(skills=[...], user_confirmed=true)` if matched."
+        "-> NEXT STEP: Call `guidance(operation=\"search\", query=\"...\")`; follow its `SKILL_AUTO_SELECT` (auto-pick) or `SKILL_PROPOSAL` (ask_question) directive."
     } else if phase == "build" || phase == "fix" || phase == "refactor" {
         "-> NEXT STEP: Inspect via `project_context`; authorize edits via `workflow_gate(action=\"authorize_edit\", ...)`."
     } else if phase == "test" {

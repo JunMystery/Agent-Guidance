@@ -33,22 +33,20 @@ pub(crate) fn handle_architecture(proj_path: &Path, state: &mut ServerState) -> 
 
     let mut healing_report = String::new();
     if let Ok(db) = crate::context::db::CodeGraphDb::open_for_project(proj_path) {
-        if let Ok(cycles) = crate::context::healing::detect_file_cycles(&db.conn) {
-            if !cycles.is_empty() {
+        if let Ok(cycles) = crate::context::healing::detect_file_cycles(&db.conn)
+            && !cycles.is_empty() {
                 healing_report.push_str(&format!("\n\n### Architecture Healing Sentinel: {} Circular Dependencies Detected\n", cycles.len()));
                 for (i, c) in cycles.iter().take(5).enumerate() {
                     healing_report.push_str(&format!("{}. {}\n", i + 1, c.join(" -> ")));
                 }
             }
-        }
-        if let Ok(orphans) = crate::context::healing::detect_orphan_symbols(&db.conn, 10) {
-            if !orphans.is_empty() {
-                healing_report.push_str(&format!("\n\n### Architecture Healing Sentinel: Candidate Orphan Symbols\n"));
+        if let Ok(orphans) = crate::context::healing::detect_orphan_symbols(&db.conn, 10)
+            && !orphans.is_empty() {
+                healing_report.push_str("\n\n### Architecture Healing Sentinel: Candidate Orphan Symbols\n");
                 for o in orphans.iter().take(5) {
                     healing_report.push_str(&format!("- `{}` in `{}:L{}` ({})\n", o.name, o.file_path, o.line, o.kind));
                 }
             }
-        }
     }
 
     format!(
@@ -308,11 +306,10 @@ pub(crate) fn handle_blast_radius(proj_path: &Path, query: &str, rel_path: Optio
                AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
          )
          LIMIT 10"
-    ) {
-        if let Ok(rows) = in_stmt.query_map(rusqlite::params![clean_sym, file_filter, escaped_filter], |r| r.get::<_, String>(0)) {
+    )
+        && let Ok(rows) = in_stmt.query_map(rusqlite::params![clean_sym, file_filter, escaped_filter], |r| r.get::<_, String>(0)) {
             caller_names = rows.flatten().collect();
         }
-    }
 
     let mut callee_names = Vec::new();
     if let Ok(mut out_stmt) = db.conn.prepare(
@@ -324,11 +321,10 @@ pub(crate) fn handle_blast_radius(proj_path: &Path, query: &str, rel_path: Optio
                AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
          )
          LIMIT 10"
-    ) {
-        if let Ok(rows) = out_stmt.query_map(rusqlite::params![clean_sym, file_filter, escaped_filter], |r| r.get::<_, String>(0)) {
+    )
+        && let Ok(rows) = out_stmt.query_map(rusqlite::params![clean_sym, file_filter, escaped_filter], |r| r.get::<_, String>(0)) {
             callee_names = rows.flatten().collect();
         }
-    }
 
     let dag = crate::context::graph_rag::mermaid::generate_blast_radius_mermaid(
         clean_sym,

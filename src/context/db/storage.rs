@@ -172,6 +172,7 @@ impl CodeGraphDb {
         self.insert_edge_full(source_id, target_id, edge_type, weight, 1.0, "symbol", None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_edge_full(
         &self, source_id: &str, target_id: &str, edge_type: &str,
         weight: f64, confidence: f64, category: &str, call_line: Option<usize>,

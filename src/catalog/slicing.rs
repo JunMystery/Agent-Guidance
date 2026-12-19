@@ -25,7 +25,7 @@ pub fn strip_yaml_frontmatter(md: &str) -> &str {
             let valid_before = before.ends_with('\n') || before.ends_with("\r\n") || idx == 0;
             let valid_after = after.starts_with('\n') || after.starts_with("\r\n") || after.is_empty();
             if valid_before && valid_after {
-                return after.trim_start_matches(|c| c == '\r' || c == '\n');
+                return after.trim_start_matches(['\r', '\n']);
             }
         }
     }

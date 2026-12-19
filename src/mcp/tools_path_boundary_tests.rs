@@ -51,7 +51,7 @@ fn test_prevent_climbing_to_parent_container_even_with_agent_context() {
     let resolved = find_project_root(&empty_proj);
     assert_eq!(resolved, empty_proj, "Must NOT climb to container even if container has .agent-context");
 
-    let _ = fs::remove_dir_all(&container.parent().unwrap());
+    let _ = fs::remove_dir_all(container.parent().unwrap());
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn test_respect_explicit_empty_project_dir_in_detect_path() {
     let detected = detect_project_path(&empty_proj.to_string_lossy(), &state);
     assert_eq!(detected, empty_proj, "detect_project_path must preserve explicit empty project");
 
-    let _ = fs::remove_dir_all(&container.parent().unwrap());
+    let _ = fs::remove_dir_all(container.parent().unwrap());
 }
 
 #[test]
@@ -81,5 +81,5 @@ fn test_legitimate_submodule_finds_enclosing_git_root() {
     let resolved = find_project_root(&subfolder);
     assert_eq!(resolved, real_repo, "Subfolder inside git repo must find repo root");
 
-    let _ = fs::remove_dir_all(&container.parent().unwrap());
+    let _ = fs::remove_dir_all(container.parent().unwrap());
 }

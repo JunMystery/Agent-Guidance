@@ -115,8 +115,8 @@ fn collect_traits(
                 if let (Some(name_node), Some(type_node)) = (
                     node.child_by_field_name("name"),
                     node.child_by_field_name("type"),
-                ) {
-                    if type_node.kind() == "interface_type" {
+                )
+                    && type_node.kind() == "interface_type" {
                         let iface_name = node_text(&name_node, source).to_string();
                         let methods = extract_direct_child_methods(type_node, source, &["method_elem"]);
                         specs.push(TraitSpec {
@@ -126,7 +126,6 @@ fn collect_traits(
                             kind: "interface".to_string(),
                         });
                     }
-                }
             }
             "var_declaration" => {
                 if let Some(binding) = extract_go_type_assertion_binding(node, source) {
@@ -158,11 +157,10 @@ fn extract_direct_child_methods(parent: Node, source: &[u8], kinds: &[&str]) -> 
     let mut methods = Vec::new();
     let mut cur = parent.walk();
     for ch in parent.children(&mut cur) {
-        if kinds.contains(&ch.kind()) {
-            if let Some(n) = ch.child_by_field_name("name") {
+        if kinds.contains(&ch.kind())
+            && let Some(n) = ch.child_by_field_name("name") {
                 methods.push(node_text(&n, source).to_string());
             }
-        }
     }
     methods
 }

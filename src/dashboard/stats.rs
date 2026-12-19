@@ -20,14 +20,12 @@ pub(crate) fn handle_api_stats(request: tiny_http::Request, default_proj: &str, 
         .unwrap_or_else(|| "past_24h".to_string());
     let cache_key = format!("{}:{}", query_project, query_timeframe);
 
-    if let Ok(guard) = cache.lock() {
-        if let (Some(gen_at), Some(data), Some(cached_key)) = (guard.generated_at, guard.data.as_ref(), guard.project_key.as_ref()) {
-            if cached_key == &cache_key && gen_at.elapsed() < STATS_CACHE_TTL {
+    if let Ok(guard) = cache.lock()
+        && let (Some(gen_at), Some(data), Some(cached_key)) = (guard.generated_at, guard.data.as_ref(), guard.project_key.as_ref())
+            && cached_key == &cache_key && gen_at.elapsed() < STATS_CACHE_TTL {
                 json_response(request, 200, data);
                 return;
             }
-        }
-    }
 
     let db_path = dirs::home_dir()
         .map(|h| h.join(".agent-guidance").join("usage.db"))

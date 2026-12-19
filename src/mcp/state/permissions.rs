@@ -98,7 +98,15 @@ impl ServerState {
                             Some("read_and_authorize" | "read_auth")
                         )));
             if blocks_edit_gate {
-                return Err("SKILL_PROPOSAL_PENDING: Pending skill proposals must be confirmed via `ask_question` and `select_skills` before authorizing code edits or advancing past planning.".to_string());
+                let (auto_select, _) = crate::mcp::tools::micro_rules::resolve_auto_select_skills(
+                    self.project_path.as_deref(),
+                );
+                let guidance = if auto_select {
+                    "SKILL_PROPOSAL_PENDING: Pending skill proposals must be resolved by calling `select_skills(skills=[...])` (or `skills=[]` if none apply) before authorizing code edits or advancing past planning."
+                } else {
+                    "SKILL_PROPOSAL_PENDING: Pending skill proposals must be confirmed via `ask_question` and `select_skills` before authorizing code edits or advancing past planning."
+                };
+                return Err(guidance.to_string());
             }
         }
 

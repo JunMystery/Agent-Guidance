@@ -186,17 +186,15 @@ fn send_error(req: Request, status: u16, msg: &str, cat_hash: &str) {
 }
 
 fn add_cors_headers<R: std::io::Read>(resp: &mut Response<R>, cors_origin: Option<&str>, cat_hash: &str) {
-    if let Some(origin) = cors_origin {
-        if let Ok(hdr) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], origin.as_bytes()) {
+    if let Some(origin) = cors_origin
+        && let Ok(hdr) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], origin.as_bytes()) {
             resp.add_header(hdr);
             resp.add_header(Header::from_bytes(&b"Vary"[..], &b"Origin"[..]).unwrap());
             resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Methods"[..], &b"GET, POST, OPTIONS"[..]).unwrap());
             resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"Content-Type, Authorization"[..]).unwrap());
         }
-    }
-    if !cat_hash.is_empty() {
-        if let Ok(hdr) = Header::from_bytes(&b"ETag"[..], format!("\"{}\"", cat_hash).as_bytes()) {
+    if !cat_hash.is_empty()
+        && let Ok(hdr) = Header::from_bytes(&b"ETag"[..], format!("\"{}\"", cat_hash).as_bytes()) {
             resp.add_header(hdr);
         }
-    }
 }

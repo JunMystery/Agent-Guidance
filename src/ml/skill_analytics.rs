@@ -119,7 +119,7 @@ pub fn format_skill_analytics_report(project_path: &Path) -> String {
     }
 
     let mut list: Vec<(String, usize)> = freqs.into_iter().collect();
-    list.sort_by(|a, b| b.1.cmp(&a.1));
+    list.sort_by_key(|b| std::cmp::Reverse(b.1));
 
     report.push_str("\n| Skill Name | Invocations | Contextual Boost |\n| :--- | :---: | :---: |\n");
     for (skill, count) in list {

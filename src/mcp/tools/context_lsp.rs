@@ -74,10 +74,10 @@ pub(crate) fn handle_definition(
         .unwrap_or(1);
 
     // 1. LSP Query
-    if !rel_path.is_empty() && super::helpers::validate_path(proj_path, rel_path).is_ok() {
-        if let Some(target_line) = line {
-            if let Some((server_name, locs)) = query_lsp_definition(proj_path, rel_path, target_line, col) {
-                if !locs.is_empty() {
+    if !rel_path.is_empty() && super::helpers::validate_path(proj_path, rel_path).is_ok()
+        && let Some(target_line) = line
+            && let Some((server_name, locs)) = query_lsp_definition(proj_path, rel_path, target_line, col)
+                && !locs.is_empty() {
                     let mut lines = Vec::new();
                     for loc in locs.iter().take(10) {
                         let file_rel = uri_to_rel_path(&loc.uri, proj_path);
@@ -91,15 +91,12 @@ pub(crate) fn handle_definition(
                         lines.join("\n")
                     );
                 }
-            }
-        }
-    }
 
     // 2. Fallback: SQLite symbol index
     let search_term = if query.is_empty() { rel_path } else { query };
-    if let Ok(db) = CodeGraphDb::open_for_project(proj_path) {
-        if let Ok(syms) = db.search_symbols(search_term, 10) {
-            if !syms.is_empty() {
+    if let Ok(db) = CodeGraphDb::open_for_project(proj_path)
+        && let Ok(syms) = db.search_symbols(search_term, 10)
+            && !syms.is_empty() {
                 let lines: Vec<String> = syms
                     .into_iter()
                     .map(|(p, n, l)| format!("- {}:L{} → `{}` [symbol index]", p, l, n))
@@ -110,8 +107,6 @@ pub(crate) fn handle_definition(
                     lines.join("\n")
                 );
             }
-        }
-    }
 
     format!(
         "# Symbol Definition for '{}':\n\nNo exact definition found in symbol index or LSP.",
@@ -138,10 +133,10 @@ pub(crate) fn handle_type_definition(
         .map(|c| c as usize)
         .unwrap_or(1);
 
-    if !rel_path.is_empty() && super::helpers::validate_path(proj_path, rel_path).is_ok() {
-        if let Some(target_line) = line {
-            if let Some((server_name, locs)) = query_lsp_type_definition(proj_path, rel_path, target_line, col) {
-                if !locs.is_empty() {
+    if !rel_path.is_empty() && super::helpers::validate_path(proj_path, rel_path).is_ok()
+        && let Some(target_line) = line
+            && let Some((server_name, locs)) = query_lsp_type_definition(proj_path, rel_path, target_line, col)
+                && !locs.is_empty() {
                     let mut lines = Vec::new();
                     for loc in locs.iter().take(10) {
                         let file_rel = uri_to_rel_path(&loc.uri, proj_path);
@@ -155,9 +150,6 @@ pub(crate) fn handle_type_definition(
                         lines.join("\n")
                     );
                 }
-            }
-        }
-    }
 
     handle_definition(arguments, proj_path, query, rel_path)
 }

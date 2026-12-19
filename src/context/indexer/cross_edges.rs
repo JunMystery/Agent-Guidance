@@ -48,11 +48,10 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
             if kind == "module" {
                 file_modules.insert(file_path.clone(), id.clone());
             }
-            if let Some(ref p) = parent {
-                if kind == "package" {
+            if let Some(ref p) = parent
+                && kind == "package" {
                     package_to_files.entry(p.clone()).or_default().push(file_path.clone());
                 }
-            }
             file_symbols.entry(file_path.clone()).or_default().push(ExtractedSymbol {
                 id: id.clone(),
                 name: name.clone(),
@@ -76,11 +75,12 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
         (file_symbols, name_to_syms, file_modules, package_to_files)
     };
 
-    let mut edges: Vec<(String, String, String, f64, f64, String, Option<usize>)> = Vec::new();
+    type EdgeRecord = (String, String, String, f64, f64, String, Option<usize>);
+    let mut edges: Vec<EdgeRecord> = Vec::new();
     let mut file_imports_map: HashMap<String, HashMap<String, Option<String>>> = HashMap::new();
 
     // 1. Resolve imports and file-to-file relationships
-    for (file_path, _) in &file_symbols {
+    for file_path in file_symbols.keys() {
         let full_path = project_path.join(file_path);
         let content = match std::fs::read_to_string(&full_path) {
             Ok(c) => c,
@@ -94,16 +94,14 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
             if trimmed.starts_with("use ") || trimmed.starts_with("import ") || trimmed.starts_with("from ") || trimmed.starts_with("#include") || trimmed.starts_with("@import") || trimmed.starts_with("@use") {
                 let mut target_file_opt = None;
                 // File-to-file import resolution
-                if let Some(import_target) = extract_import_path(trimmed) {
-                    if let Some(target_file) = resolve_relative_import_path(file_path, &import_target, &file_modules) {
-                        if let Some(target_mod_id) = file_modules.get(&target_file) {
-                            if !mod_id.is_empty() && &mod_id != target_mod_id {
+                if let Some(import_target) = extract_import_path(trimmed)
+                    && let Some(target_file) = resolve_relative_import_path(file_path, &import_target, &file_modules) {
+                        if let Some(target_mod_id) = file_modules.get(&target_file)
+                            && !mod_id.is_empty() && &mod_id != target_mod_id {
                                 edges.push((mod_id.clone(), target_mod_id.clone(), "imports_file".to_string(), 0.95, 0.95, "file".to_string(), None));
                             }
-                        }
                         target_file_opt = Some(target_file);
                     }
-                }
 
                 // Extracted imported symbol names mapped to resolved target file
                 for token in extract_imported_symbol_names(trimmed) {
@@ -114,7 +112,7 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
     }
 
     // 2. Package-level cohesion (shares_package)
-    for (_pkg, files) in &package_to_files {
+    for files in package_to_files.values() {
         for (i, f1) in files.iter().enumerate() {
             for f2 in files.iter().skip(i + 1) {
                 if let (Some(m1), Some(m2)) = (file_modules.get(f1), file_modules.get(f2)) {
@@ -206,16 +204,15 @@ fn resolve_call_target(
     imported_symbols: Option<&HashMap<String, Option<String>>>,
 ) -> Option<(String, f64)> {
     // Tier 1: Local scope
-    if receiver.is_none() || receiver == Some("self") || receiver == Some("this") {
-        if let Some(local_match) = local_syms.iter().find(|s| s.name == callee && s.id != caller_id) {
+    if (receiver.is_none() || receiver == Some("self") || receiver == Some("this"))
+        && let Some(local_match) = local_syms.iter().find(|s| s.name == callee && s.id != caller_id) {
             return Some((local_match.id.clone(), 1.0));
         }
-    }
 
     // Tier 2: Explicitly imported symbols with file matching
-    if let Some(imports) = imported_symbols {
-        if let Some(target_file_opt) = imports.get(callee) {
-            if let Some(candidates) = name_to_syms.get(callee) {
+    if let Some(imports) = imported_symbols
+        && let Some(target_file_opt) = imports.get(callee)
+            && let Some(candidates) = name_to_syms.get(callee) {
                 let matched = target_file_opt
                     .as_deref()
                     .and_then(|tf| candidates.iter().find(|c| c.file_path == tf))
@@ -225,8 +222,6 @@ fn resolve_call_target(
                     return Some((target.id.clone(), 0.95));
                 }
             }
-        }
-    }
 
     // Heuristic Safeguard: Generic verbs must not cross files without explicit import
     if GENERIC_VERBS.contains(&callee) {
@@ -246,15 +241,12 @@ fn resolve_call_target(
     }
 
     // Tier 4: Typed receiver / namespace match
-    if let Some(rec) = receiver {
-        if rec != "self" && rec != "this" {
-            if let Some(candidates) = name_to_syms.get(callee) {
-                if let Some(matched) = candidates.iter().find(|c| c.parent.as_deref() == Some(rec)) {
+    if let Some(rec) = receiver
+        && rec != "self" && rec != "this"
+            && let Some(candidates) = name_to_syms.get(callee)
+                && let Some(matched) = candidates.iter().find(|c| c.parent.as_deref() == Some(rec)) {
                     return Some((matched.id.clone(), 0.80));
                 }
-            }
-        }
-    }
 
     // Tier 5: Unique global match with heuristic safeguard
     if let Some(candidates) = name_to_syms.get(callee) {

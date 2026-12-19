@@ -49,8 +49,8 @@ where
 
 fn maybe_prune(now: i64) {
     let last = LAST_PRUNE_SECS.load(Ordering::Relaxed);
-    if now - last > 3600 {
-        if LAST_PRUNE_SECS.compare_exchange(last, now, Ordering::SeqCst, Ordering::Relaxed).is_ok() {
+    if now - last > 3600
+        && LAST_PRUNE_SECS.compare_exchange(last, now, Ordering::SeqCst, Ordering::Relaxed).is_ok() {
             let db_path = super::get_db_path();
             std::thread::Builder::new()
                 .name("ag-db-pruner".to_string())
@@ -65,7 +65,6 @@ fn maybe_prune(now: i64) {
                 })
                 .ok();
         }
-    }
 }
 
 fn get_today_string(now_secs: i64) -> String {
@@ -83,6 +82,7 @@ fn get_today_string(now_secs: i64) -> String {
     format!("{:04}-{:02}-{:02}", year, m, d)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_daily_summary(
     conn: &Connection,
     day_str: &str,
@@ -116,6 +116,7 @@ fn update_daily_summary(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn log_tool_call(
     tool_name: &str,
     operation: Option<&str>,

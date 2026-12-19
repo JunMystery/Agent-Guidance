@@ -22,6 +22,7 @@ fn parse_edge_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawEdge> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_node(id: String, name: String, kind: String, file: String, s: usize, e: usize, ext: bool, scope: &str) -> FunctionGraphNode {
     FunctionGraphNode {
         id: id.clone(), label: name.clone(), name, kind, file_path: file.clone(), file,

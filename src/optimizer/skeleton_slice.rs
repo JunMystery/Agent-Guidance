@@ -4,11 +4,10 @@ use crate::context::ast::ZoomSliceResult;
 /// Attempts Tree-Sitter parsing first, then falls back to heuristic line-by-line folding.
 pub fn generate_zoom_slice(content: &str, file_path: &str, target_symbol: &str) -> Option<ZoomSliceResult> {
     let lang = crate::context::ast::AstLanguage::from_path(file_path);
-    if lang.is_supported() {
-        if let Some(res) = crate::context::ast::AstEngine::generate_zoom_slice(content, lang, file_path, target_symbol) {
+    if lang.is_supported()
+        && let Some(res) = crate::context::ast::AstEngine::generate_zoom_slice(content, lang, file_path, target_symbol) {
             return Some(res);
         }
-    }
 
     generate_zoom_slice_heuristic(content, file_path, target_symbol)
 }

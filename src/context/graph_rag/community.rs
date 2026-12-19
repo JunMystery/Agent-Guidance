@@ -117,11 +117,10 @@ pub fn synthesize_community_summary(
             key_entities.push(format!("{} ({})", entity.name, entity.kind));
         }
 
-        if entity.kind == "trait" || entity.kind == "interface" || entity.signature.as_deref().unwrap_or("").starts_with("pub fn") {
-            if export_interfaces.len() < 6 {
+        if (entity.kind == "trait" || entity.kind == "interface" || entity.signature.as_deref().unwrap_or("").starts_with("pub fn"))
+            && export_interfaces.len() < 6 {
                 export_interfaces.push(entity.name.clone());
             }
-        }
     }
 
     let detected_layer = layer_scores
@@ -137,11 +136,10 @@ pub fn synthesize_community_summary(
     let member_set: HashSet<&str> = entities.iter().map(|e| e.id.as_str()).collect();
 
     for edge in edges {
-        if member_set.contains(edge.source_id.as_str()) && !member_set.contains(edge.target_id.as_str()) {
-            if !deps_set.contains(&edge.target_id) && deps_set.len() < 6 {
+        if member_set.contains(edge.source_id.as_str()) && !member_set.contains(edge.target_id.as_str())
+            && !deps_set.contains(&edge.target_id) && deps_set.len() < 6 {
                 deps_set.insert(edge.target_id.clone());
             }
-        }
     }
 
     let description = format!(

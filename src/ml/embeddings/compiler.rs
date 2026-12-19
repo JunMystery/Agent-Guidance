@@ -86,30 +86,26 @@ pub fn compile_staging_to_binary(force: bool) -> Result<CompilationStats> {
 
     // 3. Load existing vectors to reuse for unchanged skills
     let mut cached_vectors: HashMap<String, Vec<f32>> = HashMap::new();
-    if let Ok(v_data) = std::fs::read(vectors_path()) {
-        if let Ok(vb) = VectorBinary::deserialize(&v_data) {
-            if let Ok(s_data) = std::fs::read(skills_bin_path()) {
-                if let Ok(sb) = SkillsBinary::deserialize(&s_data) {
+    if let Ok(v_data) = std::fs::read(vectors_path())
+        && let Ok(vb) = VectorBinary::deserialize(&v_data)
+            && let Ok(s_data) = std::fs::read(skills_bin_path())
+                && let Ok(sb) = SkillsBinary::deserialize(&s_data) {
                     for (idx, skill) in sb.skills.into_iter().enumerate() {
                         if let Some(vec) = vb.vectors.get(idx) {
                             cached_vectors.insert(skill.name.to_lowercase(), vec.clone());
                         }
                     }
                 }
-            }
-        }
-    }
 
     // Fallback to precomputed vectors if available
-    if cached_vectors.is_empty() {
-        if let Some(vecs) = load_precomputed_cache(&skills) {
+    if cached_vectors.is_empty()
+        && let Some(vecs) = load_precomputed_cache(&skills) {
             for (idx, skill) in skills.iter().enumerate() {
                 if let Some(vec) = vecs.get(idx) {
                     cached_vectors.insert(skill.name.to_lowercase(), vec.clone());
                 }
             }
         }
-    }
 
     // 4. Check if reindexing is needed (always re-embed modified/new skills even if an older vector existed)
     let to_embed = select_skills_to_embed(

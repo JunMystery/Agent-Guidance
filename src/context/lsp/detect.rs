@@ -15,9 +15,9 @@ pub struct LspServerConfig {
 pub fn detect_lsp_server(proj_path: &Path) -> Option<LspServerConfig> {
     // 1. Check user-defined config: .agent-context/lsp.json
     let config_file = proj_path.join(".agent-context").join("lsp.json");
-    if let Ok(content) = std::fs::read_to_string(&config_file) {
-        if let Ok(val) = serde_json::from_str::<Value>(&content) {
-            if let Some(command) = val
+    if let Ok(content) = std::fs::read_to_string(&config_file)
+        && let Ok(val) = serde_json::from_str::<Value>(&content)
+            && let Some(command) = val
                 .get("command")
                 .and_then(|c| c.as_str())
                 .map(str::trim)
@@ -47,8 +47,6 @@ pub fn detect_lsp_server(proj_path: &Path) -> Option<LspServerConfig> {
                     });
                 }
             }
-        }
-    }
 
     // 2. Project type auto-detection by indicator files
     // Rust

@@ -154,16 +154,24 @@ fn test_guidance_reindex_skills_operation() {
 
 #[test]
 fn test_guidance_search_ask_question_proposal_and_context_discovery() {
+    let manual_proj = std::env::temp_dir().join(format!("ag_guidance_manual_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&manual_proj);
+    let ctx_dir = manual_proj.join(".agent-context");
+    std::fs::create_dir_all(&ctx_dir).unwrap();
+    std::fs::write(ctx_dir.join("tool_rules.toml"), "auto_select_skills = false\n").unwrap();
+
     let mut state = ServerState::new();
     let res = handle_tool_call(
         "guidance",
         json!({
             "operation": "search",
+            "project_path": manual_proj.to_str().unwrap(),
             "workflow": "android compose app architecture",
             "files": ["ui/screens/HomeScreen.kt"]
         }),
         &mut state,
     );
+    let _ = std::fs::remove_dir_all(&manual_proj);
     assert!(res.is_ok());
     let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(text.contains("SKILL_PROPOSAL: MANDATORY USER INTERACTION REQUIRED"));
@@ -268,19 +276,31 @@ fn test_guidance_search_slash_command_strips_and_gen_ui_prohibits_questions() {
 
 #[test]
 fn test_guidance_search_mentioned_skill_prioritized_with_recommended() {
+    let tmp = std::env::temp_dir().join(format!("ag_guidance_auto_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let skill_dir = tmp.join(".agents").join("skills").join("agent-guidance");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: agent-guidance\ndescription: Core system standards check.\n---\n# Agent Guidance\n",
+    )
+    .unwrap();
+
     let mut state = ServerState::new();
     let res = handle_tool_call(
         "guidance",
         json!({
             "operation": "search",
+            "project_path": tmp.to_str().unwrap(),
             "query": "Dùng agent-guidance để kiểm tra quy chuẩn"
         }),
         &mut state,
     );
+    let _ = std::fs::remove_dir_all(&tmp);
     assert!(res.is_ok());
     let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("SKILL_PROPOSAL: MANDATORY USER INTERACTION REQUIRED"));
-    assert!(text.contains("ask_question"));
+    assert!(text.contains("SKILL_AUTO_SELECT: Auto Skill Selection is ON"));
+    assert!(text.contains("do NOT prompt the user with `ask_question`"));
     assert!(text.contains("(Recommended) agent-guidance"));
 }
 
@@ -308,17 +328,25 @@ fn test_guidance_get_and_workflow_accept_topic_param() {
 
 #[test]
 fn test_guidance_search_empty_selection_and_word_boundary_ui_note() {
+    let manual_proj = std::env::temp_dir().join(format!("ag_guidance_empty_sel_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&manual_proj);
+    let ctx_dir = manual_proj.join(".agent-context");
+    std::fs::create_dir_all(&ctx_dir).unwrap();
+    std::fs::write(ctx_dir.join("tool_rules.toml"), "auto_select_skills = false\n").unwrap();
+
     let mut state = ServerState::new();
     let res = handle_tool_call(
         "guidance",
         json!({
             "operation": "search",
+            "project_path": manual_proj.to_str().unwrap(),
             "query": "android compose app architecture",
             "max_results": 2
         }),
         &mut state,
     )
     .unwrap();
+    let _ = std::fs::remove_dir_all(&manual_proj);
     let text = res["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("select_skills(skills=[], user_confirmed=true)"));
     assert!(state.pending_skill_proposals.len() <= 2);
@@ -330,9 +358,11 @@ fn test_guidance_search_empty_selection_and_word_boundary_ui_note() {
         &["- rust-patterns [Embedded] (Score: 0.90)".to_string()],
         &["(Recommended) rust-patterns - Rust patterns".to_string()],
         "TestEngine",
+        true,
     )
     .unwrap();
     assert!(!out.contains("Generative UI Protocol"));
+    assert!(out.contains("SKILL_AUTO_SELECT"));
 
     // Explicit "ui" word DOES trigger Generative UI Protocol note
     let out_ui = crate::mcp::tools::guidance_format::format_search_output(
@@ -341,9 +371,11 @@ fn test_guidance_search_empty_selection_and_word_boundary_ui_note() {
         &["- frontend-design [Embedded] (Score: 0.90)".to_string()],
         &["(Recommended) frontend-design - UI design".to_string()],
         "TestEngine",
+        false,
     )
     .unwrap();
     assert!(out_ui.contains("Generative UI Protocol"));
+    assert!(out_ui.contains("SKILL_PROPOSAL"));
 }
 
 #[test]

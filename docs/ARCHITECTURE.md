@@ -305,7 +305,7 @@ task_pipeline(task, project_path, phase)
   ├─ detect_project_path() → resolve workspace root
   ├─ detect_project_architecture() → Clean_Architecture / Layered_Architecture / Package_By_Feature / Orchestrator / CLI_Pipeline / Flat_Library
   ├─ query SQLite code_graph.db → fast-path file count (<1ms)
-  ├─ generate_dynamic_blueprint() → domain/feature blueprint & >300 LOC review candidates
+  ├─ generate_dynamic_blueprint() → domain/feature blueprint & adaptive cohesion review candidates
   ├─ get_semantic_relevant_learnings() → inject past session learnings
   ├─ get_phase_rules() → phase-targeted execution mandates
   ├─ evaluate approval keywords → auto-transition Plan -> Build if approved

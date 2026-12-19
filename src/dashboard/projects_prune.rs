@@ -101,8 +101,8 @@ pub fn prune_missing_projects(db_path: &Path) -> Result<usize> {
     }
 
     // Prune ephemeral temp test rows and normalize any legacy un-migrated paths in tool_calls
-    if let Ok(mut stmt_tc) = conn.prepare("SELECT DISTINCT project_path FROM tool_calls WHERE project_path IS NOT NULL AND project_path != ''") {
-        if let Ok(tc_paths) = stmt_tc.query_map([], |row| row.get::<_, String>(0)) {
+    if let Ok(mut stmt_tc) = conn.prepare("SELECT DISTINCT project_path FROM tool_calls WHERE project_path IS NOT NULL AND project_path != ''")
+        && let Ok(tc_paths) = stmt_tc.query_map([], |row| row.get::<_, String>(0)) {
             let paths: Vec<String> = tc_paths.filter_map(|r| r.ok()).collect();
             for p in paths {
                 if is_temp_test_tool_call_path(&p) {
@@ -119,7 +119,6 @@ pub fn prune_missing_projects(db_path: &Path) -> Result<usize> {
                 }
             }
         }
-    }
 
     Ok(pruned_count)
 }

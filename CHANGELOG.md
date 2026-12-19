@@ -2,6 +2,19 @@
 
 All notable changes to Agent Guidance Rust MCP Server will be documented in this file.
 
+## [2.0.8] - 2026-12-19
+
+### Auto Skill Selection & Dashboard `#rules` Policy Toggle (`src/config/`, `src/mcp/tools/`, `src/dashboard/`, `src/dashboard_src/`)
+- **Auto Skill Selection ON by Default (`schema.rs`, `micro_rules.rs`, `guidance_format.rs`, `guidance_search.rs`, `pipeline.rs`, `skills.rs`, `permissions.rs`)**: Added `auto_select_skills: Option<bool>` (`DEFAULT_AUTO_SELECT_SKILLS = true`) on `ToolRulesConfig` with `Project -> Global -> Default (true)` resolution via `resolve_auto_select_skills()`. When ON, `task_pipeline` / `guidance(operation="search")` emit `SKILL_AUTO_SELECT` so agents evaluate matched skills and call `select_skills` directly without `ask_question`; `permissions.rs` aligns `SKILL_PROPOSAL_PENDING` with the active policy. Toggling OFF preserves strict `SKILL_PROPOSAL` + `USER_CONFIRMATION_REQUIRED` confirmation.
+- **Dashboard `#rules` Toggle Banner (`rules_api.rs`, `rulesApi.js`, `rulesView.js`, `dashboard.css`, `i18n/`)**: Extended `GET /api/tool-rules` with effective policy, scope, and override metadata and `POST /api/tool-rules` with partial merge saves (`rules` and/or `auto_select_skills`). Added an accessible `role="switch"` **Auto Skill Selection** banner above the rule cards with instant in-place auto-save (preserving unsaved textarea edits), full EN/VI i18n keys, and Vitest unit tests (`src/dashboard_src/tests/unit/rulesApi.test.js`).
+
+### Reusability-First Mandates & Agent Rules Alignment (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `docs/`)
+- **Reusability-First (All GUIs & Languages)**: Embedded pragmatic Reusability-First guidance (reusable UI components, design tokens/assets, parameterized helpers, data-driven configs/constants; search/reuse existing shared code first while avoiding premature over-abstraction) into default micro-rules (`task_pipeline`, `project_context`, `workflow_gate`) and phase rules (`plan`, `build`, `review`), with automatic legacy migration in `ToolRulesConfig::upgrade_legacy_rule`.
+- **Unified Agent Rules & Removed `PROJECT-STANDARDS.md`**: Aligned `AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursor/rules/agent-guidance.mdc`, `.agents/skills/agent-guidance/SKILL.md`, `.claude/skills/agent-guidance/SKILL.md`, MCP tool schemas (`src/mcp/router/tools.rs`), `CONTRIBUTING.md`, `SECURITY.md`, PR template, docs, and Dashboard HUD badges (`Adaptive` / `Adaptive Cohesion Gate`) to Project-Adaptive Soft Cohesion (no hard 300/150 LOC file cap), `400L`/`800L` function-aware reads, and concrete function targets (`<= 60L` fn, `cyc <= 10`, `cog <= 15`, `nest <= 4`). Removed obsolete `PROJECT-STANDARDS.md`.
+
+### Code Quality & Warning Cleanup
+- **Zero Clippy Warnings**: Resolved all 211 pre-existing `cargo clippy --all-targets` warnings (collapsed nested `if` chains, replaced `&PathBuf` with `&Path`, switched descending sorts to `sort_by_key(Reverse(...))`, replaced manual tuple types with `type` aliases, and cleaned up redundant borrows/casts/closures) and expanded `scripts/sync-version.py` to also sync `.github/workflows/release.yml`, `docs/development.md`, and `docs/reference/repo-map-for-agents.md`.
+
 ## [2.0.7] - 2026-12-08
 
 ### Polyglot Tier-1 Tree-Sitter Expansion (10 Languages) (`src/context/ast/`, `Cargo.toml`)

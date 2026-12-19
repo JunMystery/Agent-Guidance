@@ -39,18 +39,16 @@ pub fn run_setup(binary_path: &Path) -> Result<()> {
     }
 
     let opencode_path = home.join(".config").join("opencode").join("opencode.json");
-    if opencode_path.parent().is_some_and(|p| p.exists()) {
-        if let Err(e) = configure_opencode(&opencode_path, &bin_str) {
+    if opencode_path.parent().is_some_and(|p| p.exists())
+        && let Err(e) = configure_opencode(&opencode_path, &bin_str) {
             tracing::warn!("Skipped OpenCode ({}): {}", opencode_path.display(), e);
         }
-    }
 
     let codex_path = home.join(".codex").join("config.toml");
-    if codex_path.parent().is_some_and(|p| p.exists()) {
-        if let Err(e) = configure_codex_toml(&codex_path, &bin_str) {
+    if codex_path.parent().is_some_and(|p| p.exists())
+        && let Err(e) = configure_codex_toml(&codex_path, &bin_str) {
             tracing::warn!("Skipped Codex ({}): {}", codex_path.display(), e);
         }
-    }
 
     register_cli_clients(&bin_str, SERVER_ID);
 

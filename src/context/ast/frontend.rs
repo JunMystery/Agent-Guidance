@@ -56,29 +56,25 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
                         symbols.push(build_sym(m.as_str(), "function", line_num, &lines, lang));
                     }
                 } else if lang == AstLanguage::Svelte {
-                    if let Some(cap) = SVELTE_PROP_RE.captures(trimmed) {
-                        if let Some(m) = cap.get(1) {
+                    if let Some(cap) = SVELTE_PROP_RE.captures(trimmed)
+                        && let Some(m) = cap.get(1) {
                             symbols.push(build_sym(m.as_str(), "property", line_num, &lines, lang));
                         }
-                    }
-                } else if lang == AstLanguage::Vue {
-                    if let Some(cap) = VUE_DEF_RE.captures(trimmed) {
-                        if let Some(m) = cap.get(1) {
+                } else if lang == AstLanguage::Vue
+                    && let Some(cap) = VUE_DEF_RE.captures(trimmed)
+                        && let Some(m) = cap.get(1) {
                             symbols.push(build_sym(m.as_str(), "state", line_num, &lines, lang));
                         }
-                    }
-                }
             }
             AstLanguage::Html => {
                 if let Some(cap) = HTML_TAG_RE.captures(trimmed) {
                     if let Some(m) = cap.get(1) {
                         symbols.push(build_sym(m.as_str(), "template", line_num, &lines, lang));
                     }
-                } else if let Some(cap) = SCRIPT_FN_RE.captures(trimmed) {
-                    if let Some(m) = cap.get(1) {
+                } else if let Some(cap) = SCRIPT_FN_RE.captures(trimmed)
+                    && let Some(m) = cap.get(1) {
                         symbols.push(build_sym(m.as_str(), "function", line_num, &lines, lang));
                     }
-                }
             }
             AstLanguage::Css => {
                 for cap in CSS_RULE_RE.captures_iter(trimmed) {
@@ -122,8 +118,8 @@ pub fn extract_calls(content: &str, lang: AstLanguage) -> Vec<AstCall> {
         }
 
         // 2. Script calls inside <script> blocks or JS expressions
-        if matches!(lang, AstLanguage::Vue | AstLanguage::Svelte | AstLanguage::Astro) {
-            if trimmed.contains('(') && !trimmed.starts_with("//") && !trimmed.starts_with('*') {
+        if matches!(lang, AstLanguage::Vue | AstLanguage::Svelte | AstLanguage::Astro)
+            && trimmed.contains('(') && !trimmed.starts_with("//") && !trimmed.starts_with('*') {
                 for cap in CALL_INVOKE_RE.captures_iter(trimmed) {
                     if let Some(m) = cap.get(1) {
                         let name = m.as_str();
@@ -139,7 +135,6 @@ pub fn extract_calls(content: &str, lang: AstLanguage) -> Vec<AstCall> {
                     }
                 }
             }
-        }
     }
 
     calls

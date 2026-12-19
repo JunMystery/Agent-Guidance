@@ -1,10 +1,10 @@
 use super::parsers::ExtractedSymbol;
 
 /// Finds the smallest enclosing symbol for a given line number.
-pub fn find_enclosing_symbol<'a>(
-    symbols: &'a [ExtractedSymbol],
+pub fn find_enclosing_symbol(
+    symbols: &[ExtractedSymbol],
     line: usize,
-) -> Option<&'a ExtractedSymbol> {
+) -> Option<&ExtractedSymbol> {
     symbols
         .iter()
         .filter(|s| s.kind != "module" && s.start_line <= line && line <= s.end_line)
@@ -12,7 +12,7 @@ pub fn find_enclosing_symbol<'a>(
 }
 
 /// Finds the top-level module symbol for a file.
-pub fn find_module_symbol<'a>(symbols: &'a [ExtractedSymbol]) -> Option<&'a ExtractedSymbol> {
+pub fn find_module_symbol(symbols: &[ExtractedSymbol]) -> Option<&ExtractedSymbol> {
     symbols.iter().find(|s| s.kind == "module")
 }
 

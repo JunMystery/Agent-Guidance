@@ -42,7 +42,7 @@ pub fn infer_document_metadata(doc: &mut SkillSemanticDocument) {
         actions.insert("log".to_string());
     }
 
-    for word in doc.name.replace('-', " ").replace('_', " ").split_whitespace() {
+    for word in doc.name.replace(['-', '_'], " ").split_whitespace() {
         let lower = word.to_lowercase();
         if lower.len() >= 3 && !matches!(lower.as_str(), "and" | "the" | "for" | "with" | "cheat" | "sheet") {
             actions.insert(lower);

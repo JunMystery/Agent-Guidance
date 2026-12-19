@@ -104,8 +104,8 @@ fn query_forward_flows(conn: &Connection, pattern: &str, exact_var: &str) -> Vec
                FROM data_flow_edges
                WHERE caller_symbol_id LIKE ?1 ESCAPE '\\' OR source_variable = ?2 OR source_variable LIKE ?1 ESCAPE '\\'
                ORDER BY call_line ASC LIMIT 40";
-    if let Ok(mut stmt) = conn.prepare(sql) {
-        if let Ok(rows) = stmt.query_map(rusqlite::params![pattern, exact_var], |row| {
+    if let Ok(mut stmt) = conn.prepare(sql)
+        && let Ok(rows) = stmt.query_map(rusqlite::params![pattern, exact_var], |row| {
             Ok(FlowItem {
                 caller_id: row.get(0)?,
                 callee_id: row.get(1)?,
@@ -121,7 +121,6 @@ fn query_forward_flows(conn: &Connection, pattern: &str, exact_var: &str) -> Vec
                 items.push(r);
             }
         }
-    }
     items
 }
 
@@ -131,8 +130,8 @@ fn query_backward_flows(conn: &Connection, pattern: &str, exact_param: &str) -> 
                FROM data_flow_edges
                WHERE callee_symbol_id LIKE ?1 ESCAPE '\\' OR target_parameter = ?2 OR target_parameter LIKE ?1 ESCAPE '\\'
                ORDER BY call_line ASC LIMIT 40";
-    if let Ok(mut stmt) = conn.prepare(sql) {
-        if let Ok(rows) = stmt.query_map(rusqlite::params![pattern, exact_param], |row| {
+    if let Ok(mut stmt) = conn.prepare(sql)
+        && let Ok(rows) = stmt.query_map(rusqlite::params![pattern, exact_param], |row| {
             Ok(FlowItem {
                 caller_id: row.get(0)?,
                 callee_id: row.get(1)?,
@@ -148,7 +147,6 @@ fn query_backward_flows(conn: &Connection, pattern: &str, exact_param: &str) -> 
                 items.push(r);
             }
         }
-    }
     items
 }
 
@@ -166,8 +164,8 @@ fn query_dispatch_links(conn: &Connection, pattern: &str) -> Vec<DispatchItem> {
                WHERE (source_id LIKE ?1 ESCAPE '\\' OR target_id LIKE ?1 ESCAPE '\\')
                  AND edge_type IN ('implements_trait', 'implements_method', 'dynamic_dispatch')
                ORDER BY weight DESC LIMIT 30";
-    if let Ok(mut stmt) = conn.prepare(sql) {
-        if let Ok(rows) = stmt.query_map(rusqlite::params![pattern], |row| {
+    if let Ok(mut stmt) = conn.prepare(sql)
+        && let Ok(rows) = stmt.query_map(rusqlite::params![pattern], |row| {
             Ok(DispatchItem {
                 source: row.get(0)?,
                 target: row.get(1)?,
@@ -179,6 +177,5 @@ fn query_dispatch_links(conn: &Connection, pattern: &str) -> Vec<DispatchItem> {
                 items.push(r);
             }
         }
-    }
     items
 }

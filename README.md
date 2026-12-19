@@ -1,7 +1,7 @@
 # Agent Guidance MCP Server
 
 [![Releases](https://img.shields.io/github/v/release/JunMystery/Agent-Guidance?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases)
-[![Version](https://img.shields.io/badge/Version-v2.0.7-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.0.7)
+[![Version](https://img.shields.io/badge/Version-v2.0.8-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.0.8)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
 ![Agent Guidance Hero Banner](docs/images/hero-banner.png)
@@ -32,7 +32,7 @@
 
 AI coding agents frequently struggle on real repositories (5k–50k+ LOC): they dump huge source files into context, generate sprawling monolithic modules, repeat verbose boilerplate across turns, and get stuck in blind edit-fail loops. Agent Guidance replaces ad-hoc prompting with structural engineering guardrails:
 
-| Capability | Without Agent Guidance | With Agent Guidance (v2.0.7) |
+| Capability | Without Agent Guidance | With Agent Guidance (v2.0.8) |
 | :--- | :--- | :--- |
 | **Modularity & Function Quality** | Agents write 800–1,500 LOC monoliths mixing persistence, routing, and UI logic in one file. | **Project-Adaptive Soft Cohesion & Polyglot AST Analyzer** (calibrated P80/P85 from `code_graph.db`, role multipliers, `.agent-guidance.toml` overrides, cohesion-first suppression, and repo-native split targets). |
 | **Domain & Feature Cohesion** | Junk-drawer files (`utils.ts`, `helpers.py`, `services.go`) accumulate unrelated logic. | **Domain Cohesion Advisories** (`DOMAIN_COHESION_ADVISORY`) respect established directory conventions and suggest feature/domain colocation matching sibling layout. |
@@ -249,7 +249,7 @@ As agent conversations grow, repeated tool footers, pretty-printed schema templa
 ### Two-Stage Hybrid Skill Catalog (629 Embedded Skills)
 
 - **Stage 1 (Fast Vector Recall)**: Uses precomputed 384-dimensional `Snowflake/snowflake-arctic-embed-s` embeddings (`src/ml/precomputed_vectors.bin`, CLS pooling, 34 MB Int8 ONNX) with bounded `PASSAGE_CACHE`, GPU matrix preservation, language/framework heuristics, and Stage 1.5 GraphRAG vector reuse without duplicate query embedding.
-- **Stage 2 (Int8 ONNX Cross-Encoder Reranking & User Confirmation Gate)**: Reranks top candidates via batched `CrossEncoder::score_batch()` (`cross-encoder/ms-marco-MiniLM-L-6-v2`, 23 MB Int8 ONNX with non-ASCII safety guard and Candle BERT fallback, synced with Remote ML Worker `to_search_passage()` scoring), prioritizes explicitly mentioned skills (`(Recommended)`), respects `/generative_ui` and Q&A fast-path exemptions, and requires explicit `user_confirmed=true` before `select_skills` injects content (unless `autonomous=true` is set for headless subagents).
+- **Stage 2 (Int8 ONNX Cross-Encoder Reranking & Auto Skill Selection Policy)**: Reranks top candidates via batched `CrossEncoder::score_batch()` (`cross-encoder/ms-marco-MiniLM-L-6-v2`, 23 MB Int8 ONNX with non-ASCII safety guard and Candle BERT fallback, synced with Remote ML Worker `to_search_passage()` scoring), prioritizes explicitly mentioned skills (`(Recommended)`), and respects `/generative_ui` and Q&A fast-path exemptions. **Auto Skill Selection is ON by default** (toggleable globally or per-project on the HTML Dashboard `#rules` tab): when ON (`SKILL_AUTO_SELECT`), agents evaluate matched skills and call `select_skills` directly without `ask_question`; when OFF (`SKILL_PROPOSAL`), explicit `user_confirmed=true` is required (unless `autonomous=true` is set for headless subagents).
 - **Workspace & Staging Precedence**: Project-local `.agents/skills/` and user staging `~/.agent-guidance/staging/skills/` override embedded skills with matching names; deleted/unwanted skills can be tombstoned via `--delete-skill` or the Dashboard UI.
 
 > See [Auto Skill Discovery](docs/reference/auto-skill-discovery.md) and [Skills Overview](docs/skills/SKILLS_OVERVIEW.md).
@@ -305,7 +305,7 @@ Agent Guidance exposes **6 focused MCP tools** (`src/mcp/router/tools.rs`) with 
 | Tool | Primary Operations & Parameters | Purpose |
 | :--- | :--- | :--- |
 | **`task_pipeline`** | `task`, `project_path`, `phase` (`plan`, `build`, `implement`, `fix`, `test`, `debug`, `review`, `refactor`), `is_minor`, `conversation_id` | Mandatory first call. Resets phase state, detects architecture, runs Turn 1 skill discovery, injects pinned learnings, and enables Minor Task Fast-Path when eligible. |
-| **`select_skills`** | `skills`, `task`, `project_path`, `user_confirmed`, `autonomous`, `user_message` | Enforces user confirmation before loading skill instructions; slices large skills by `task` relevance and appends language safety rules. |
+| **`select_skills`** | `skills`, `task`, `project_path`, `user_confirmed`, `autonomous`, `user_message` | Auto-loads relevant matched skills when Auto Skill Selection is ON (default, toggleable in Dashboard `#rules`); requires `user_confirmed=true` when OFF. Slices large skills by `task` relevance and appends language safety rules. |
 | **`guidance`** | `operation`: `search`, `list`, `get`, `docs`, `workflow`, `ui_ux`, `precode`, `verify`, `analytics`, `reindex` | Hybrid skill search, framework docs, workflow playbooks, pre-code checklists, empirical verification contracts, and local passage vector reindexing. |
 | **`project_context`** | `operation`: `search`, `graph_rag`, `read`, `cluster_read`, `read_and_authorize`, `symbols`, `references`, `callers`, `callees`, `blast_radius`, `definition`, `type_definition`, `tree`, `architecture`, `reindex`, `reusable`, `learn_alias`, `enrich_graph`, `semantic_query`, `navigate`, `subgraph_bundle`, `data_flow` | Token-bounded file/clustered reads, AST skeletons, Hierarchical GraphRAG (`drift`/`global`/`local`), 1-hop subgraph bundling, LSP lookups, semantic enrichment, and data-flow tracing. |
 | **`workflow_gate`** | `action`: `check`, `status`, `set_stage`, `set_architecture`, `authorize_edit`, `advance`, `rollback`, `approve_plan`, `approve`, `pass_verification`, `invalidate`, `sync_file` | Stage transitions, single/batch edit authorization (`relative_paths`), plan artifact path auto-discovery, rollback snapshots, AST/co-change advisories, and verification gating. |

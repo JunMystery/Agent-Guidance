@@ -1,9 +1,70 @@
 import { el, escapeHtml } from '../dom.js';
-import { fetchToolRules, saveToolRules, revertToolRules } from '../api.js';
+import { fetchToolRules, saveToolRules, saveAutoSkillSelection, revertToolRules } from '../api.js';
 import { showConfirm } from '../dialog.js';
 import { t } from '../i18n/index.js';
 
 let currentRulesData = null;
+
+function scopeBadgeMeta(scope) {
+  if (scope === 'project') return { cls: 'badge-override', label: t('rules.scope_project') || 'Project' };
+  if (scope === 'global') return { cls: 'badge-global', label: t('rules.scope_global') || 'Global' };
+  return { cls: 'badge-default', label: t('rules.scope_default') || 'Default' };
+}
+
+function autoSkillDesc(enabled) {
+  return enabled
+    ? (t('rules.auto_skill_on_desc') || 'Agent evaluates matched skills and loads relevant ones directly without ask_question.')
+    : (t('rules.auto_skill_off_desc') || 'Agent must prompt via ask_question and wait for user_confirmed=true before loading skills.');
+}
+
+function buildAutoSkillBannerHtml(data) {
+  const enabled = data.auto_select_skills !== false;
+  const scope = data.auto_select_skills_scope || 'default';
+  const badge = scopeBadgeMeta(scope);
+  const desc = autoSkillDesc(enabled);
+  const stateLabel = enabled
+    ? (t('rules.state_on') || 'ON')
+    : (t('rules.state_off') || 'OFF');
+
+  return `
+    <div id="auto-skill-policy-banner" class="rules-policy-banner">
+      <div class="rules-policy-info">
+        <div class="rules-policy-title-row">
+          <strong class="rules-policy-title">${escapeHtml(t('rules.auto_skill_title') || 'Auto Skill Selection')}</strong>
+          <span id="auto-skill-scope-badge" class="badge ${badge.cls}">${escapeHtml(badge.label)}</span>
+          <span id="auto-skill-state-pill" class="badge ${enabled ? 'badge-policy-on' : 'badge-policy-off'}">${escapeHtml(stateLabel)}</span>
+        </div>
+        <div id="auto-skill-policy-desc" class="rules-policy-desc">${escapeHtml(desc)}</div>
+      </div>
+      <label class="toggle-switch" title="${escapeHtml(t('rules.auto_skill_title') || 'Auto Skill Selection')}">
+        <input type="checkbox" id="toggle-auto-select-skills" role="switch" aria-checked="${enabled ? 'true' : 'false'}" ${enabled ? 'checked' : ''}>
+        <span class="toggle-slider" aria-hidden="true"></span>
+      </label>
+    </div>
+  `;
+}
+
+function updateHeaderOverrideState(container, project, hasOverride) {
+  const isGlobal = !project || project === 'all';
+  if (isGlobal) return;
+  const headerBadge = container.querySelector('#rules-header-scope-badge');
+  if (headerBadge) {
+    headerBadge.className = hasOverride ? 'badge badge-override' : 'badge badge-inherited';
+    headerBadge.textContent = hasOverride
+      ? (t('rules.project_override') || 'Project Override')
+      : (t('rules.inherited_global') || 'Inherited from Global');
+  }
+  const actionsWrap = container.querySelector('#rules-header-actions');
+  if (hasOverride && actionsWrap && !container.querySelector('#btn-revert-rules')) {
+    const btn = document.createElement('button');
+    btn.id = 'btn-revert-rules';
+    btn.className = 'btn btn-sm btn-danger';
+    btn.style.marginRight = '8px';
+    btn.textContent = t('rules.revert_global') || 'Revert to Global';
+    actionsWrap.insertBefore(btn, actionsWrap.firstChild);
+    bindRevertEvent(btn, project);
+  }
+}
 
 export async function renderRulesView() {
   const container = el('view-rules');
@@ -26,13 +87,13 @@ function buildRulesHtml(container, data, project) {
   const isGlobal = !project || project === 'all';
   const hasOverride = data.has_project_override;
 
-  let scopeBadge = isGlobal
-    ? `<span class="badge badge-global">Global Config</span>`
+  const scopeBadge = isGlobal
+    ? `<span id="rules-header-scope-badge" class="badge badge-global">${escapeHtml(t('rules.global_config') || 'Global Config')}</span>`
     : hasOverride
-    ? `<span class="badge badge-override">Project Override</span>`
-    : `<span class="badge badge-inherited">Inherited from Global</span>`;
+    ? `<span id="rules-header-scope-badge" class="badge badge-override">${escapeHtml(t('rules.project_override') || 'Project Override')}</span>`
+    : `<span id="rules-header-scope-badge" class="badge badge-inherited">${escapeHtml(t('rules.inherited_global') || 'Inherited from Global')}</span>`;
 
-  let revertBtnHtml = (!isGlobal && hasOverride)
+  const revertBtnHtml = (!isGlobal && hasOverride)
     ? `<button id="btn-revert-rules" class="btn btn-sm btn-danger" style="margin-right:8px;">${escapeHtml(t('rules.revert_global') || 'Revert to Global')}</button>`
     : '';
 
@@ -47,29 +108,29 @@ function buildRulesHtml(container, data, project) {
           ${isGlobal ? escapeHtml(t('rules.global_desc') || 'Default rules applied to all workspaces.') : escapeHtml(t('rules.project_desc') || 'Custom rules for this project:') + ' <code>' + escapeHtml(project) + '</code>'}
         </div>
         <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">
-          Precedence: User's main rules (AGENTS.md, RULES.md) always override tool rules.
+          ${escapeHtml(t('rules.precedence_note') || "Precedence: User's main rules (AGENTS.md, RULES.md) always override tool rules.")}
         </div>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;">
+      <div id="rules-header-actions" style="display:flex;align-items:center;gap:8px;">
         ${revertBtnHtml}
         <button id="btn-save-rules" class="btn btn-sm btn-primary">${escapeHtml(t('rules.save_all') || 'Save Changes')}</button>
       </div>
     </div>
     <div id="rules-status-msg" style="display:none;padding:8px 20px;font-size:13px;"></div>
-    <div class="rules-grid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(360px, 1fr));gap:16px;padding:20px;">
+    ${buildAutoSkillBannerHtml(data)}
+    <div class="rules-grid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(360px, 1fr));gap:16px;padding:0 20px 20px 20px;">
   `;
 
   for (const tool of data.tools) {
     const safeName = escapeHtml(tool.name);
-    const scopeClass = tool.scope === 'project' ? 'badge-override' : (tool.scope === 'global' ? 'badge-global' : 'badge-default');
-    const scopeLabel = tool.scope === 'project' ? 'Project' : (tool.scope === 'global' ? 'Global' : 'Default');
+    const badge = scopeBadgeMeta(tool.scope);
 
     html += `
       <div class="card rule-card" data-tool="${safeName}" style="background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:var(--border-radius-md);padding:14px;display:flex;flex-direction:column;gap:10px;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <div style="display:flex;align-items:center;gap:8px;">
             <strong style="font-family:var(--font-mono);font-size:14px;color:var(--color-primary);">${safeName}</strong>
-            <span class="badge ${scopeClass}" style="font-size:10px;">${scopeLabel}</span>
+            <span class="badge ${badge.cls}" style="font-size:10px;">${escapeHtml(badge.label)}</span>
           </div>
           <label class="switch" title="Enable/Disable rule" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--text-secondary);">
             <input type="checkbox" class="rule-enable-toggle" data-tool="${safeName}" ${tool.enabled ? 'checked' : ''}>
@@ -92,7 +153,82 @@ function buildRulesHtml(container, data, project) {
   bindRulesEvents(container, project);
 }
 
+function bindRevertEvent(revertBtn, project) {
+  revertBtn.addEventListener('click', async () => {
+    const ok = await showConfirm({
+      title: t('rules.revert_global') || 'Revert to Global',
+      message: t('rules.revert_confirm_msg') || 'Revert project rules to global configuration?',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    revertBtn.disabled = true;
+    try {
+      await revertToolRules(project);
+      showStatusMsg(t('rules.revert_success') || 'Project rules reverted to global!', 'success');
+      await renderRulesView();
+    } catch (e) {
+      showStatusMsg('Failed to revert: ' + e.message, 'error');
+      revertBtn.disabled = false;
+    }
+  });
+}
+
+function applyAutoSkillUiState(container, enabled, scope) {
+  const pill = container.querySelector('#auto-skill-state-pill');
+  if (pill) {
+    pill.className = `badge ${enabled ? 'badge-policy-on' : 'badge-policy-off'}`;
+    pill.textContent = enabled ? (t('rules.state_on') || 'ON') : (t('rules.state_off') || 'OFF');
+  }
+  const badgeEl = container.querySelector('#auto-skill-scope-badge');
+  if (badgeEl && scope) {
+    const badge = scopeBadgeMeta(scope);
+    badgeEl.className = `badge ${badge.cls}`;
+    badgeEl.textContent = badge.label;
+  }
+  const descEl = container.querySelector('#auto-skill-policy-desc');
+  if (descEl) {
+    descEl.textContent = autoSkillDesc(enabled);
+  }
+}
+
 function bindRulesEvents(container, project) {
+  const autoToggle = container.querySelector('#toggle-auto-select-skills');
+  if (autoToggle) {
+    autoToggle.addEventListener('change', async () => {
+      const nextVal = autoToggle.checked;
+      const prevVal = !nextVal;
+      const prevScope = currentRulesData?.auto_select_skills_scope || 'default';
+      autoToggle.disabled = true;
+      autoToggle.setAttribute('aria-checked', nextVal ? 'true' : 'false');
+
+      try {
+        const res = await saveAutoSkillSelection(project, nextVal);
+        const newScope = res.scope || (project && project !== 'all' ? 'project' : 'global');
+        if (currentRulesData) {
+          currentRulesData.auto_select_skills = nextVal;
+          currentRulesData.auto_select_skills_scope = newScope;
+          currentRulesData.auto_select_skills_overridden = newScope === 'project';
+          if (newScope === 'project') currentRulesData.has_project_override = true;
+        }
+        applyAutoSkillUiState(container, nextVal, newScope);
+        updateHeaderOverrideState(container, project, newScope === 'project');
+        showStatusMsg(
+          nextVal
+            ? (t('rules.auto_skill_saved_on') || 'Auto Skill Selection enabled and saved.')
+            : (t('rules.auto_skill_saved_off') || 'Auto Skill Selection disabled — manual confirmation required.'),
+          'success',
+        );
+      } catch (e) {
+        autoToggle.checked = prevVal;
+        autoToggle.setAttribute('aria-checked', prevVal ? 'true' : 'false');
+        applyAutoSkillUiState(container, prevVal, prevScope);
+        showStatusMsg((t('rules.auto_skill_save_failed') || 'Failed to update Auto Skill Selection:') + ' ' + e.message, 'error');
+      } finally {
+        autoToggle.disabled = false;
+      }
+    });
+  }
+
   const saveBtn = container.querySelector('#btn-save-rules');
   if (saveBtn) {
     saveBtn.addEventListener('click', async () => {
@@ -108,7 +244,7 @@ function bindRulesEvents(container, project) {
 
       try {
         await saveToolRules(project, rules);
-        showStatusMsg('Rules saved successfully!', 'success');
+        showStatusMsg(t('rules.save_success') || 'Rules saved successfully!', 'success');
         await renderRulesView();
       } catch (e) {
         showStatusMsg('Failed to save rules: ' + e.message, 'error');
@@ -120,23 +256,7 @@ function bindRulesEvents(container, project) {
 
   const revertBtn = container.querySelector('#btn-revert-rules');
   if (revertBtn) {
-    revertBtn.addEventListener('click', async () => {
-      const ok = await showConfirm({
-        title: t('rules.revert_global') || 'Revert to Global',
-        message: 'Revert project rules to global configuration?',
-        variant: 'danger',
-      });
-      if (!ok) return;
-      revertBtn.disabled = true;
-      try {
-        await revertToolRules(project);
-        showStatusMsg('Project rules reverted to global!', 'success');
-        await renderRulesView();
-      } catch (e) {
-        showStatusMsg('Failed to revert: ' + e.message, 'error');
-        revertBtn.disabled = false;
-      }
-    });
+    bindRevertEvent(revertBtn, project);
   }
 
   container.querySelectorAll('.btn-reset-default').forEach(btn => {

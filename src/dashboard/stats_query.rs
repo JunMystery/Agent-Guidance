@@ -84,7 +84,8 @@ pub fn query_usage_stats(db_path: &Path, proj_filter: Option<&str>, timeframe: &
     let p2 = proj_filter.unwrap_or("").replace('/', "\\");
 
     // 1. Tool breakdown
-    let mut tb_map: HashMap<(String, Option<String>), (i64, i64, i64, i64)> = HashMap::new();
+    type BreakdownTotals = (i64, i64, i64, i64);
+    let mut tb_map: HashMap<(String, Option<String>), BreakdownTotals> = HashMap::new();
     let tool_sql = if is_proj {
         "SELECT tool_name, operation, COUNT(*), COALESCE(SUM(tokens_original), 0), COALESCE(SUM(tokens_optimized), 0), COALESCE(SUM(duration_ms), 0)
          FROM tool_calls WHERE started_at >= ?1 AND tool_name != 'mcp_tool' AND (project_path = ?2 COLLATE NOCASE OR project_path = ?3 COLLATE NOCASE OR rtrim(project_path, '/\\') = ?2 COLLATE NOCASE OR rtrim(project_path, '/\\') = ?3 COLLATE NOCASE) GROUP BY tool_name, operation"
@@ -197,21 +198,19 @@ pub fn query_usage_stats(db_path: &Path, proj_filter: Option<&str>, timeframe: &
     }
     if recent_skill_calls.len() < 50 {
         let tc_rec = "SELECT operation, started_at FROM tool_calls WHERE (tool_name = 'select_skills' OR tool_name = 'select_skill') AND operation IS NOT NULL AND operation != 'none' ORDER BY started_at DESC LIMIT 50";
-        if let Ok(mut stmt) = conn.prepare(tc_rec) {
-            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
+        if let Ok(mut stmt) = conn.prepare(tc_rec)
+            && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
                 for (op, ts) in rows.flatten() {
                     for single in op.split(',') {
-                        if let Some(clean_id) = normalize_skill_name(single) {
-                            if !recent_skill_calls.iter().any(|v| v["skill_id"] == clean_id && v["loaded_at"] == ts) {
+                        if let Some(clean_id) = normalize_skill_name(single)
+                            && !recent_skill_calls.iter().any(|v| v["skill_id"] == clean_id && v["loaded_at"] == ts) {
                                 recent_skill_calls.push(json!({ "skill_id": clean_id, "loaded_at": ts }));
                             }
-                        }
                     }
                 }
                 recent_skill_calls.sort_by(|a, b| b["loaded_at"].as_i64().unwrap_or(0).cmp(&a["loaded_at"].as_i64().unwrap_or(0)));
                 recent_skill_calls.truncate(50);
             }
-        }
     }
 
     // 3. Recent Actions

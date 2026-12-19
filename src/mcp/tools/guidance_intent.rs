@@ -204,11 +204,10 @@ pub fn detect_mentioned_skills(text: &str, known_skill_names: &[String]) -> Vec<
         if norm_known.len() < 3 || seen.contains(known) {
             continue;
         }
-        if let Some(pos) = find_identifier_word_pos(&normalized_text, &norm_known) {
-            if seen.insert(known.clone()) {
+        if let Some(pos) = find_identifier_word_pos(&normalized_text, &norm_known)
+            && seen.insert(known.clone()) {
                 matched.push((pos, known.clone()));
             }
-        }
     }
 
     for builtin in BUILTIN_IDE_SKILLS {
@@ -216,11 +215,10 @@ pub fn detect_mentioned_skills(text: &str, known_skill_names: &[String]) -> Vec<
         if seen.contains(*builtin) {
             continue;
         }
-        if let Some(pos) = find_identifier_word_pos(&normalized_text, &norm_known) {
-            if seen.insert(builtin.to_string()) {
+        if let Some(pos) = find_identifier_word_pos(&normalized_text, &norm_known)
+            && seen.insert(builtin.to_string()) {
                 matched.push((pos, builtin.to_string()));
             }
-        }
     }
 
     matched.sort_by_key(|(pos, _)| *pos);

@@ -23,12 +23,10 @@ pub fn extract_edges_from_content(
         let trimmed = line.trim();
         if trimmed.starts_with("use ") || trimmed.starts_with("import ") || trimmed.starts_with("from ") {
             let token = trimmed
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .filter(|s| !s.is_empty() && *s != "use" && *s != "import" && *s != "from" && *s != "crate" && *s != "super")
-                .last();
-            if let Some(target_name) = token {
-                if let Some(target) = super::resolver::resolve_local_callee(symbols, target_name, mod_id) {
-                    if !mod_id.is_empty() && mod_id != target.id {
+                .split(|c: char| !c.is_alphanumeric() && c != '_').rfind(|s| !s.is_empty() && *s != "use" && *s != "import" && *s != "from" && *s != "crate" && *s != "super");
+            if let Some(target_name) = token
+                && let Some(target) = super::resolver::resolve_local_callee(symbols, target_name, mod_id)
+                    && !mod_id.is_empty() && mod_id != target.id {
                         edges.push(ExtractedEdge {
                             source_id: mod_id.to_string(),
                             target_id: target.id.clone(),
@@ -39,8 +37,6 @@ pub fn extract_edges_from_content(
                             call_line: None,
                         });
                     }
-                }
-            }
         }
     }
 

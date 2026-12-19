@@ -40,8 +40,8 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
         AstLanguage::Sql => {
             for (idx, line) in lines.iter().enumerate() {
                 let line_num = idx + 1;
-                if let Some(cap) = SQL_TABLE_RE.captures(line) {
-                    if let (Some(kind_m), Some(name_m)) = (cap.get(1), cap.get(2)) {
+                if let Some(cap) = SQL_TABLE_RE.captures(line)
+                    && let (Some(kind_m), Some(name_m)) = (cap.get(1), cap.get(2)) {
                         let name = clean_ident(name_m.as_str());
                         let kind = match kind_m.as_str().to_ascii_lowercase().as_str() {
                             "view" => "view",
@@ -52,7 +52,6 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
                         };
                         symbols.push(build_sym(&name, kind, line_num, &lines, lang));
                     }
-                }
             }
         }
         AstLanguage::Prisma => {
@@ -103,8 +102,8 @@ pub fn extract_calls(content: &str, lang: AstLanguage) -> Vec<AstCall> {
             for (idx, line) in lines.iter().enumerate() {
                 let line_num = idx + 1;
                 let trimmed = line.trim();
-                if let Some(cap) = PRISMA_FIELD_TYPE_RE.captures(trimmed) {
-                    if let Some(m) = cap.get(1) {
+                if let Some(cap) = PRISMA_FIELD_TYPE_RE.captures(trimmed)
+                    && let Some(m) = cap.get(1) {
                         let ty = m.as_str();
                         if !is_prisma_scalar(ty) {
                             calls.push(AstCall {
@@ -116,7 +115,6 @@ pub fn extract_calls(content: &str, lang: AstLanguage) -> Vec<AstCall> {
                             });
                         }
                     }
-                }
             }
         }
         AstLanguage::Graphql => {

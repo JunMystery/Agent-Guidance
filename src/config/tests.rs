@@ -94,7 +94,10 @@ fn test_project_rules_save_and_load() {
         "task_pipeline".to_string(),
         ToolRuleItem::new(true, "Custom project rule for testing"),
     );
-    let cfg = ToolRulesConfig { rules };
+    let cfg = ToolRulesConfig {
+        auto_select_skills: Some(false),
+        rules,
+    };
 
     let save_res = super::project_rules::save_project_rules(&temp_dir, &cfg);
     assert!(save_res.is_ok(), "save_project_rules failed: {:?}", save_res);
@@ -102,6 +105,7 @@ fn test_project_rules_save_and_load() {
     let loaded = super::project_rules::load_project_rules(&temp_dir);
     assert!(loaded.is_some());
     let loaded_cfg = loaded.unwrap();
+    assert_eq!(loaded_cfg.auto_select_skills, Some(false));
     assert_eq!(
         loaded_cfg.get_rule("task_pipeline").map(|i| i.rule.as_str()),
         Some("Custom project rule for testing")

@@ -95,8 +95,8 @@ fn query_callers_on_db(
                  WHERE s2.name = ?1
                  LIMIT ?2";
 
-    if let Ok(mut stmt) = db.conn.prepare(query) {
-        if let Ok(rows) = stmt.query_map(params![target_name, limit as i64], |row| {
+    if let Ok(mut stmt) = db.conn.prepare(query)
+        && let Ok(rows) = stmt.query_map(params![target_name, limit as i64], |row| {
             Ok(FederatedSymbolRef {
                 repo: repo_name.to_string(),
                 file_path: row.get(0)?,
@@ -109,7 +109,6 @@ fn query_callers_on_db(
                 out.push(r);
             }
         }
-    }
 }
 
 fn query_callees_on_db(
@@ -126,8 +125,8 @@ fn query_callees_on_db(
                  WHERE s1.name = ?1
                  LIMIT ?2";
 
-    if let Ok(mut stmt) = db.conn.prepare(query) {
-        if let Ok(rows) = stmt.query_map(params![source_name, limit as i64], |row| {
+    if let Ok(mut stmt) = db.conn.prepare(query)
+        && let Ok(rows) = stmt.query_map(params![source_name, limit as i64], |row| {
             Ok(FederatedSymbolRef {
                 repo: repo_name.to_string(),
                 file_path: row.get(0)?,
@@ -140,5 +139,4 @@ fn query_callees_on_db(
                 out.push(r);
             }
         }
-    }
 }

@@ -75,7 +75,7 @@ Forces a full re-scan and AST re-indexing of the project code graph, spawning ba
 ```
 
 ### 5. `operation="read"` / `operation="cluster_read"` / `operation="read_and_authorize"`
-Reads bounded file ranges (300-line token read budget) with optional single-turn edit authorization. Supports aliases `operation="cluster_read"`, `operation="read_and_authorize"`, and `operation="read_auth"`. Outputs lines with `L{line_no}: <content>` prefixes and preserves exact indentation.
+Reads bounded file ranges (function-aware read budget: default `400L` whole-file, up to `800L` per symbol, configurable via `.agent-guidance.toml`) with optional single-turn edit authorization. Supports aliases `operation="cluster_read"`, `operation="read_and_authorize"`, and `operation="read_auth"`. Outputs lines with `L{line_no}: <content>` prefixes and preserves exact indentation.
 
 #### Single File Read & Unified Authorization
 ```json
@@ -93,9 +93,9 @@ Reads bounded file ranges (300-line token read budget) with optional single-turn
   - In `Build` stage (plan approved): directly authorizes the file and generates a rollback snapshot (`## Direct Edit Authorization Report`).
   - In `Plan` stage: validates modularity and queues the file into `deferred_authorized_paths` for 1-turn activation upon plan approval.
 - `start_line` (optional): 1-indexed starting line number.
-- `end_line` (optional): 1-indexed ending line number (range cannot exceed 300 LOC).
+- `end_line` (optional): 1-indexed ending line number (bounded by the configured function-aware read budget).
 - `target_symbol` (optional): Precise symbol name to extract via Tree-sitter.
-- `view_mode` (optional): `"full"` (default), `"skeleton"`, `"zoom"`, or `"slice"` (folds sibling function bodies if file > 300 LOC).
+- `view_mode` (optional): `"auto"` (default), `"full"`, `"skeleton"`, `"zoom"`, or `"slice"` (folds sibling function bodies when a file exceeds the read budget).
 
 #### Clustered Multi-File Read & Deferred Pre-Authorization
 Reads up to 10 files in a single turn under a global 1,000-line budget, returning bounded slices with zero cross-file context truncation:

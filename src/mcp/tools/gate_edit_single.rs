@@ -147,14 +147,14 @@ pub(crate) fn evaluate_single_file_auth_with_db(
     };
     outcome.is_passed = true;
 
-    if let Some(db_ref) = db {
-        if let Ok(coupled) = crate::context::co_change::predict_coupled_files(
+    if let Some(db_ref) = db
+        && let Ok(coupled) = crate::context::co_change::predict_coupled_files(
             &db_ref.conn,
             std::slice::from_ref(&norm_rel_path),
             1,
             0.6,
-        ) {
-            if let Some(top) = coupled.first() {
+        )
+            && let Some(top) = coupled.first() {
                 let cross_dir = Path::new(&top.coupled_with).parent() != Path::new(&top.file).parent();
                 let domain_hint = if cross_dir {
                     " Cross-directory co-change detected: consider colocating files serving the same domain/use case to narrow change blast radius."
@@ -166,8 +166,6 @@ pub(crate) fn evaluate_single_file_auth_with_db(
                     top.coupled_with, top.file, top.co_change_count, top.confidence * 100.0, domain_hint
                 ));
             }
-        }
-    }
 
     outcome
 }

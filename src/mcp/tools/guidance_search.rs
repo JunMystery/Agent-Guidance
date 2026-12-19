@@ -103,11 +103,10 @@ pub(crate) fn handle_search(
 
     // Collect recent task and work context (Multi-tier context)
     let mut recent_context_items = Vec::new();
-    if let Some(active) = &state.active_task {
-        if !active.trim().eq_ignore_ascii_case(primary_prompt) {
+    if let Some(active) = &state.active_task
+        && !active.trim().eq_ignore_ascii_case(primary_prompt) {
             recent_context_items.push(format!("Active: {}", active));
         }
-    }
     for t in &state.recent_tasks {
         let t_lower = t.to_lowercase();
         if !t.trim().eq_ignore_ascii_case(primary_prompt)
@@ -197,6 +196,8 @@ pub(crate) fn handle_search(
     }
     let search_query = search_parts.join(" ");
 
+    let (auto_select_skills, _) =
+        super::micro_rules::resolve_auto_select_skills(proj_path.to_str());
     let cfg = current_config();
     if cfg.server.is_remote() {
         let client = crate::client::default_client();
@@ -257,7 +258,7 @@ pub(crate) fn handle_search(
                 }
 
                 state.pending_skill_proposals = proposals;
-                return format_search_output(&search_query, context_note, &formatted, &options, "Remote ML Worker (In-Memory AGV1)");
+                return format_search_output(&search_query, context_note, &formatted, &options, "Remote ML Worker (In-Memory AGV1)", auto_select_skills);
             }
             Err(e) => {
                 tracing::warn!("Remote skill search failed: {}; attempting fallback", e);
@@ -314,5 +315,5 @@ pub(crate) fn handle_search(
         })
         .collect();
 
-    format_search_output(&search_query, context_note, &formatted_results, &options, "Two-Stage Tiered Hybrid Vector & Cross-Encoder")
+    format_search_output(&search_query, context_note, &formatted_results, &options, "Two-Stage Tiered Hybrid Vector & Cross-Encoder", auto_select_skills)
 }

@@ -120,8 +120,8 @@ pub fn restore_session_snapshots(proj_path: &Path, session_id: &str) -> Result<V
                 }
                 if path.is_dir() {
                     visit_dirs(&path, base_dir, proj_path, canonical_proj, restored)?;
-                } else if path.is_file() {
-                    if let Ok(rel) = path.strip_prefix(base_dir) {
+                } else if path.is_file()
+                    && let Ok(rel) = path.strip_prefix(base_dir) {
                         if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
                             continue;
                         }
@@ -136,7 +136,6 @@ pub fn restore_session_snapshots(proj_path: &Path, session_id: &str) -> Result<V
                         let rel_posix = rel.to_string_lossy().replace('\\', "/");
                         restored.push(rel_posix);
                     }
-                }
             }
         }
         Ok(())

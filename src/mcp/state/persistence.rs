@@ -44,8 +44,8 @@ impl ServerState {
         if let Ok(read_dir) = fs::read_dir(&dir) {
             for entry in read_dir.flatten() {
                 let path = entry.path();
-                if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                    if let Ok(metadata) = entry.metadata() {
+                if path.extension().and_then(|s| s.to_str()) == Some("json")
+                    && let Ok(metadata) = entry.metadata() {
                         let modified = metadata.modified().unwrap_or(now);
                         if now.duration_since(modified).unwrap_or_default() > max_age {
                             let _ = fs::remove_file(&path);
@@ -53,7 +53,6 @@ impl ServerState {
                         }
                         entries.push((modified, path));
                     }
-                }
             }
         }
 
@@ -114,8 +113,8 @@ impl ServerState {
         let dir = proj_path.join(".agent-context").join("sessions");
 
         // 1. Try finding most recent session file in sessions/
-        if dir.exists() {
-            if let Ok(read_dir) = fs::read_dir(&dir) {
+        if dir.exists()
+            && let Ok(read_dir) = fs::read_dir(&dir) {
                 let mut session_files: Vec<(SystemTime, std::path::PathBuf)> = read_dir
                     .flatten()
                     .filter_map(|e| {
@@ -131,24 +130,20 @@ impl ServerState {
 
                 session_files.sort_by_key(|(mtime, _)| *mtime);
                 for (_, newest_path) in session_files.iter().rev() {
-                    if let Ok(content) = fs::read_to_string(newest_path) {
-                        if let Ok(loaded) = serde_json::from_str::<Self>(&content) {
+                    if let Ok(content) = fs::read_to_string(newest_path)
+                        && let Ok(loaded) = serde_json::from_str::<Self>(&content) {
                             return Ok(loaded);
                         }
-                    }
                 }
             }
-        }
 
         // 2. Legacy fallback: .agent-context/session.json
         let legacy_file = proj_path.join(".agent-context").join("session.json");
-        if legacy_file.exists() {
-            if let Ok(content) = fs::read_to_string(&legacy_file) {
-                if let Ok(loaded) = serde_json::from_str::<Self>(&content) {
+        if legacy_file.exists()
+            && let Ok(content) = fs::read_to_string(&legacy_file)
+                && let Ok(loaded) = serde_json::from_str::<Self>(&content) {
                     return Ok(loaded);
                 }
-            }
-        }
 
         Ok(Self::new())
     }
@@ -219,14 +214,13 @@ impl ServerState {
 
     pub fn read_global_project_path() -> Option<String> {
         let path = Self::global_project_path_file();
-        if path.exists() {
-            if let Ok(content) = fs::read_to_string(&path) {
+        if path.exists()
+            && let Ok(content) = fs::read_to_string(&path) {
                 let trimmed = content.trim();
                 if !trimmed.is_empty() && Path::new(trimmed).is_dir() {
                     return Some(trimmed.to_string());
                 }
             }
-        }
         None
     }
 

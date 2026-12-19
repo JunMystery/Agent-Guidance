@@ -20,21 +20,50 @@ pub const CORE_TOOLS: [&str; 6] = [
 
 #[derive(Deserialize)]
 struct SaveRulesRequest {
-    rules: HashMap<String, ToolRuleItem>,
+    #[serde(default)]
+    rules: Option<HashMap<String, ToolRuleItem>>,
+    #[serde(default)]
+    auto_select_skills: Option<bool>,
+}
+
+fn resolve_auto_skill_meta(
+    global_auto: Option<bool>,
+    project_auto: Option<bool>,
+) -> (bool, &'static str, bool) {
+    if let Some(p_val) = project_auto {
+        (p_val, "project", true)
+    } else if let Some(g_val) = global_auto {
+        (g_val, "global", false)
+    } else {
+        (ToolRulesConfig::DEFAULT_AUTO_SELECT_SKILLS, "default", false)
+    }
+}
+
+fn merge_tool_rules_config(
+    existing: Option<ToolRulesConfig>,
+    req: SaveRulesRequest,
+) -> ToolRulesConfig {
+    let mut cfg = existing.unwrap_or_default();
+    if let Some(rules) = req.rules {
+        cfg.rules = rules;
+    }
+    if let Some(auto_select) = req.auto_select_skills {
+        cfg.auto_select_skills = Some(auto_select);
+    }
+    cfg
 }
 
 fn extract_project_query(request: &Request) -> Option<String> {
     let url = request.url();
     let query_str = url.split_once('?').map(|(_, q)| q)?;
     for pair in query_str.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            if k == "project" {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == "project" {
                 let decoded = super::router::url_decode(v);
                 if !decoded.trim().is_empty() && decoded != "all" {
                     return Some(decoded);
                 }
             }
-        }
     }
     None
 }
@@ -44,11 +73,10 @@ fn is_tracked_or_cwd_project(proj_path: &str) -> bool {
     if norm_target.is_empty() {
         return false;
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        if super::projects::normalize_project_path(&cwd.to_string_lossy()) == norm_target {
+    if let Ok(cwd) = std::env::current_dir()
+        && super::projects::normalize_project_path(&cwd.to_string_lossy()) == norm_target {
             return true;
         }
-    }
     let db_path = crate::mcp::db::get_db_path();
     super::projects::list_tracked_projects(&db_path)
         .map(|list| list.iter().any(|p| p.path == norm_target))
@@ -104,10 +132,21 @@ pub fn handle_api_tool_rules(mut request: Request) {
                 }));
             }
 
+            let global_auto = global_cfg.tool_rules.auto_select_skills;
+            let project_auto = project_rules.as_ref().and_then(|pr| pr.auto_select_skills);
+            let (auto_select_skills, auto_select_scope, auto_select_overridden) =
+                resolve_auto_skill_meta(global_auto, project_auto);
+
             let payload = json!({
                 "status": "ok",
                 "project": project_arg,
                 "has_project_override": project_rules.is_some(),
+                "auto_select_skills": auto_select_skills,
+                "auto_select_skills_scope": auto_select_scope,
+                "auto_select_skills_overridden": auto_select_overridden,
+                "default_auto_select_skills": ToolRulesConfig::DEFAULT_AUTO_SELECT_SKILLS,
+                "global_auto_select_skills": global_auto,
+                "project_auto_select_skills": project_auto,
                 "tools": tools_list
             });
             super::router::json_response(request, 200, &payload);
@@ -131,15 +170,20 @@ pub fn handle_api_tool_rules(mut request: Request) {
                 }
             };
 
+            if req_data.rules.is_none() && req_data.auto_select_skills.is_none() {
+                let err = json!({ "status": "error", "message": "Request must include 'rules' and/or 'auto_select_skills'" });
+                super::router::json_response(request, 400, &err);
+                return;
+            }
+
             if let Some(ref proj_path) = project_arg {
                 if !is_tracked_or_cwd_project(proj_path) {
                     let err = json!({ "status": "error", "message": "Forbidden: project path is not tracked" });
                     super::router::json_response(request, 403, &err);
                     return;
                 }
-                let cfg = ToolRulesConfig {
-                    rules: req_data.rules,
-                };
+                let existing = load_project_rules(Path::new(proj_path));
+                let cfg = merge_tool_rules_config(existing, req_data);
                 if let Err(e) = save_project_rules(Path::new(proj_path), &cfg) {
                     let err = json!({ "status": "error", "message": format!("Failed to save project rules: {}", e) });
                     super::router::json_response(request, 500, &err);
@@ -149,12 +193,15 @@ pub fn handle_api_tool_rules(mut request: Request) {
                     "status": "ok",
                     "scope": "project",
                     "project": proj_path,
+                    "auto_select_skills": cfg.auto_select_skills,
+                    "has_project_override": true,
                     "message": "Project tool rules saved successfully"
                 });
                 super::router::json_response(request, 200, &payload);
             } else {
                 let mut app_cfg = (*current_config()).clone();
-                app_cfg.tool_rules.rules = req_data.rules;
+                app_cfg.tool_rules = merge_tool_rules_config(Some(app_cfg.tool_rules), req_data);
+                let saved_auto = app_cfg.tool_rules.auto_select_skills;
                 if let Err(e) = ConfigWatcher::global().update(app_cfg) {
                     let err = json!({ "status": "error", "message": format!("Failed to update global config: {}", e) });
                     super::router::json_response(request, 500, &err);
@@ -163,6 +210,7 @@ pub fn handle_api_tool_rules(mut request: Request) {
                 let payload = json!({
                     "status": "ok",
                     "scope": "global",
+                    "auto_select_skills": saved_auto,
                     "message": "Global tool rules saved successfully"
                 });
                 super::router::json_response(request, 200, &payload);
@@ -222,5 +270,61 @@ mod tests {
         assert_eq!(CORE_TOOLS.len(), 6);
         assert!(CORE_TOOLS.contains(&"task_pipeline"));
         assert!(CORE_TOOLS.contains(&"project_context"));
+    }
+
+    #[test]
+    fn test_resolve_auto_skill_meta_precedence() {
+        assert_eq!(resolve_auto_skill_meta(None, None), (true, "default", false));
+        assert_eq!(resolve_auto_skill_meta(Some(false), None), (false, "global", false));
+        assert_eq!(resolve_auto_skill_meta(Some(false), Some(true)), (true, "project", true));
+        assert_eq!(resolve_auto_skill_meta(Some(true), Some(false)), (false, "project", true));
+    }
+
+    #[test]
+    fn test_merge_tool_rules_config_preserves_unmodified_fields() {
+        let mut initial_rules = HashMap::new();
+        initial_rules.insert("guidance".to_string(), ToolRuleItem::new(true, "Keep me"));
+        let existing = ToolRulesConfig {
+            auto_select_skills: Some(true),
+            rules: initial_rules,
+        };
+
+        // Toggling auto_select_skills alone preserves existing rules
+        let after_toggle = merge_tool_rules_config(
+            Some(existing.clone()),
+            SaveRulesRequest {
+                rules: None,
+                auto_select_skills: Some(false),
+            },
+        );
+        assert_eq!(after_toggle.auto_select_skills, Some(false));
+        assert_eq!(
+            after_toggle.get_rule("guidance").map(|r| r.rule.as_str()),
+            Some("Keep me")
+        );
+
+        // Saving rules alone preserves existing auto_select_skills
+        let mut updated_rules = HashMap::new();
+        updated_rules.insert("guidance".to_string(), ToolRuleItem::new(false, "Updated"));
+        let after_rules = merge_tool_rules_config(
+            Some(after_toggle),
+            SaveRulesRequest {
+                rules: Some(updated_rules),
+                auto_select_skills: None,
+            },
+        );
+        assert_eq!(after_rules.auto_select_skills, Some(false));
+        assert_eq!(after_rules.get_rule("guidance").map(|r| r.enabled), Some(false));
+
+        // Toggling on fresh project without existing file leaves rules empty for inheritance
+        let fresh_project = merge_tool_rules_config(
+            None,
+            SaveRulesRequest {
+                rules: None,
+                auto_select_skills: Some(false),
+            },
+        );
+        assert_eq!(fresh_project.auto_select_skills, Some(false));
+        assert!(fresh_project.rules.is_empty());
     }
 }

@@ -10,19 +10,17 @@ pub fn auto_discover_workspaces(root: &Path) -> Vec<LinkedProject> {
 
     // 1. Rust Cargo Workspace members
     let cargo_toml = root.join("Cargo.toml");
-    if cargo_toml.exists() {
-        if let Ok(content) = std::fs::read_to_string(&cargo_toml) {
+    if cargo_toml.exists()
+        && let Ok(content) = std::fs::read_to_string(&cargo_toml) {
             parse_cargo_workspace_members(&content, root, &root_canon, &mut projects);
         }
-    }
 
     // 2. Node / JS package.json workspaces
     let package_json = root.join("package.json");
-    if package_json.exists() {
-        if let Ok(content) = std::fs::read_to_string(&package_json) {
+    if package_json.exists()
+        && let Ok(content) = std::fs::read_to_string(&package_json) {
             parse_package_json_workspaces(&content, root, &root_canon, &mut projects);
         }
-    }
 
     projects
 }
@@ -74,15 +72,14 @@ fn parse_package_json_workspaces(
     root_canon: &Path,
     projects: &mut Vec<LinkedProject>,
 ) {
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(content) {
-        if let Some(workspaces) = val.get("workspaces").and_then(|w| w.as_array()) {
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(content)
+        && let Some(workspaces) = val.get("workspaces").and_then(|w| w.as_array()) {
             for item in workspaces {
                 if let Some(pat) = item.as_str() {
                     add_member_package(base, pat, root_canon, projects);
                 }
             }
         }
-    }
 }
 
 fn add_member_package(

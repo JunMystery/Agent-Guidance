@@ -38,14 +38,14 @@ fn is_cold_start(project_path: &Path) -> bool {
 
 fn try_acquire_slot(
     slot: &'static OnceLock<RwLock<HashSet<PathBuf>>>,
-    canonical: &PathBuf,
+    canonical: &Path,
 ) -> bool {
     let lock = slot.get_or_init(|| RwLock::new(HashSet::new()));
     let mut guard = lock.write().unwrap_or_else(|p| p.into_inner());
-    guard.insert(canonical.clone())
+    guard.insert(canonical.to_path_buf())
 }
 
-fn release_slot(slot: &'static OnceLock<RwLock<HashSet<PathBuf>>>, canonical: &PathBuf) {
+fn release_slot(slot: &'static OnceLock<RwLock<HashSet<PathBuf>>>, canonical: &Path) {
     let lock = slot.get_or_init(|| RwLock::new(HashSet::new()));
     let mut guard = lock.write().unwrap_or_else(|p| p.into_inner());
     guard.remove(canonical);

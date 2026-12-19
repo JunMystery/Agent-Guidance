@@ -83,6 +83,22 @@ pub fn normalize_tool_name(name: &str) -> &str {
     }
 }
 
+pub fn resolve_auto_select_skills(project_path: Option<&str>) -> (bool, RuleScope) {
+    if let Some(path_str) = project_path
+        && let Some(cfg) = load_project_rules_cached(Path::new(path_str))
+        && let Some(enabled) = cfg.auto_select_skills
+    {
+        return (enabled, RuleScope::Project);
+    }
+
+    let global_cfg = current_config();
+    if let Some(enabled) = global_cfg.tool_rules.auto_select_skills {
+        return (enabled, RuleScope::Global);
+    }
+
+    (ToolRulesConfig::DEFAULT_AUTO_SELECT_SKILLS, RuleScope::Default)
+}
+
 pub fn resolve_effective_rule(
     tool_name: &str,
     project_path: Option<&str>,
@@ -199,7 +215,7 @@ mod tests {
         assert!(res.is_some());
         let (item, scope) = res.unwrap();
         assert_eq!(scope, RuleScope::Default);
-        assert!(item.rule.contains("Load only confirmed"));
+        assert!(item.rule.contains("Auto Skill Selection"));
     }
 
     #[test]
@@ -248,6 +264,61 @@ mod tests {
             "Got: {}",
             upgraded_guidance.rule
         );
+
+        let prev_pipeline = ToolRuleItem::new(
+            true,
+            "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
+        );
+        let upgraded_pipeline = ToolRulesConfig::upgrade_legacy_rule("task_pipeline", &prev_pipeline);
+        assert!(upgraded_pipeline.rule.contains("reusable assets/components/functions"));
+
+        let prev_select = ToolRuleItem::new(
+            true,
+            "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.",
+        );
+        let upgraded_select = ToolRulesConfig::upgrade_legacy_rule("select_skills", &prev_select);
+        assert!(upgraded_select.rule.contains("Auto Skill Selection"));
+
+        let prev_ctx = ToolRuleItem::new(
+            true,
+            "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
+        );
+        let upgraded_ctx = ToolRulesConfig::upgrade_legacy_rule("project_context", &prev_ctx);
+        assert!(upgraded_ctx.rule.contains("design tokens/assets"));
+
+        let prev_gate = ToolRuleItem::new(
+            true,
+            "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
+        );
+        let upgraded_gate = ToolRulesConfig::upgrade_legacy_rule("workflow_gate", &prev_gate);
+        assert!(upgraded_gate.rule.contains("parameterized functions"));
+    }
+
+    #[test]
+    fn test_resolve_auto_select_skills_inheritance_and_override() {
+        let tmp = std::env::temp_dir().join(format!("ag_auto_skill_cfg_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let ctx_dir = tmp.join(".agent-context");
+        std::fs::create_dir_all(&ctx_dir).unwrap();
+        let rules_file = ctx_dir.join("tool_rules.toml");
+
+        let (default_val, default_scope) = resolve_auto_select_skills(tmp.to_str());
+        assert!(default_val);
+        assert_eq!(default_scope, RuleScope::Default);
+
+        // Project file overriding only rules must inherit global/default auto_select_skills
+        std::fs::write(&rules_file, "[rules.guidance]\nenabled = true\nrule = \"Custom\"\n").unwrap();
+        let (inherited_val, inherited_scope) = resolve_auto_select_skills(tmp.to_str());
+        assert_eq!(inherited_val, default_val);
+        assert_ne!(inherited_scope, RuleScope::Project);
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&rules_file, "auto_select_skills = false\n").unwrap();
+        let (override_val, override_scope) = resolve_auto_select_skills(tmp.to_str());
+        assert!(!override_val);
+        assert_eq!(override_scope, RuleScope::Project);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

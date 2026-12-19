@@ -18,8 +18,8 @@ fn co_change_session_key(proj_path: &Path, session_id: &str) -> String {
 
 pub(crate) fn handle_save(state: &ServerState, proj_path: &Path) -> String {
     // Milestone v1.9.0: Evolutionary Coupling Graph - record pairwise co-changes once per session
-    if state.modified_files.len() >= 2 {
-        if let Ok(db) = crate::context::db::CodeGraphDb::open_for_project(proj_path) {
+    if state.modified_files.len() >= 2
+        && let Ok(db) = crate::context::db::CodeGraphDb::open_for_project(proj_path) {
             let mut unique_files: Vec<String> = state
                 .modified_files
                 .iter()
@@ -40,8 +40,8 @@ pub(crate) fn handle_save(state: &ServerState, proj_path: &Path) -> String {
                     if let Some(pair) = crate::context::co_change::recorder::normalize_file_pair(
                         &unique_files[i],
                         &unique_files[j],
-                    ) {
-                        if !seen_pairs.contains(&pair)
+                    )
+                        && !seen_pairs.contains(&pair)
                             && crate::context::co_change::recorder::record_co_change(
                                 &db.conn,
                                 &pair.0,
@@ -51,11 +51,9 @@ pub(crate) fn handle_save(state: &ServerState, proj_path: &Path) -> String {
                         {
                             seen_pairs.insert(pair);
                         }
-                    }
                 }
             }
         }
-    }
 
     match state.save_to_dir(proj_path) {
         Ok(_) => format!(

@@ -163,25 +163,29 @@ impl ToolRuleItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ToolRulesConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_select_skills: Option<bool>,
     #[serde(default)]
     pub rules: HashMap<String, ToolRuleItem>,
 }
 
 impl ToolRulesConfig {
+    pub const DEFAULT_AUTO_SELECT_SKILLS: bool = true;
+
     pub fn default_rules() -> HashMap<String, ToolRuleItem> {
         let mut m = HashMap::new();
         m.insert(
             "task_pipeline".to_string(),
             ToolRuleItem::new(
                 true,
-                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
+                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, plan around reusable assets/components/functions over hardcoded code, and respect project-adaptive soft cohesion thresholds.",
             ),
         );
         m.insert(
             "select_skills".to_string(),
             ToolRuleItem::new(
                 true,
-                "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.",
+                "Auto Skill Selection is ON by default (toggle in Dashboard #rules): when ON, auto-pick and load only genuinely relevant matched skills without ask_question; when OFF, load only user-confirmed skills.",
             ),
         );
         m.insert(
@@ -195,14 +199,14 @@ impl ToolRulesConfig {
             "project_context".to_string(),
             ToolRuleItem::new(
                 true,
-                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
+                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs before creating new code. Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
             ),
         );
         m.insert(
             "workflow_gate".to_string(),
             ToolRuleItem::new(
                 true,
-                "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
+                "Batch-authorize file edits upfront. Prefer reusable UI components, design tokens/assets, parameterized functions, and data-driven configs/constants over hardcoded code across all GUIs and languages (reuse existing first; avoid premature over-abstraction). Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
             ),
         );
         m.insert(
@@ -226,6 +230,10 @@ impl ToolRulesConfig {
                 "CALL FIRST before coding. Reset phase state, detect architecture, and verify modularity blueprint (<300 LOC cap across all phases).",
                 "CALL FIRST before coding. Reset phase state, detect architecture, group by domain/feature, and treat 300 LOC as a soft cohesion limit (prioritize functions <= 60 LOC, cyclomatic <= 10, cognitive <= 15, nesting <= 4).",
                 "CALL FIRST before coding. Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
+                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
+            ],
+            "select_skills" => &[
+                "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.",
             ],
             "guidance" => &[
                 "Lookup architecture standards, official docs, and run empirical verification commands before claiming success.",
@@ -235,10 +243,12 @@ impl ToolRulesConfig {
             "project_context" => &[
                 "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.",
                 "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.",
+                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
             ],
             "workflow_gate" => &[
                 "Always authorize file edits (prefer batch). Files >= 300 LOC require paired batch auth with new sub-module file(s) (< 150 LOC).",
                 "Batch-authorize file edits upfront. 300 LOC is a soft warning—review cohesion, function size/complexity, and domain grouping instead of splitting blindly.",
+                "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
             ],
             _ => &[],
         };

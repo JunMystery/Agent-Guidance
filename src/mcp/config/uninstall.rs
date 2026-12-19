@@ -53,12 +53,11 @@ pub fn run_uninstall() -> Result<()> {
 fn remove_mcp_entry(config_path: &Path, server_id: &str, key: &str) -> Result<()> {
     let mut root = parse_existing_json_object(config_path)?;
     let _ = fs::copy(config_path, config_path.with_extension("json.bak"));
-    if let Some(obj) = root.as_object_mut() {
-        if let Some(servers) = obj.get_mut(key).and_then(|v| v.as_object_mut()) {
+    if let Some(obj) = root.as_object_mut()
+        && let Some(servers) = obj.get_mut(key).and_then(|v| v.as_object_mut()) {
             servers.remove(server_id);
             servers.remove(crate::mcp::templates::OLD_SERVER_ID);
         }
-    }
     atomic_write_text(config_path, &serde_json::to_string_pretty(&root)?)?;
     Ok(())
 }
@@ -75,12 +74,11 @@ fn remove_codex_entry(config_path: &Path) -> Result<()> {
         )
     })?;
     let _ = fs::copy(config_path, config_path.with_extension("toml.bak"));
-    if let Some(table) = value.as_table_mut() {
-        if let Some(servers) = table.get_mut("mcp_servers").and_then(|v| v.as_table_mut()) {
+    if let Some(table) = value.as_table_mut()
+        && let Some(servers) = table.get_mut("mcp_servers").and_then(|v| v.as_table_mut()) {
             servers.remove(SERVER_ID);
             servers.remove(OLD_SERVER_ID);
         }
-    }
     atomic_write_text(config_path, &toml::to_string_pretty(&value)?)?;
     Ok(())
 }

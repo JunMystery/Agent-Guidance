@@ -149,14 +149,13 @@ fn walk_complexity(node: Node, source: &[u8], nesting: usize, acc: &mut Complexi
         return;
     }
 
-    if matches!(kind, "binary_expression" | "boolean_operator") {
-        if let Some(op) = logical_op(&node, source) {
+    if matches!(kind, "binary_expression" | "boolean_operator")
+        && let Some(op) = logical_op(&node, source) {
             acc.cyclomatic += 1;
             if !same_parent_logical_op(&node, source, op) {
                 acc.cognitive += 1;
             }
         }
-    }
 
     walk_children_at(node, source, nesting, acc);
 }

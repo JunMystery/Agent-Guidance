@@ -80,11 +80,10 @@ pub fn is_excluded_path(rel_path: &str) -> bool {
         return true;
     }
 
-    if let Some(dot_pos) = last.rfind('.') {
-        if is_excluded_extension(&last[dot_pos + 1..]) {
+    if let Some(dot_pos) = last.rfind('.')
+        && is_excluded_extension(&last[dot_pos + 1..]) {
             return true;
         }
-    }
 
     false
 }

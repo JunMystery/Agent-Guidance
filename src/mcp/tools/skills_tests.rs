@@ -117,6 +117,12 @@ fn test_select_skill_singular_alias_and_logging() {
 
 #[test]
 fn test_select_skills_unconfirmed_proposal_structure() {
+    let manual_proj = std::env::temp_dir().join(format!("ag_skill_prop_struct_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&manual_proj);
+    let ctx_dir = manual_proj.join(".agent-context");
+    std::fs::create_dir_all(&ctx_dir).unwrap();
+    std::fs::write(ctx_dir.join("tool_rules.toml"), "auto_select_skills = false\n").unwrap();
+
     let mut state = ServerState::new();
     state.pending_skill_proposals = vec![
         ("agent-guidance".to_string(), "agent-guidance/SKILL.md".to_string(), 1.5),
@@ -125,10 +131,12 @@ fn test_select_skills_unconfirmed_proposal_structure() {
     let res = handle_tool_call(
         "select_skills",
         json!({
-            "skills": ["agent-guidance"]
+            "skills": ["agent-guidance"],
+            "project_path": manual_proj.to_str().unwrap()
         }),
         &mut state,
     );
+    let _ = std::fs::remove_dir_all(&manual_proj);
     assert!(res.is_ok());
     let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(text.contains("USER_CONFIRMATION_REQUIRED"));
@@ -408,12 +416,13 @@ fn test_skill_proposal_precision_and_recall_end_to_end() {
             text
         );
         assert!(!text.contains("SKILL_PROPOSAL"), "Unexpected SKILL_PROPOSAL for '{}': {}", noisy, text);
+        assert!(!text.contains("SKILL_AUTO_SELECT"), "Unexpected SKILL_AUTO_SELECT for '{}': {}", noisy, text);
         assert!(props.is_empty(), "Expected empty pending_skill_proposals for '{}': {:?}", noisy, props);
     }
 
     let (sql_text, sql_props) = run_query("fix sql injection in database queries");
     assert!(
-        !sql_props.is_empty() && sql_text.contains("SKILL_PROPOSAL"),
+        !sql_props.is_empty() && (sql_text.contains("SKILL_AUTO_SELECT") || sql_text.contains("SKILL_PROPOSAL")),
         "Expected SQL proposal, got:\n{}",
         sql_text
     );
@@ -434,7 +443,7 @@ fn test_skill_proposal_precision_and_recall_end_to_end() {
     ] {
         let (text, props) = run_query(domain);
         assert!(
-            !props.is_empty() && text.contains("SKILL_PROPOSAL"),
+            !props.is_empty() && (text.contains("SKILL_AUTO_SELECT") || text.contains("SKILL_PROPOSAL")),
             "Expected relevant skill proposal for '{}', got:\n{}",
             domain,
             text
@@ -443,7 +452,7 @@ fn test_skill_proposal_precision_and_recall_end_to_end() {
 
     let (jwt_text, jwt_props) = run_query("implement JWT authentication middleware");
     assert!(
-        !jwt_props.is_empty() && jwt_text.contains("SKILL_PROPOSAL"),
+        !jwt_props.is_empty() && (jwt_text.contains("SKILL_AUTO_SELECT") || jwt_text.contains("SKILL_PROPOSAL")),
         "Expected relevant skill proposal for 'implement JWT authentication middleware', got:\n{}",
         jwt_text
     );

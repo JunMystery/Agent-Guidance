@@ -71,8 +71,8 @@ pub fn hybrid_vector_search_with_context(
     };
 
     let mut scored: Vec<(f32, usize)> = Vec::new();
-    if let Some(ref qv) = q_vec {
-        if !c_vecs.is_empty() {
+    if let Some(ref qv) = q_vec
+        && !c_vecs.is_empty() {
             let fingerprint = catalog_fingerprint(candidates);
             let gpu_scores: Option<Vec<f32>> = if let Ok(ref model) = model_res {
                 let gpu_slot = GPU_SKILL_MATRIX.get_or_init(|| RwLock::new(None));
@@ -162,7 +162,6 @@ pub fn hybrid_vector_search_with_context(
                 candidate_vectors,
             };
         }
-    }
 
     for (i, cand) in candidates.iter().enumerate() {
         let doc = cand.get_semantic_doc();

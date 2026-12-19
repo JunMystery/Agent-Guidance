@@ -244,14 +244,13 @@ pub(crate) fn json_response(request: tiny_http::Request, status_code: u16, data:
     let mut response = Response::from_string(body)
         .with_header(header_ct)
         .with_status_code(StatusCode(status_code));
-    if let Some(origin_str) = cors_origin {
-        if let Ok(hdr) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], origin_str.as_bytes()) {
+    if let Some(origin_str) = cors_origin
+        && let Ok(hdr) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], origin_str.as_bytes()) {
             response.add_header(hdr);
             response.add_header(Header::from_bytes(&b"Vary"[..], &b"Origin"[..]).unwrap());
             response.add_header(Header::from_bytes(&b"Access-Control-Allow-Methods"[..], &b"GET, POST, OPTIONS"[..]).unwrap());
             response.add_header(Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"Content-Type, Authorization"[..]).unwrap());
         }
-    }
     let _ = request.respond(response);
 }
 
@@ -305,8 +304,8 @@ fn handle_api_engine_refresh(request: tiny_http::Request, cache: &Arc<Mutex<Stat
     if let Ok(mut guard) = cache.lock() {
         guard.data = None;
     }
-    if !ENGINE_REFRESH_IN_FLIGHT.swap(true, Ordering::SeqCst) {
-        if std::thread::Builder::new()
+    if !ENGINE_REFRESH_IN_FLIGHT.swap(true, Ordering::SeqCst)
+        && std::thread::Builder::new()
             .name("ag-dash-refresh".to_string())
             .spawn(|| {
                 crate::ml::embeddings::cache::warmup_cache();
@@ -316,7 +315,6 @@ fn handle_api_engine_refresh(request: tiny_http::Request, cache: &Arc<Mutex<Stat
         {
             ENGINE_REFRESH_IN_FLIGHT.store(false, Ordering::SeqCst);
         }
-    }
     let db_bytes = crate::mcp::db::get_db_size_bytes();
     json_response(
         request,

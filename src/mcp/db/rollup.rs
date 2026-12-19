@@ -64,7 +64,8 @@ pub fn rollup_before_prune(conn: &Connection, cutoff_ts: i64) -> Result<usize> {
          GROUP BY day, proj, tool_name, op",
     )?;
 
-    let rows: Vec<(String, String, String, String, i64, i64, i64, i64)> = stmt
+    type RollupRow = (String, String, String, String, i64, i64, i64, i64);
+    let rows: Vec<RollupRow> = stmt
         .query_map([cutoff_ts], |r| {
             Ok((
                 r.get(0)?,
@@ -125,8 +126,8 @@ pub fn rollup_before_prune(conn: &Connection, cutoff_ts: i64) -> Result<usize> {
 
     // Rollup project-specific skills from select_skills tool_calls (skip empty project_path already counted in skill_loads)
     let tc_skill_sql = "SELECT strftime('%Y-%m-%d', started_at, 'unixepoch') AS day, project_path AS proj, operation, COUNT(*) FROM tool_calls WHERE started_at < ?1 AND (tool_name = 'select_skills' OR tool_name = 'select_skill') AND operation IS NOT NULL AND operation != 'none' AND project_path IS NOT NULL AND TRIM(project_path) != '' GROUP BY day, proj, operation";
-    if let Ok(mut tc_stmt) = conn.prepare(tc_skill_sql) {
-        if let Ok(rows) = tc_stmt.query_map([cutoff_ts], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))) {
+    if let Ok(mut tc_stmt) = conn.prepare(tc_skill_sql)
+        && let Ok(rows) = tc_stmt.query_map([cutoff_ts], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))) {
             for (day, proj, op, cnt) in rows.flatten() {
                 let norm_proj = normalize_project_key(&proj);
                 if norm_proj.is_empty() {
@@ -146,7 +147,6 @@ pub fn rollup_before_prune(conn: &Connection, cutoff_ts: i64) -> Result<usize> {
                 }
             }
         }
-    }
 
     tx.commit()?;
     Ok(inserted_count)
