@@ -1,18 +1,10 @@
 use serde_json::Value;
-use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use crate::mcp::state::ServerState;
+use crate::mcp::state::permissions::is_valid_architecture_pattern;
 use super::gate_edit::is_exempt_from_loc_limit;
-use super::helpers::{is_valid_architecture_pattern, resolve_architecture_pattern};
-
-pub(crate) fn count_file_lines(path: &Path) -> usize {
-    if let Ok(file) = std::fs::File::open(path) {
-        BufReader::new(file).lines().count()
-    } else {
-        0
-    }
-}
+use super::helpers::resolve_architecture_pattern;
 
 pub(crate) fn collect_post_edit_quality_advisories(
     proj_path: &Path,
@@ -21,8 +13,9 @@ pub(crate) fn collect_post_edit_quality_advisories(
     let mut advisories = Vec::new();
     let db = crate::context::db::CodeGraphDb::open_for_project(proj_path).ok();
     let arch = state.active_architecture_pattern.as_deref().unwrap_or("Auto");
-    for file_rel in &state.modified_files {
-        if is_exempt_from_loc_limit(file_rel) {
+    let mut seen = std::collections::HashSet::new();
+    for file_rel in state.modified_files.iter().chain(state.authorized_files.iter()) {
+        if !seen.insert(file_rel) || is_exempt_from_loc_limit(file_rel) {
             continue;
         }
         let full = proj_path.join(file_rel);
@@ -46,8 +39,9 @@ pub(crate) fn collect_post_edit_safety_findings(
 ) -> (Vec<String>, Vec<String>) {
     let mut blockers = Vec::new();
     let mut advisories = Vec::new();
-    for file_rel in &state.modified_files {
-        if is_exempt_from_loc_limit(file_rel) {
+    let mut seen = std::collections::HashSet::new();
+    for file_rel in state.modified_files.iter().chain(state.authorized_files.iter()) {
+        if !seen.insert(file_rel) || is_exempt_from_loc_limit(file_rel) {
             continue;
         }
         let full = proj_path.join(file_rel);
@@ -98,8 +92,8 @@ pub(crate) fn collect_missing_test_advisory(
 
 pub(crate) fn is_proposal_or_review_stage(stage: &str) -> bool {
     matches!(
-        stage.trim().to_lowercase().as_str(),
-        "proposal" | "review" | "document" | "proposal/review"
+        crate::mcp::state::types::WorkflowStage::parse(stage),
+        Some(crate::mcp::state::types::WorkflowStage::Proposal)
     )
 }
 
@@ -126,6 +120,7 @@ pub(crate) fn check_proposal_exit_gates(
     let has_code_edits = state
         .modified_files
         .iter()
+        .chain(state.authorized_files.iter())
         .any(|f| !is_exempt_from_loc_limit(f));
     if (state.verification_command.is_some() || has_code_edits) && !state.verification_passed {
         let cmd_desc = state
@@ -342,11 +337,10 @@ pub(crate) fn handle_check(state: &ServerState) -> String {
 }
 
 pub(crate) fn handle_status(state: &ServerState) -> String {
-    let edit_allowed = matches!(state.workflow_stage.as_str(), "Build" | "Fix")
-        && state.plan_approved
-        && state.edit_authorized;
+    let edit_allowed = state.is_edit_allowed();
+    let max_attempts = state.effective_max_fix_attempts();
     format!(
-        "# Workflow Stage Status\n\n- Active Stage: {}\n- Plan Approved: {}\n- Fix Attempts: {}/3\n- Edit Authorized: {}",
-        state.workflow_stage, state.plan_approved, state.fix_attempts, edit_allowed
+        "# Workflow Stage Status\n\n- Active Stage: {}\n- Plan Approved: {}\n- Fix Attempts: {}/{}\n- Edit Authorized: {}",
+        state.workflow_stage, state.plan_approved, state.fix_attempts, max_attempts, edit_allowed
     )
 }

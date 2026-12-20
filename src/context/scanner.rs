@@ -76,47 +76,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_scan_project() {
-        let current_dir = Path::new(".");
-        let files = scan_project(current_dir, 2);
-        assert!(!files.is_empty());
-        assert!(files.iter().any(|f| f.path == "Cargo.toml"));
-    }
-
-    #[test]
-    fn test_scan_project_excludes_agent_context_and_build() {
-        let temp_dir = std::env::temp_dir().join(format!("scan_excl_test_{}", std::process::id()));
+    fn test_scan_project_and_exclusions() {
+        let temp_dir = std::env::temp_dir().join(format!("scan_excl_test_{}_{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
         let _ = std::fs::create_dir_all(temp_dir.join(".agent-context").join("sessions"));
         let _ = std::fs::create_dir_all(temp_dir.join("build").join("outputs"));
-        let _ = std::fs::create_dir_all(temp_dir.join("src"));
+        let _ = std::fs::create_dir_all(temp_dir.join("src").join("__pycache__"));
+        let _ = std::fs::create_dir_all(temp_dir.join("temp"));
+        let _ = std::fs::write(temp_dir.join("Cargo.toml"), "[package]\nname = \"demo\"");
         let _ = std::fs::write(temp_dir.join("src").join("main.rs"), "fn main() {}");
+        let _ = std::fs::write(temp_dir.join("src").join("app.py"), "print('hello')");
+        let _ = std::fs::write(temp_dir.join("src").join("notes.md"), "# Notes");
+        let _ = std::fs::write(temp_dir.join("src").join("__pycache__").join("mod.cpython-312.pyc"), "bytecode");
+        let _ = std::fs::write(temp_dir.join("temp").join("dump.tmp"), "dump");
         let _ = std::fs::write(temp_dir.join(".agent-context").join("sessions").join("test.json"), "{}");
 
         let files = scan_project(&temp_dir, 5);
+        assert!(files.iter().any(|f| f.path == "Cargo.toml"));
         assert!(files.iter().any(|f| f.path.contains("main.rs")));
-        assert!(!files.iter().any(|f| f.path.contains(".agent-context")));
-        assert!(!files.iter().any(|f| f.path.contains("build")));
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn test_scan_project_excludes_pycache_and_temp() {
-        let temp_dir = std::env::temp_dir().join(format!("scan_pycache_test_{}", std::process::id()));
-        let _ = std::fs::create_dir_all(temp_dir.join("src").join("__pycache__"));
-        let _ = std::fs::create_dir_all(temp_dir.join("temp"));
-        let _ = std::fs::write(temp_dir.join("src").join("__pycache__").join("mod.cpython-312.pyc"), "bytecode");
-        let _ = std::fs::write(temp_dir.join("temp").join("dump.tmp"), "dump");
-        let _ = std::fs::write(temp_dir.join("src").join("app.py"), "print('hello')");
-        let _ = std::fs::write(temp_dir.join("src").join("notes.md"), "# Notes");
-
-        let files = scan_project(&temp_dir, 5);
         assert!(files.iter().any(|f| f.path.contains("app.py")));
-        assert!(!files.iter().any(|f| f.path.contains("__pycache__")));
-        assert!(!files.iter().any(|f| f.path.contains("dump.tmp")));
-        assert!(!files.iter().any(|f| f.path.contains("temp/")));
-        assert!(!files.iter().any(|f| f.path.contains("notes.md")));
-
+        for excluded in [".agent-context", "build", "__pycache__", "dump.tmp", "temp/", "notes.md"] {
+            assert!(!files.iter().any(|f| f.path.contains(excluded)), "unexpectedly included {excluded}");
+        }
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

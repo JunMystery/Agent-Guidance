@@ -1,11 +1,10 @@
 use std::path::Path;
 
 use crate::context::db::CodeGraphDb;
-use crate::mcp::impact::{assess_file_risk, create_file_snapshot, RiskLevel};
+use crate::mcp::impact::{assess_file_risk_with_db, create_file_snapshot, RiskLevel};
 use crate::mcp::state::ServerState;
 use super::gate_edit::is_exempt_from_loc_limit;
 use super::gate_edit_modularity::validate_new_file_modularity_in_project;
-use super::gate_stage::count_file_lines;
 use super::helpers::validate_path_scoped_normalized;
 
 #[derive(Debug, Clone)]
@@ -82,33 +81,41 @@ pub(crate) fn evaluate_single_file_auth_with_db(
 
     outcome.rel_path = norm_rel_path.clone();
 
-    let impact = assess_file_risk(proj_path, &norm_rel_path);
+    let impact = assess_file_risk_with_db(&norm_rel_path, db);
     outcome.risk_level = impact.risk_level.clone();
     outcome.dependent_count = impact.dependent_count;
     outcome.warning = impact.warning;
 
-    outcome.is_new = !full_target_path.exists();
-    outcome.target_loc = if full_target_path.exists() && full_target_path.is_file() {
-        count_file_lines(&full_target_path)
+    let file_exists = full_target_path.exists();
+    let cached_content = if file_exists && full_target_path.is_file() {
+        std::fs::read_to_string(&full_target_path).ok()
     } else {
-        0
+        None
     };
+    outcome.is_new = !file_exists;
+    outcome.target_loc = cached_content
+        .as_deref()
+        .map(|s| s.lines().count())
+        .unwrap_or(0);
 
     let is_exempt = is_exempt_from_loc_limit(&norm_rel_path);
     if outcome.is_new && !is_exempt {
         outcome.quality_advisory =
             validate_new_file_modularity_in_project(proj_path, &norm_rel_path, justification, db);
-    } else if !outcome.is_new && !is_exempt {
-        let ast_adv = crate::context::ast::analyze_file_path_for_project(
+    } else if !outcome.is_new
+        && !is_exempt
+        && let Some(content) = cached_content.as_deref()
+    {
+        let ast_adv = crate::context::ast::metrics::analyze_file_content_for_project(
             proj_path,
-            &full_target_path,
+            content,
             &norm_rel_path,
             db,
             arch_pattern,
         )
-        .and_then(|report| report.format_advisory(&norm_rel_path));
-        let safety_adv = crate::context::ast::analyze_safety_path(&full_target_path, &norm_rel_path)
-            .and_then(|report| report.format_all(&norm_rel_path));
+        .format_advisory(&norm_rel_path);
+        let safety_adv = crate::context::ast::test_safety::analyze_file_safety(content, &norm_rel_path)
+            .format_all(&norm_rel_path);
         outcome.quality_advisory = match (ast_adv, safety_adv) {
             (Some(a), Some(b)) => Some(format!("{}\n{}", a, b)),
             (Some(a), None) => Some(a),
@@ -127,8 +134,21 @@ pub(crate) fn evaluate_single_file_auth_with_db(
         return outcome;
     }
 
-    // Success path: Record modified file, invalidate prior verification, take snapshot, and check coupling
-    state.record_modified_file(&norm_rel_path);
+    if let Err((owner, remaining_secs)) = crate::mcp::state::locks::acquire_file_lease(
+        proj_path,
+        &norm_rel_path,
+        &state.session_id,
+        crate::mcp::state::locks::DEFAULT_LEASE_TTL,
+    ) {
+        outcome.error_msg = Some(format!(
+            "CONCURRENT_EDIT_CONFLICT: `{}` is leased by session `{}` ({}s remaining). Wait or coordinate before editing.",
+            norm_rel_path, owner, remaining_secs
+        ));
+        return outcome;
+    }
+
+    // Success path: Record authorized file (not yet confirmed modified), invalidate prior verification, take snapshot, and check coupling
+    state.record_authorized_file(&norm_rel_path);
     if state.is_fast_path {
         state.record_fast_path_file(&norm_rel_path);
     }

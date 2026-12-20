@@ -4,189 +4,54 @@ use crate::mcp::state::ServerState;
 use crate::mcp::tools::{handle_tool_call, json};
 
 #[test]
-fn test_guidance_verify_blocks_mock_namespace_mismatch_and_recovers() {
-    let temp_dir = std::env::temp_dir().join(format!("ag_safety_verify_{}", std::process::id()));
+fn test_guidance_verify_and_advance_test_safety_guards() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_safety_all_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
     let tests_dir = temp_dir.join("tests");
-    let _ = std::fs::create_dir_all(&tests_dir);
-    let test_file = tests_dir.join("test_tray.py");
-    std::fs::write(
-        &test_file,
-        "from unittest.mock import patch\nfrom launcher.launcher_window_state import hide\n\ndef test_hide():\n    with patch(\"launcher_window_state.save_data\") as m:\n        m()\n        m.assert_called_once()\n",
-    )
-    .unwrap();
+    std::fs::create_dir_all(&tests_dir).unwrap();
+    let proj = temp_dir.to_str().unwrap();
 
     let mut state = ServerState::new();
     state.plan_approved = true;
     state.set_stage("Build").unwrap();
     state.update_project_path(&temp_dir);
+
+    // 1. Mock namespace mismatch blocks verify & advance, then recovers with patch.object
+    let test_file = tests_dir.join("test_tray.py");
+    std::fs::write(&test_file, "from unittest.mock import patch\nfrom launcher.launcher_window_state import hide\n\ndef test_hide():\n    with patch(\"launcher_window_state.save_data\") as m:\n        m()\n        m.assert_called_once()\n").unwrap();
     state.record_modified_file("tests/test_tray.py");
 
-    let blocked = handle_tool_call(
-        "guidance",
-        json!({
-            "operation": "verify",
-            "project_path": temp_dir.to_str().unwrap(),
-            "verification_command": "python -m unittest tests.test_tray",
-            "expected_output_keyword": "OK"
-        }),
-        &mut state,
-    )
-    .unwrap();
-    let blocked_text = blocked["content"][0]["text"].as_str().unwrap();
-    assert!(blocked_text.contains("TEST_SAFETY_VIOLATION"));
-    assert!(blocked_text.contains("TEST_MOCK_NAMESPACE_MISMATCH"));
-    assert!(!state.verification_passed);
+    let blk = handle_tool_call("guidance", json!({ "operation": "verify", "project_path": proj, "verification_command": "python -m unittest tests.test_tray", "expected_output_keyword": "OK" }), &mut state)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(blk.contains("TEST_SAFETY_VIOLATION") && blk.contains("TEST_MOCK_NAMESPACE_MISMATCH") && !state.verification_passed);
 
-    // Fix by switching to patch.object
-    std::fs::write(
-        &test_file,
-        "from unittest.mock import patch\nimport launcher.launcher_window_state as lws\n\ndef test_hide():\n    with patch.object(lws, \"save_data\") as m:\n        m()\n        m.assert_called_once()\n",
-    )
-    .unwrap();
+    let adv_blk = handle_tool_call("workflow_gate", json!({ "action": "advance", "project_path": proj, "target_stage": "Review" }), &mut state)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(adv_blk.contains("TEST_SAFETY_VIOLATION") && state.workflow_stage == "Build");
 
-    let passed = handle_tool_call(
-        "guidance",
-        json!({
-            "operation": "verify",
-            "project_path": temp_dir.to_str().unwrap(),
-            "verification_command": "python -m unittest tests.test_tray",
-            "expected_output_keyword": "OK"
-        }),
-        &mut state,
-    )
-    .unwrap();
-    let passed_text = passed["content"][0]["text"].as_str().unwrap();
-    assert!(passed_text.contains("Empirical Verification Contract Registered"));
-    assert!(passed_text.contains("Live-Data Immutability Check"));
+    std::fs::write(&test_file, "from unittest.mock import patch\nimport launcher.launcher_window_state as lws\n\ndef test_hide():\n    with patch.object(lws, \"save_data\") as m:\n        m()\n        m.assert_called_once()\n").unwrap();
+    let ok = handle_tool_call("guidance", json!({ "operation": "verify", "project_path": proj, "verification_command": "python -m unittest tests.test_tray", "expected_output_keyword": "OK" }), &mut state)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(ok.contains("Empirical Verification Contract Registered") && ok.contains("Live-Data Immutability Check"));
 
-    let _ = std::fs::remove_dir_all(&temp_dir);
-}
-
-#[test]
-fn test_guidance_verify_blocks_production_command_and_advises_unsandboxed_test() {
-    let temp_dir = std::env::temp_dir().join(format!("ag_safety_cmd_{}", std::process::id()));
-    let tests_dir = temp_dir.join("tests");
-    let _ = std::fs::create_dir_all(&tests_dir);
-    std::fs::write(
-        tests_dir.join("test_env.py"),
-        "import os\ndef test_cfg():\n    _ = os.environ.get('APPDATA')\n",
-    )
-    .unwrap();
-
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
-    state.update_project_path(&temp_dir);
+    // 2. Production command blocked, unsandboxed APPDATA test advised
+    std::fs::write(tests_dir.join("test_env.py"), "import os\ndef test_cfg():\n    _ = os.environ.get('APPDATA')\n").unwrap();
     state.record_modified_file("tests/test_env.py");
+    let cmd_blk = handle_tool_call("guidance", json!({ "operation": "verify", "project_path": proj, "verification_command": "NODE_ENV=production npm test", "expected_output_keyword": "pass" }), &mut state)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(cmd_blk.contains("TEST_SAFETY_VIOLATION") && cmd_blk.contains("VERIFY_COMMAND_PROD_TARGET"));
 
-    let cmd_blocked = handle_tool_call(
-        "guidance",
-        json!({
-            "operation": "verify",
-            "project_path": temp_dir.to_str().unwrap(),
-            "verification_command": "NODE_ENV=production npm test",
-            "expected_output_keyword": "pass"
-        }),
-        &mut state,
-    )
-    .unwrap();
-    let cmd_text = cmd_blocked["content"][0]["text"].as_str().unwrap();
-    assert!(cmd_text.contains("TEST_SAFETY_VIOLATION"));
-    assert!(cmd_text.contains("VERIFY_COMMAND_PROD_TARGET"));
+    let adv_ok = handle_tool_call("guidance", json!({ "operation": "verify", "project_path": proj, "verification_command": "pytest tests/test_env.py", "expected_output_keyword": "passed" }), &mut state)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(adv_ok.contains("Empirical Verification Contract Registered") && adv_ok.contains("TEST_UNSANDBOXED_REAL_STATE"));
 
-    let advisory_ok = handle_tool_call(
-        "guidance",
-        json!({
-            "operation": "verify",
-            "project_path": temp_dir.to_str().unwrap(),
-            "verification_command": "pytest tests/test_env.py",
-            "expected_output_keyword": "passed"
-        }),
-        &mut state,
-    )
-    .unwrap();
-    let adv_text = advisory_ok["content"][0]["text"].as_str().unwrap();
-    assert!(adv_text.contains("Empirical Verification Contract Registered"));
-    assert!(adv_text.contains("TEST_UNSANDBOXED_REAL_STATE"));
-
-    let _ = std::fs::remove_dir_all(&temp_dir);
-}
-
-#[test]
-fn test_workflow_gate_advance_blocks_test_safety_violation() {
-    let temp_dir = std::env::temp_dir().join(format!("ag_safety_adv_{}", std::process::id()));
-    let tests_dir = temp_dir.join("tests");
-    let _ = std::fs::create_dir_all(&tests_dir);
-    std::fs::write(
-        tests_dir.join("test_store.py"),
-        "from unittest.mock import patch\nfrom pkg.storage import save_data\n\ndef test_save():\n    with patch(\"storage.save_data\") as m:\n        m()\n        m.assert_called_once()\n",
-    )
-    .unwrap();
-
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
-    state.update_project_path(&temp_dir);
-    state.record_modified_file("tests/test_store.py");
-
-    let res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "advance",
-            "project_path": temp_dir.to_str().unwrap(),
-            "target_stage": "Review"
-        }),
-        &mut state,
-    )
-    .unwrap();
-    let text = res["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("TEST_SAFETY_VIOLATION"));
-    assert_eq!(state.workflow_stage, "Build");
-
-    let _ = std::fs::remove_dir_all(&temp_dir);
-}
-
-#[test]
-fn test_guidance_verify_checkpoints_and_flags_partial_registration() {
-    let temp_dir = std::env::temp_dir().join(format!("ag_verify_cp_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&temp_dir);
-    std::fs::create_dir_all(&temp_dir).unwrap();
-
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
-    state.update_project_path(&temp_dir);
-
-    let partial = handle_tool_call(
-        "guidance",
-        json!({
-            "operation": "verify",
-            "project_path": temp_dir.to_str().unwrap(),
-            "verification_command": "cargo test",
-            "expected_output_keyword": "  "
-        }),
-        &mut state,
-    )
-    .unwrap();
-    let p_text = partial["content"][0]["text"].as_str().unwrap();
-    assert!(p_text.contains("NOT REGISTERED"), "Got: {}", p_text);
-
-    let ok = handle_tool_call(
-        "guidance",
-        json!({
-            "operation": "verify",
-            "project_path": temp_dir.to_str().unwrap(),
-            "verification_command": "cargo test",
-            "expected_output_keyword": "test result: ok"
-        }),
-        &mut state,
-    )
-    .unwrap();
-    assert!(ok["content"][0]["text"].as_str().unwrap().contains("REGISTERED"));
-    assert!(
-        temp_dir.join(format!(".agent-context/sessions/{}.json", state.session_id)).exists(),
-        "Verify registration must auto_checkpoint session state"
-    );
+    // 3. Partial registration flagged, valid registration auto-checkpoints
+    let partial = handle_tool_call("guidance", json!({ "operation": "verify", "project_path": proj, "verification_command": "cargo test", "expected_output_keyword": "  " }), &mut state)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(partial.contains("NOT REGISTERED"));
+    let reg = handle_tool_call("guidance", json!({ "operation": "verify", "project_path": proj, "verification_command": "cargo test", "expected_output_keyword": "test result: ok" }), &mut state)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(reg.contains("REGISTERED") && temp_dir.join(format!(".agent-context/sessions/{}.json", state.session_id)).exists());
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

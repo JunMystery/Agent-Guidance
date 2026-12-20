@@ -53,7 +53,8 @@ pub(crate) fn handle_api_dashboard_clean(mut request: Request, cache: &Arc<Mutex
             c
         }
         Err(e) => {
-            json_response(request, 500, &json!({ "success": false, "error": e.to_string() }));
+            tracing::warn!("dashboard clean DB open failed: {}", e);
+            json_response(request, 500, &json!({ "success": false, "error": "Database unavailable" }));
             return;
         }
     };
@@ -74,6 +75,9 @@ pub(crate) fn handle_api_dashboard_clean(mut request: Request, cache: &Arc<Mutex
                 }),
             );
         }
-        Err(e) => json_response(request, 500, &json!({ "success": false, "error": e.to_string() })),
+        Err(e) => {
+            tracing::warn!("dashboard clean failed: {}", e);
+            json_response(request, 500, &json!({ "success": false, "error": "Cleanup operation failed" }));
+        }
     }
 }

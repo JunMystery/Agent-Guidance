@@ -107,9 +107,10 @@ impl CandleCrossEncoder {
 
         let mut tokenizer = Tokenizer::from_file(&paths[1])
             .map_err(|e| anyhow::anyhow!("Tokenizer load error: {}", e))?;
+        let max_len = super::resolve_reranker_max_len();
         tokenizer
             .with_truncation(Some(tokenizers::TruncationParams {
-                max_length: 512,
+                max_length: max_len,
                 ..Default::default()
             }))
             .map_err(|e| anyhow::anyhow!("Tokenizer truncation config error: {}", e))?;

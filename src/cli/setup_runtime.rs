@@ -508,7 +508,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_setup_runtime_args() {
+    fn test_parse_setup_runtime_args_and_archive_filename() {
         let valid_hex = "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
         let args = vec![
             "--setup-runtime".to_string(),
@@ -525,7 +525,6 @@ mod tests {
         assert_eq!(parsed.url.as_deref(), Some("https://example.com/ort.whl"));
         assert_eq!(parsed.sha256.as_deref(), Some(valid_hex.to_ascii_lowercase().as_str()));
 
-        // Reject malformed --sha256 before downloading
         let bad_sha = vec![
             "--url".to_string(),
             "https://example.com/ort.whl".to_string(),
@@ -533,53 +532,40 @@ mod tests {
             "not-hex".to_string(),
         ];
         assert!(parse_setup_runtime_args(&bad_sha).is_err());
+        assert!(parse_setup_runtime_args(&["--sha256".to_string(), valid_hex.to_string()]).is_err());
 
-        // Reject orphan --sha256 without --url
-        let orphan_sha = vec!["--sha256".to_string(), valid_hex.to_string()];
-        assert!(parse_setup_runtime_args(&orphan_sha).is_err());
+        for (url, expected) in [
+            ("https://example.com/ort.tar.gz?token=123#frag", "runtime.tar.gz"),
+            ("https://example.com/ort.TGZ?download=1", "runtime.tar.gz"),
+            ("https://example.com/ort.whl?v=1", "runtime.whl"),
+        ] {
+            assert_eq!(archive_filename_for_url(url), expected, "url={url}");
+        }
     }
 
     #[test]
-    fn test_promote_staged_lib_replaces_existing_destination() {
-        let dir = std::env::temp_dir().join(format!("ag_promote_test_{}", std::process::id()));
+    fn test_promote_verify_sha256_and_validate_extracted_tree() {
+        let dir = std::env::temp_dir().join(format!("ag_runtime_fs_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let sub = dir.join("capi");
+        fs::create_dir_all(&sub).unwrap();
+
         let staged = dir.join("onnxruntime.probe.1");
         let dest = dir.join("onnxruntime.dll");
         fs::write(&dest, b"old-binary").unwrap();
         fs::write(&staged, b"new-binary").unwrap();
-
         promote_staged_lib(&staged, &dest).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"new-binary");
         assert!(!staged.exists());
 
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_verify_sha256_file_accepts_match_and_rejects_mismatch() {
-        let dir = std::env::temp_dir().join(format!("ag_sha_test_{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
         let file = dir.join("sample.bin");
         fs::write(&file, b"agent-guidance-ort").unwrap();
-
         let expected = crate::catalog::checksum::compute_sha256(b"agent-guidance-ort");
-
         assert!(verify_sha256_file(&file, &expected).is_ok());
         assert!(verify_sha256_file(&file, "0000000000000000000000000000000000000000000000000000000000000000").is_err());
 
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_validate_extracted_tree_accepts_normal_and_rejects_symlink() {
-        let dir = std::env::temp_dir().join(format!("ag_tree_test_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let sub = dir.join("capi");
-        fs::create_dir_all(&sub).unwrap();
         let target = sub.join("onnxruntime.dll");
         fs::write(&target, b"dll").unwrap();
-
         assert!(validate_extracted_tree(&dir).is_ok());
 
         #[cfg(unix)]
@@ -594,21 +580,5 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_archive_filename_for_url_ignores_query_and_fragment() {
-        assert_eq!(
-            archive_filename_for_url("https://example.com/ort.tar.gz?token=123#frag"),
-            "runtime.tar.gz"
-        );
-        assert_eq!(
-            archive_filename_for_url("https://example.com/ort.TGZ?download=1"),
-            "runtime.tar.gz"
-        );
-        assert_eq!(
-            archive_filename_for_url("https://example.com/ort.whl?v=1"),
-            "runtime.whl"
-        );
     }
 }

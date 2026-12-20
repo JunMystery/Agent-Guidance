@@ -97,17 +97,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_query_params() {
+    fn test_parse_query_params_and_isolated_db_query() {
         let p = parse_query_params("level=crash&search=test+panic&limit=25");
         assert_eq!(p.get("level").map(|s| s.as_str()), Some("crash"));
         assert_eq!(p.get("search").map(|s| s.as_str()), Some("test panic"));
         assert_eq!(p.get("limit").map(|s| s.as_str()), Some("25"));
-    }
 
-    #[test]
-    fn test_live_db_query() {
-        let db_path = crate::mcp::db::get_db_path();
+        let dir = std::env::temp_dir().join(format!(
+            "ag_logs_api_test_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("usage.db");
         let res = crate::mcp::mcp_logger::query_mcp_logs(&db_path, None, None, 100, 0);
+        let _ = std::fs::remove_dir_all(&dir);
         assert!(res.is_ok(), "query_mcp_logs failed: {:?}", res.err());
     }
 }

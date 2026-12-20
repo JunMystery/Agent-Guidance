@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tracing::{error, info, warn};
 
 use crate::mcp::protocol::JsonRpcResponse;
-use super::ensure_daemon_running;
+use super::spawn::ensure_daemon_running;
 
 #[cfg(unix)]
 use tokio::net::UnixStream;
@@ -337,12 +337,12 @@ mod tests {
         stdin_tx.flush().await.unwrap();
         drop(stdin_tx);
 
-        // Daemon reads request slowly and replies AFTER stdin closed
+        // Daemon reads request and replies AFTER yielding past stdin EOF
         let daemon_task = tokio::spawn(async move {
             let mut lines = BufReader::new(&mut daemon_in).lines();
             let req_line = lines.next_line().await.unwrap().unwrap();
             assert!(req_line.contains("\"id\":42"));
-            tokio::time::sleep(Duration::from_millis(60)).await;
+            tokio::time::sleep(Duration::from_millis(15)).await;
             daemon_out
                 .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":42,\"result\":{}}\n")
                 .await
@@ -377,6 +377,8 @@ mod tests {
 
         let reconnect_calls = Arc::new(AtomicUsize::new(0));
         let reconnect_calls_clone = reconnect_calls.clone();
+        let reconnected = Arc::new(tokio::sync::Notify::new());
+        let reconnected_notify = reconnected.clone();
 
         // Spawn fake daemon #1: reads init + request 1, then crashes without replying to request 1
         tokio::spawn(async move {
@@ -410,9 +412,12 @@ mod tests {
                 move || {
                     let calls = reconnect_calls_clone.clone();
                     let pair = d2_pair.clone();
+                    let notify = reconnected_notify.clone();
                     Box::pin(async move {
                         calls.fetch_add(1, Ordering::SeqCst);
-                        pair.lock().await.take()
+                        let conn = pair.lock().await.take();
+                        notify.notify_waiters();
+                        conn
                     })
                 },
             )
@@ -430,7 +435,7 @@ mod tests {
             .unwrap();
         stdin_tx.flush().await.unwrap();
 
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        reconnected.notified().await;
         // Send request 2 after reconnect
         stdin_tx
             .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n")

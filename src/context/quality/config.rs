@@ -16,6 +16,50 @@ pub struct ProjectQualityFileConfig {
     pub quality: QualitySectionConfig,
     pub read: ReadSectionConfig,
     pub ml: MlSectionConfig,
+    pub exclusions: ExclusionsSectionConfig,
+    pub workflow: WorkflowSectionConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExclusionsSectionConfig {
+    /// Top-level or relative directory prefixes ignored during architecture/GraphRAG community building.
+    /// When empty, defaults to excluding top-level `skills/` asset catalogs.
+    pub ignore_dirs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkflowSectionConfig {
+    /// Maximum consecutive fix attempts before circuit breaker resets to Ask_Revise (default: 3).
+    pub max_fix_attempts: Option<u32>,
+}
+
+impl ProjectQualityFileConfig {
+    pub fn effective_arch_ignore_dirs(&self) -> Vec<String> {
+        if !self.exclusions.ignore_dirs.is_empty() {
+            return self
+                .exclusions
+                .ignore_dirs
+                .iter()
+                .map(|d| d.trim().replace('\\', "/").trim_matches('/').to_ascii_lowercase())
+                .filter(|d| !d.is_empty())
+                .collect();
+        }
+        vec!["skills".to_string()]
+    }
+
+    pub fn effective_max_fix_attempts(&self) -> u32 {
+        self.workflow.max_fix_attempts.unwrap_or(3).clamp(1, 10)
+    }
+}
+
+pub fn is_ignored_arch_path(rel_path: &str, ignore_dirs: &[String]) -> bool {
+    let norm = super::normalize_rel_path(rel_path).to_ascii_lowercase();
+    ignore_dirs.iter().any(|dir| {
+        let d = dir.trim().replace('\\', "/").trim_matches('/').to_ascii_lowercase();
+        !d.is_empty() && (norm == d || norm.starts_with(&format!("{}/", d)))
+    })
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

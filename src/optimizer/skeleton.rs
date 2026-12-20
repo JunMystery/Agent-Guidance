@@ -154,46 +154,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_generate_code_skeleton_ast_integration() {
-        let rs_code = r#"
-// Header comment
-// Line 2
-// Line 3
-// Line 4
-// Line 5
-// Line 6
-// Line 7
-// Line 8
-// Line 9
-// Line 10
+    fn test_generate_code_skeleton_ast_and_heuristic_edge_cases() {
+        let rs_code = "\
+// 1\n// 2\n// 3\n// 4\n// 5\n// 6\n// 7\n// 8\n// 9\n// 10\n// 11\n// 12
 pub fn add(a: i32, b: i32) -> i32 {
     let sum = a + b;
-    println!("sum");
+    println!(\"sum\");
     sum
 }
 
 pub struct Item;
-"#;
-        let out = generate_code_skeleton(rs_code, "math.rs");
-        assert!(out.contains("pub fn add(a: i32, b: i32) -> i32 { /* L13-16: 4 lines */ }"));
-        assert!(out.contains("pub struct Item;"));
-    }
+";
+        let out_rs = generate_code_skeleton(rs_code, "math.rs");
+        assert!(out_rs.contains("pub fn add(a: i32, b: i32) -> i32 { /* L14-17: 4 lines */ }"), "got: {out_rs}");
+        assert!(out_rs.contains("pub struct Item;"));
 
-    #[test]
-    fn test_heuristic_skeleton_single_line_brace_and_prototype_and_unclosed() {
-        let code = "\
-// 1
-// 2
-// 3
-// 4
-// 5
-// 6
-// 7
-// 8
-// 9
-// 10
-// 11
-// 12
+        let pseudo = "\
+// 1\n// 2\n// 3\n// 4\n// 5\n// 6\n// 7\n// 8\n// 9\n// 10\n// 11\n// 12
 public void declare(int x);
 fun singleLine(): Int { return 1 }
 fun multiLine(): Int {
@@ -203,10 +180,10 @@ fun multiLine(): Int {
 fun unclosed(): Int {
     val y = 3
 ";
-        let out = generate_code_skeleton(code, "sample.pseudo");
-        assert!(out.contains("public void declare(int x);"), "prototype lost: {}", out);
-        assert!(out.contains("fun singleLine(): Int { /* L14-14: 1 lines */ }"), "single-line brace swallowed next fn: {}", out);
-        assert!(out.contains("fun multiLine(): Int { /* L15-18: 4 lines */ }"), "following fn missing: {}", out);
-        assert!(out.contains("fun unclosed(): Int { /* L19-20: 2 lines */ }"), "unclosed EOF line out of bounds: {}", out);
+        let out_p = generate_code_skeleton(pseudo, "sample.pseudo");
+        assert!(out_p.contains("public void declare(int x);"), "prototype lost: {}", out_p);
+        assert!(out_p.contains("fun singleLine(): Int { /* L14-14: 1 lines */ }"), "single-line brace swallowed next fn: {}", out_p);
+        assert!(out_p.contains("fun multiLine(): Int { /* L15-18: 4 lines */ }"), "following fn missing: {}", out_p);
+        assert!(out_p.contains("fun unclosed(): Int { /* L19-20: 2 lines */ }"), "unclosed EOF line out of bounds: {}", out_p);
     }
 }

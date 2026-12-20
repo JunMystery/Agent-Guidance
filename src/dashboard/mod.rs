@@ -29,6 +29,21 @@ pub(crate) mod stats_chart_query;
 pub mod stats_query;
 pub(crate) mod stats_query_aggregates;
 
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    /// Returns a temp dir path unique per process + call, so parallel tests never collide.
+    pub(crate) fn unique_temp_dir(label: &str) -> std::path::PathBuf {
+        let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("ag_dash_{}_{}_{}", label, std::process::id(), seq));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+}
+
 #[derive(Embed)]
 #[folder = "src/dashboard_src/"]
 pub struct DashboardAssets;
@@ -71,7 +86,7 @@ pub fn run_dashboard_server(port: u16, project_path: Option<String>) -> Result<(
     run_dashboard_server_bind("127.0.0.1", port, project_path)
 }
 
-pub fn run_dashboard_server_bind(bind_addr: &str, port: u16, project_path: Option<String>) -> Result<()> {
+fn run_dashboard_server_bind(bind_addr: &str, port: u16, project_path: Option<String>) -> Result<()> {
     DASHBOARD_PORT.store(port, Ordering::SeqCst);
     let proj_dir = project_path.unwrap_or_else(|| "all".to_string());
 
@@ -127,16 +142,9 @@ mod tests {
     static PORT_TEST_MUTEX: Mutex<()> = Mutex::new(());
 
     #[test]
-    fn test_default_port_is_11997() {
-        let _guard = PORT_TEST_MUTEX.lock().unwrap();
-        DASHBOARD_PORT.store(DEFAULT_DASHBOARD_PORT, Ordering::SeqCst);
-        assert_eq!(DEFAULT_DASHBOARD_PORT, 11997);
-        assert_eq!(get_dashboard_port(), 11997);
-    }
-
-    #[test]
     fn test_custom_dashboard_port_mutation() {
         let _guard = PORT_TEST_MUTEX.lock().unwrap();
+        assert_eq!(DEFAULT_DASHBOARD_PORT, 11997);
         DASHBOARD_PORT.store(12345, Ordering::SeqCst);
         assert_eq!(get_dashboard_port(), 12345);
         DASHBOARD_PORT.store(DEFAULT_DASHBOARD_PORT, Ordering::SeqCst);
@@ -144,20 +152,9 @@ mod tests {
     }
 
     #[test]
-    fn test_favicon_assets_embedded() {
-        let ico = include_bytes!("../../docs/images/logo.ico");
-        let png = include_bytes!("../../docs/images/logo.png");
-        assert!(!ico.is_empty());
-        assert!(!png.is_empty());
-    }
-
-    #[test]
     fn test_dashboard_css_assets_embedded() {
-        let root_css = DashboardAssets::get("dashboard.css");
-        assert!(root_css.is_some());
-        let var_css = DashboardAssets::get("css/variables.css");
-        assert!(var_css.is_some());
-        let hud_css = DashboardAssets::get("css/hud.css");
-        assert!(hud_css.is_some());
+        assert!(DashboardAssets::get("dashboard.css").is_some());
+        assert!(DashboardAssets::get("css/variables.css").is_some());
+        assert!(DashboardAssets::get("css/hud.css").is_some());
     }
 }

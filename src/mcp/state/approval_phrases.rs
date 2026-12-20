@@ -201,17 +201,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_negation_with_punctuation_blocks_approval() {
+    fn test_negation_with_punctuation_and_empty_utf8_boundary() {
         assert!(!ServerState::is_approval_message("No, don't proceed"));
         assert!(!ServerState::is_approval_message("No! not ok"));
         assert!(!ServerState::is_approval_message("Không, chưa đồng ý"));
         assert!(!ServerState::is_gui_or_short_plan_approval("No, don't proceed"));
         assert!(ServerState::is_approval_message("OK, proceed"));
         assert!(ServerState::is_gui_or_short_plan_approval("Yes, go ahead"));
-    }
-
-    #[test]
-    fn test_contains_phrase_boundary_empty_phrase_no_panic_on_utf8() {
         assert!(!contains_phrase_boundary("đồng ý triển khai", ""));
     }
 }

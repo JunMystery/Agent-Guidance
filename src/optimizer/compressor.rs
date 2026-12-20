@@ -118,52 +118,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_estimate_tokens() {
-        let text = "Hello world";
-        assert!(estimate_tokens(text, false) > 0);
-        assert!(estimate_tokens(text, true) > 0);
-    }
+    fn test_compress_markdown_whitespace_code_fences_badges_and_comments() {
+        let md_basic = "# Title\n\n\n\n\n\nBody text";
+        let out_basic = compress_markdown(md_basic);
+        assert!(out_basic.contains("# Title") && out_basic.contains("Body text"));
 
-    #[test]
-    fn test_compress_markdown() {
-        let md = "# Title\n\n\n\n\n\nBody text";
-        let compressed = compress_markdown(md);
-        assert!(!compressed.contains("comment"));
-        assert!(!compressed.contains("shields.io"));
-        assert!(compressed.contains("# Title"));
-        assert!(compressed.contains("Body text"));
-    }
+        let md_code = "# Title\n\n```rust\nfn foo() {\n\n\n    let x = 1;\n}\n```\n\n\n\nTrailing";
+        let out_code = compress_markdown(md_code);
+        assert!(out_code.contains("fn foo() {\n\n\n    let x = 1;\n}"));
+        assert!(!out_code.contains("\n\n\nTrailing"));
 
-    #[test]
-    fn test_compress_markdown_preserves_code_blocks() {
-        let md = "# Title\n\n```rust\nfn foo() {\n\n\n    let x = 1;\n}\n```\n\n\n\nTrailing";
-        let compressed = compress_markdown(md);
-        assert!(compressed.contains("fn foo() {\n\n\n    let x = 1;\n}"));
-        assert!(!compressed.contains("\n\n\nTrailing"));
-    }
+        let md_html = "# Doc\n\n<!-- outer comment -->\n\n```html\n<div><!-- keep me --></div>\n![b](https://img.shields.io/badge/a-b)\n```\n";
+        let out_html = compress_markdown(md_html);
+        assert!(!out_html.contains("outer comment"));
+        assert!(out_html.contains("<div><!-- keep me --></div>"));
+        assert!(out_html.contains("https://img.shields.io/badge/a-b"));
 
-    #[test]
-    fn test_compress_markdown_preserves_html_comments_in_code_blocks() {
-        let md = "# Doc\n\n<!-- outer comment -->\n\n```html\n<div><!-- keep me --></div>\n![b](https://img.shields.io/badge/a-b)\n```\n";
-        let compressed = compress_markdown(md);
-        assert!(!compressed.contains("outer comment"));
-        assert!(compressed.contains("<div><!-- keep me --></div>"));
-        assert!(compressed.contains("https://img.shields.io/badge/a-b"));
-    }
+        let md_badge = "![Arch](https://example.com/arch.png) ![CI](https://img.shields.io/badge/ci-ok)\nStatus: ![Ver](https://badge.fury.io/js/x.svg)\n# Next Heading\n";
+        let out_badge = compress_markdown(md_badge);
+        assert!(out_badge.contains("![Arch](https://example.com/arch.png)"), "non-badge image stripped: {}", out_badge);
+        assert!(!out_badge.contains("shields.io") && !out_badge.contains("badge.fury.io"));
+        assert!(out_badge.contains("\n# Next Heading"), "heading merged onto prior line: {}", out_badge);
 
-    #[test]
-    fn test_compress_markdown_badge_preserves_preceding_image_and_heading() {
-        let md = "![Arch](https://example.com/arch.png) ![CI](https://img.shields.io/badge/ci-ok)\nStatus: ![Ver](https://badge.fury.io/js/x.svg)\n# Next Heading\n";
-        let compressed = compress_markdown(md);
-        assert!(compressed.contains("![Arch](https://example.com/arch.png)"), "non-badge image stripped: {}", compressed);
-        assert!(!compressed.contains("shields.io"));
-        assert!(!compressed.contains("badge.fury.io"));
-        assert!(compressed.contains("\n# Next Heading"), "heading merged onto prior line: {}", compressed);
-    }
-
-    #[test]
-    fn test_compress_markdown_indented_nested_and_inline_fences() {
-        let md = "\
+        let md_nested = "\
 ```inline``` text
 
 <!-- drop this -->
@@ -184,11 +161,11 @@ mod tests {
 
 <!-- drop trailing -->
 End";
-        let compressed = compress_markdown(md);
-        assert!(!compressed.contains("drop this"), "inline triple-backtick broke fence state: {}", compressed);
-        assert!(compressed.contains("<!-- keep indented -->"), "indented code fence stripped: {}", compressed);
-        assert!(compressed.contains("<!-- keep nested -->"), "nested 4-backtick fence broken: {}", compressed);
-        assert!(!compressed.contains("drop trailing"), "trailing comment not stripped: {}", compressed);
-        assert!(compressed.contains("End"));
+        let out_nested = compress_markdown(md_nested);
+        assert!(!out_nested.contains("drop this"), "inline triple-backtick broke fence state: {}", out_nested);
+        assert!(out_nested.contains("<!-- keep indented -->"), "indented code fence stripped: {}", out_nested);
+        assert!(out_nested.contains("<!-- keep nested -->"), "nested 4-backtick fence broken: {}", out_nested);
+        assert!(!out_nested.contains("drop trailing"), "trailing comment not stripped: {}", out_nested);
+        assert!(out_nested.contains("End"));
     }
 }

@@ -83,7 +83,6 @@ pub fn store_passage_cache(vectors: Vec<Vec<f32>>, skills: &[SkillItem]) {
     store_passage_cache_with_options(vectors, skills, true);
 }
 
-#[allow(dead_code)]
 pub fn store_passage_cache_with_options(
     vectors: Vec<Vec<f32>>,
     skills: &[SkillItem],
@@ -148,7 +147,7 @@ pub fn lookup_cached_skill_vectors_by_name(skills: &[SkillItem]) -> HashMap<Stri
     found
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn is_warmup_complete() -> bool {
     WARMUP_DONE
         .get_or_init(|| AtomicBool::new(false))

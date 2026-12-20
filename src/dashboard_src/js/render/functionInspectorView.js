@@ -50,7 +50,7 @@ export function renderFunctionInspector(container, node, edges = [], allNodes = 
           ${escapeHtml(filePath)}
         </div>
         <div style="font-size: 10px; color: #64748b; font-family: var(--font-mono); margin-top: 2px;">
-          ${t('graph.lines_range', { start: startLine, end: endLine })} (${loc} LOC)
+          ${escapeHtml(t('graph.lines_range', { start: Number(startLine) || 0, end: Number(endLine) || 0 }))} (${Number(loc) || 0} LOC)
         </div>
       </div>
       <button id="btn-copy-fn-id" title="${escapeHtml(t('inspector.copy_id_title'))}" style="background: var(--bg-tertiary); border: 1px solid var(--border-color); color: #94a3b8; border-radius: 4px; padding: 4px 8px; font-size: 11px; cursor: pointer;">
@@ -127,7 +127,7 @@ function renderFnRelation(nodeId, callLine, nodeMap, onJumpNode) {
         </div>
         ${shortFile ? `<div style="font-size: 9px; color: #64748b; font-family: var(--font-mono);">${escapeHtml(shortFile)}</div>` : ''}
       </div>
-      ${callLine ? `<span style="font-size: 9px; color: #94a3b8; font-family: var(--font-mono);">L${callLine}</span>` : ''}
+      ${callLine ? `<span style="font-size: 9px; color: #94a3b8; font-family: var(--font-mono);">L${escapeHtml(Number(callLine) || 0)}</span>` : ''}
     </div>
   `;
 }

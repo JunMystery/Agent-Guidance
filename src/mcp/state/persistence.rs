@@ -254,14 +254,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_session_id_rejects_trailing_dot() {
+    fn test_session_id_validation_and_corrupt_newest_fallback() {
         assert!(!ServerState::is_valid_session_id("session."));
         assert!(!ServerState::is_valid_session_id(".session"));
         assert!(ServerState::is_valid_session_id("session_v1.2"));
-    }
 
-    #[test]
-    fn test_load_from_dir_skips_corrupted_newest_session() {
         let dir = std::env::temp_dir().join(format!(
             "ag_corrupt_fallback_{}_{}",
             std::process::id(),

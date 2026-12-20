@@ -17,7 +17,14 @@ pub struct ConfigWatcher {
 impl ConfigWatcher {
     pub fn init() -> &'static Self {
         GLOBAL_WATCHER.get_or_init(|| {
-            let initial = load_config().unwrap_or_default();
+            let initial = load_config().unwrap_or_else(|e| {
+                warn!(
+                    "Failed to load config file ({:#}); using in-memory defaults. \
+                     The on-disk file is left untouched until it is fixed.",
+                    e
+                );
+                AppConfig::default()
+            });
             let (tx, rx) = watch::channel(Arc::new(initial));
             let watcher = Self { tx, rx };
             watcher.spawn_poll_thread();

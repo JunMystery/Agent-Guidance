@@ -12,11 +12,9 @@ pub enum RiskLevel {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct RiskAssessment {
     pub risk_level: RiskLevel,
     pub dependent_count: usize,
-    pub dependent_files: Vec<String>,
     pub warning: Option<String>,
 }
 
@@ -25,6 +23,16 @@ pub struct RiskAssessment {
 /// - Medium Risk: 3 to 8 dependencies
 /// - High Risk (Critical Hub): > 8 dependencies
 pub fn assess_file_risk(proj_path: &Path, rel_path: &str) -> RiskAssessment {
+    let db_path = proj_path.join(".agent-context").join("code_graph.db");
+    let db_opt = if db_path.exists() {
+        CodeGraphDb::open_read_only(&db_path).ok()
+    } else {
+        None
+    };
+    assess_file_risk_with_db(rel_path, db_opt.as_ref())
+}
+
+pub fn assess_file_risk_with_db(rel_path: &str, db_opt: Option<&CodeGraphDb>) -> RiskAssessment {
     let clean_rel = rel_path
         .trim()
         .trim_start_matches("./")
@@ -35,17 +43,9 @@ pub fn assess_file_risk(proj_path: &Path, rel_path: &str) -> RiskAssessment {
         return RiskAssessment {
             risk_level: RiskLevel::Low,
             dependent_count: 0,
-            dependent_files: Vec::new(),
             warning: None,
         };
     }
-
-    let db_path = proj_path.join(".agent-context").join("code_graph.db");
-    let db_opt = if db_path.exists() {
-        CodeGraphDb::open_read_only(&db_path).ok()
-    } else {
-        None
-    };
 
     if let Some(db) = db_opt {
         let count = db.count_incoming_dependencies(&clean_rel).unwrap_or(0);
@@ -55,7 +55,6 @@ pub fn assess_file_risk(proj_path: &Path, rel_path: &str) -> RiskAssessment {
             RiskAssessment {
                 risk_level: RiskLevel::High,
                 dependent_count: count,
-                dependent_files: files.clone(),
                 warning: Some(format!(
                     "CRITICAL HUB WARNING: File '{}' has {} incoming dependent modules (e.g. {}). Modifying this core file requires explicit justification and verification.",
                     clean_rel,
@@ -67,7 +66,6 @@ pub fn assess_file_risk(proj_path: &Path, rel_path: &str) -> RiskAssessment {
             RiskAssessment {
                 risk_level: RiskLevel::Medium,
                 dependent_count: count,
-                dependent_files: files.clone(),
                 warning: Some(format!(
                     "NOTICE: File '{}' is referenced by {} dependent modules ({}). Verify dependent files after editing.",
                     clean_rel,
@@ -79,7 +77,6 @@ pub fn assess_file_risk(proj_path: &Path, rel_path: &str) -> RiskAssessment {
             RiskAssessment {
                 risk_level: RiskLevel::Low,
                 dependent_count: count,
-                dependent_files: files,
                 warning: None,
             }
         }
@@ -87,7 +84,6 @@ pub fn assess_file_risk(proj_path: &Path, rel_path: &str) -> RiskAssessment {
         RiskAssessment {
             risk_level: RiskLevel::Low,
             dependent_count: 0,
-            dependent_files: Vec::new(),
             warning: None,
         }
     }
@@ -139,45 +135,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_ensure_agent_context_gitignored_appends_to_existing() {
-        let temp_dir = std::env::temp_dir().join(format!("impact_gitignore_test1_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&temp_dir);
-        let _ = fs::create_dir_all(&temp_dir);
+    fn test_ensure_agent_context_gitignored_append_and_create() {
+        let base = std::env::temp_dir().join(format!("impact_gitignore_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let existing_dir = base.join("existing");
+        let git_repo = base.join("git_repo");
+        fs::create_dir_all(&existing_dir).unwrap();
+        fs::create_dir_all(git_repo.join(".git")).unwrap();
 
-        let gitignore = temp_dir.join(".gitignore");
+        let gitignore = existing_dir.join(".gitignore");
         fs::write(&gitignore, "target/\n*.log\n").unwrap();
-
-        ensure_agent_context_gitignored(&temp_dir);
-
+        ensure_agent_context_gitignored(&existing_dir);
+        ensure_agent_context_gitignored(&existing_dir); // idempotent
         let content = fs::read_to_string(&gitignore).unwrap();
-        assert!(content.contains(".agent-context/"));
         assert!(content.contains("target/"));
+        assert_eq!(content.matches(".agent-context/").count(), 1);
 
-        // Idempotency check: calling again shouldn't duplicate
-        ensure_agent_context_gitignored(&temp_dir);
-        let content_after = fs::read_to_string(&gitignore).unwrap();
-        let count = content_after.matches(".agent-context/").count();
-        assert_eq!(count, 1);
+        ensure_agent_context_gitignored(&git_repo);
+        let created = fs::read_to_string(git_repo.join(".gitignore")).unwrap();
+        assert!(created.contains(".agent-context/"));
 
-        let _ = fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn test_ensure_agent_context_gitignored_creates_when_in_git_repo() {
-        let temp_dir = std::env::temp_dir().join(format!("impact_gitignore_test2_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&temp_dir);
-        let _ = fs::create_dir_all(&temp_dir);
-
-        let git_dir = temp_dir.join(".git");
-        fs::create_dir(&git_dir).unwrap();
-
-        ensure_agent_context_gitignored(&temp_dir);
-
-        let gitignore = temp_dir.join(".gitignore");
-        assert!(gitignore.exists());
-        let content = fs::read_to_string(&gitignore).unwrap();
-        assert!(content.contains(".agent-context/"));
-
-        let _ = fs::remove_dir_all(&temp_dir);
+        let _ = fs::remove_dir_all(&base);
     }
 }

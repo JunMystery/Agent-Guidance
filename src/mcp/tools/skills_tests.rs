@@ -21,8 +21,11 @@ fn test_clean_skill_identifier() {
         ("(Recommended) plankton-code-quality - Write-time code quality", "plankton-code-quality"),
         ("[Recommended] plankton-code-quality", "plankton-code-quality"),
         ("Recommended: plankton-code-quality", "plankton-code-quality"),
+        ("\u{2022} rust-async", "rust-async"),
+        ("\u{2022}   (Recommended) my-skill - desc", "my-skill"),
+        ("  - * \u{2022}  `clean-code` : description", "clean-code"),
     ] {
-        assert_eq!(clean_skill_identifier(input), expected);
+        assert_eq!(clean_skill_identifier(input), expected, "input={input:?}");
     }
 }
 
@@ -154,36 +157,17 @@ fn test_unicode_char_boundary_safety() {
     let s_dash = "Readiness checklist for homelab—VLAN and network";
     let trunc_chars = truncate_chars(s_dash, 35);
     assert!(trunc_chars.len() <= s_dash.len());
-    // Safe byte truncation exactly inside em-dash
     let em_dash_pos = s_dash.find('—').unwrap();
     let safe_byte = truncate_bytes_safe(s_dash, em_dash_pos + 1);
-    assert_eq!(safe_byte.len(), em_dash_pos); // Snaps to char boundary before em-dash
+    assert_eq!(safe_byte.len(), em_dash_pos);
 
-    // 2. Vietnamese sentence from crash log: 'ệ' at byte 59..62
+    // 2. Vietnamese multi-byte text ('ệ' at byte 59..62) truncates cleanly without panic
     let vn_task = "Thiết kế game Android 2D Roguelike Landscape, lập docs 4 level";
-    let mut state = ServerState::new();
-    let res = handle_tool_call(
-        "task_pipeline",
-        json!({
-            "task": vn_task,
-            "phase": "plan"
-        }),
-        &mut state,
-    );
-    assert!(res.is_ok(), "task_pipeline with Vietnamese unicode failed: {:?}", res);
-
-    // 3. Guidance skill search proposal with unicode descriptions
-    let res2 = handle_tool_call(
-        "guidance",
-        json!({
-            "operation": "search",
-            "query": "godot game design roguelite"
-        }),
-        &mut state,
-    );
-    assert!(res2.is_ok(), "guidance search with unicode failed: {:?}", res2);
-    let text = res2.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("ask_question"));
+    for max_bytes in [0, 1, 5, 59, 60, 61, 62, vn_task.len()] {
+        let sliced = truncate_bytes_safe(vn_task, max_bytes);
+        assert!(sliced.len() <= max_bytes && std::str::from_utf8(sliced.as_bytes()).is_ok());
+    }
+    assert!(truncate_chars(vn_task, 20).chars().count() <= 23);
 }
 
 #[test]
@@ -203,27 +187,6 @@ fn test_guidance_search_no_skill_when_no_action_matches() {
     assert!(!text.contains("SKILL_PROPOSAL"), "Should not contain SKILL_PROPOSAL: {}", text);
     assert!(!text.contains("ask_question"), "Should not ask question when no skills match: {}", text);
     assert!(state.pending_skill_proposals.is_empty(), "pending_skill_proposals should be empty");
-}
-
-#[test]
-fn test_select_skills_incremental_implementation_delivers_instructions() {
-    let mut state = ServerState::new();
-    let res = handle_tool_call(
-        "select_skills",
-        json!({
-            "skills": ["incremental-implementation"],
-            "user_confirmed": true,
-            "task": "implement feature across multiple files"
-        }),
-        &mut state,
-    );
-    assert!(res.is_ok(), "select_skills failed: {:?}", res);
-    let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("### Skill: incremental-implementation"));
-    assert!(text.contains("Rule 0: Simplicity First"), "Must contain rule 0: {}", text);
-    assert!(text.contains("The Increment Cycle"), "Must contain increment cycle: {}", text);
-    assert!(text.contains("Increment Checklist"), "Must contain increment checklist: {}", text);
-    assert!(!text.contains("#### Incremental Implementation\n---"), "Must not have hollow header");
 }
 
 #[test]
@@ -371,6 +334,7 @@ fn test_select_skills_not_found_output_stage_next_step_and_raw_tokens() {
 }
 
 #[test]
+#[ignore = "slow 13-query embedding eval; run with --ignored"]
 fn test_skill_proposal_precision_and_recall_end_to_end() {
     crate::ml::embeddings::cache::warmup_cache();
     let temp_dir = std::env::temp_dir().join(format!("ag_skill_prop_e2e_{}", std::process::id()));

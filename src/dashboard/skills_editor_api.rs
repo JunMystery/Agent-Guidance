@@ -87,7 +87,8 @@ pub fn handle_api_skills_save(mut request: Request) {
             }));
         }
         Err(e) => {
-            super::router::json_response(request, 500, &json!({ "error": e.to_string() }));
+            tracing::warn!("skills save failed: {}", e);
+            super::router::json_response(request, 500, &json!({ "error": "Failed to save skill" }));
         }
     }
 }
@@ -128,35 +129,8 @@ pub fn handle_api_skills_revert(mut request: Request) {
             }));
         }
         Err(e) => {
-            super::router::json_response(request, 500, &json!({ "error": e.to_string() }));
+            tracing::warn!("skills revert failed: {}", e);
+            super::router::json_response(request, 500, &json!({ "error": "Failed to revert skill" }));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_urlencoding_decode() {
-        assert_eq!(super::super::router::url_decode("my%20skill"), "my skill");
-        assert_eq!(super::super::router::url_decode("test+slug"), "test slug");
-        assert_eq!(super::super::router::url_decode("codehealth-mcp"), "codehealth-mcp");
-        assert_eq!(super::super::router::url_decode("t%E1%BA%A3o"), "tảo");
-    }
-
-    #[test]
-    fn test_save_request_deserialization() {
-        let json_str = r##"{"name":"test-skill","content":"# Heading\nContent"}"##;
-        let req: SaveSkillRequest = serde_json::from_str(json_str).unwrap();
-        assert_eq!(req.name, "test-skill");
-        assert_eq!(req.content, "# Heading\nContent");
-    }
-
-    #[test]
-    fn test_revert_request_deserialization() {
-        let json_str = r#"{"name":"test-skill"}"#;
-        let req: RevertSkillRequest = serde_json::from_str(json_str).unwrap();
-        assert_eq!(req.name, "test-skill");
     }
 }

@@ -278,156 +278,58 @@ pub fn load_connected_graph_data(conn: &Connection, max_nodes: usize) -> Result<
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_edge_sql_selects_high_degree_hubs_from_late_domain() {
+    fn setup_graph_conn() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE symbols (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                file_path TEXT NOT NULL,
-                parent TEXT,
-                start_line INTEGER NOT NULL,
-                end_line INTEGER NOT NULL
-            );
-            CREATE TABLE symbol_edges (
-                source_id TEXT NOT NULL,
-                target_id TEXT NOT NULL,
-                edge_type TEXT NOT NULL,
-                weight REAL NOT NULL
-            );",
+            "CREATE TABLE symbols (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, file_path TEXT NOT NULL, parent TEXT, start_line INTEGER NOT NULL, end_line INTEGER NOT NULL);
+             CREATE TABLE symbol_edges (source_id TEXT NOT NULL, target_id TEXT NOT NULL, edge_type TEXT NOT NULL, weight REAL NOT NULL);",
         )
         .unwrap();
-
-        for d in 0..4 {
-            for i in 0..35 {
-                let id = format!("d{d}_{i}");
-                let name = format!("fn_{d}_{i}");
-                let file_path = format!("d{d:02}/mod.rs");
-                conn.execute(
-                    "INSERT INTO symbols (id, name, kind, file_path, parent, start_line, end_line)
-                     VALUES (?1, ?2, 'function', ?3, NULL, 1, 10)",
-                    rusqlite::params![id, name, file_path],
-                )
-                .unwrap();
-            }
-        }
-
-        conn.execute(
-            "INSERT INTO symbols (id, name, kind, file_path, parent, start_line, end_line)
-             VALUES ('hub_a', 'hub_a', 'function', 'z_hub/core.rs', NULL, 1, 50)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO symbols (id, name, kind, file_path, parent, start_line, end_line)
-             VALUES ('hub_b', 'hub_b', 'function', 'z_hub/core.rs', NULL, 51, 100)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight)
-             VALUES ('hub_a', 'hub_b', 'calls', 1.0)",
-            [],
-        )
-        .unwrap();
-
-        for i in 0..8 {
-            let sat_id = format!("sat_{i}");
-            conn.execute(
-                "INSERT INTO symbols (id, name, kind, file_path, parent, start_line, end_line)
-                 VALUES (?1, ?1, 'function', 'z_hub/sat.rs', NULL, 1, 10)",
-                rusqlite::params![sat_id],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight)
-                 VALUES ('hub_a', ?1, 'calls', 0.8)",
-                rusqlite::params![sat_id],
-            )
-            .unwrap();
-        }
-
-        let result = load_connected_graph_data(&conn, 150).unwrap();
-        let has_hub_edge = result
-            .edges
-            .iter()
-            .any(|e| e["source"] == "hub_a" && e["target"] == "hub_b");
-        assert!(
-            has_hub_edge,
-            "edge_sql must order selected primary nodes by degree DESC so late-domain hubs keep their edges"
-        );
-        assert_eq!(result.edges.len(), 9);
+        conn
     }
 
     #[test]
-    fn test_symbol_graph_excludes_structural_edges_and_prioritizes_cross_folder_calls() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE symbols (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                file_path TEXT NOT NULL,
-                parent TEXT,
-                start_line INTEGER NOT NULL,
-                end_line INTEGER NOT NULL
-            );
-            CREATE TABLE symbol_edges (
-                source_id TEXT NOT NULL,
-                target_id TEXT NOT NULL,
-                edge_type TEXT NOT NULL,
-                weight REAL NOT NULL
-            );",
-        )
-        .unwrap();
+    fn test_symbol_graph_hub_selection_and_structural_edge_exclusion() {
+        // Case 1: High-degree hubs from late domain retain edges
+        let conn1 = setup_graph_conn();
+        for d in 0..4 {
+            for i in 0..35 {
+                let id = format!("d{d}_{i}");
+                conn1.execute(
+                    "INSERT INTO symbols (id, name, kind, file_path, parent, start_line, end_line) VALUES (?1, ?2, 'function', ?3, NULL, 1, 10)",
+                    rusqlite::params![id, format!("fn_{d}_{i}"), format!("d{d:02}/mod.rs")],
+                ).unwrap();
+            }
+        }
+        conn1.execute_batch(
+            "INSERT INTO symbols VALUES ('hub_a', 'hub_a', 'function', 'z_hub/core.rs', NULL, 1, 50),
+                                        ('hub_b', 'hub_b', 'function', 'z_hub/core.rs', NULL, 51, 100);
+             INSERT INTO symbol_edges VALUES ('hub_a', 'hub_b', 'calls', 1.0);",
+        ).unwrap();
+        for i in 0..8 {
+            let sat_id = format!("sat_{i}");
+            conn1.execute("INSERT INTO symbols VALUES (?1, ?1, 'function', 'z_hub/sat.rs', NULL, 1, 10)", rusqlite::params![sat_id]).unwrap();
+            conn1.execute("INSERT INTO symbol_edges VALUES ('hub_a', ?1, 'calls', 0.8)", rusqlite::params![sat_id]).unwrap();
+        }
+        let r1 = load_connected_graph_data(&conn1, 150).unwrap();
+        assert!(r1.edges.iter().any(|e| e["source"] == "hub_a" && e["target"] == "hub_b"), "edge_sql must keep late-domain hubs");
+        assert_eq!(r1.edges.len(), 9);
 
-        conn.execute(
-            "INSERT INTO symbols (id, name, kind, file_path, parent, start_line, end_line)
-             VALUES ('mod_a', 'core.go', 'module', 'pkg_a/core.go', NULL, 1, 200)",
-            [],
-        )
-        .unwrap();
-
+        // Case 2: Excludes module/contains/member_of and prioritizes cross-folder calls
+        let conn2 = setup_graph_conn();
+        conn2.execute("INSERT INTO symbols VALUES ('mod_a', 'core.go', 'module', 'pkg_a/core.go', NULL, 1, 200)", []).unwrap();
         for i in 0..30 {
             let fn_id = format!("pkg_a_fn_{i}");
-            conn.execute(
-                "INSERT INTO symbols (id, name, kind, file_path, parent, start_line, end_line)
-                 VALUES (?1, ?1, 'function', 'pkg_a/core.go', NULL, 10, 20)",
-                rusqlite::params![fn_id],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight)
-                 VALUES ('mod_a', ?1, 'contains', 1.0)",
-                rusqlite::params![fn_id],
-            )
-            .unwrap();
+            conn2.execute("INSERT INTO symbols VALUES (?1, ?1, 'function', 'pkg_a/core.go', NULL, 10, 20)", rusqlite::params![fn_id]).unwrap();
+            conn2.execute("INSERT INTO symbol_edges VALUES ('mod_a', ?1, 'contains', 1.0)", rusqlite::params![fn_id]).unwrap();
         }
-
-        conn.execute(
-            "INSERT INTO symbols (id, name, kind, file_path, parent, start_line, end_line)
-             VALUES ('pkg_b_target', 'Verify', 'function', 'pkg_b/auth.go', NULL, 1, 30)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight)
-             VALUES ('pkg_a_fn_0', 'pkg_b_target', 'calls', 1.0)",
-            [],
-        )
-        .unwrap();
-
-        let result = load_connected_graph_data(&conn, 150).unwrap();
-        assert!(!result.nodes.iter().any(|n| n["kind"] == "module"), "module pseudo-nodes must be excluded");
-        assert!(
-            result.edges.iter().all(|e| e["type"] != "contains" && e["type"] != "member_of"),
-            "structural contains/member_of edges must be excluded"
-        );
-        assert!(
-            result.edges.iter().any(|e| e["source"] == "pkg_a_fn_0" && e["target"] == "pkg_b_target"),
-            "cross-folder behavioral calls edge must be retained"
-        );
+        conn2.execute_batch(
+            "INSERT INTO symbols VALUES ('pkg_b_target', 'Verify', 'function', 'pkg_b/auth.go', NULL, 1, 30);
+             INSERT INTO symbol_edges VALUES ('pkg_a_fn_0', 'pkg_b_target', 'calls', 1.0);",
+        ).unwrap();
+        let r2 = load_connected_graph_data(&conn2, 150).unwrap();
+        assert!(!r2.nodes.iter().any(|n| n["kind"] == "module"), "module pseudo-nodes must be excluded");
+        assert!(r2.edges.iter().all(|e| e["type"] != "contains" && e["type"] != "member_of"), "structural edges must be excluded");
+        assert!(r2.edges.iter().any(|e| e["source"] == "pkg_a_fn_0" && e["target"] == "pkg_b_target"), "cross-folder calls must be retained");
     }
 }

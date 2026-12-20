@@ -2,6 +2,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::mcp::state::ServerState;
+use crate::mcp::state::permissions::is_valid_architecture_pattern;
 
 pub(crate) fn evaluate_read_authorization(
     arguments: &Value,
@@ -59,7 +60,7 @@ pub(crate) fn evaluate_read_authorization(
             .and_then(|a| a.as_str())
             .unwrap_or("Auto");
         let arch_pattern = super::helpers::resolve_architecture_pattern(raw_arch, proj_path, state);
-        if !super::helpers::is_valid_architecture_pattern(&arch_pattern) {
+        if !is_valid_architecture_pattern(&arch_pattern) {
             return format!(
                 "\n---\n# Edit Approval Gate Authorization\n\n- Status: BLOCKED (ARCHITECTURE_GATE_BLOCKED)\n- Declared Architecture: '{}'\n\nError: ARCHITECTURE_GATE_BLOCKED: Select a valid `architecture_pattern` before authorizing edits.",
                 if arch_pattern.is_empty() { "NONE" } else { &arch_pattern }
@@ -122,8 +123,8 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn test_deferred_read_auth_blocks_path_traversal() {
-        let dir = std::env::temp_dir().join(format!("ag_auth_trav_{}", std::process::id()));
+    fn test_deferred_read_auth_traversal_and_tip_once() {
+        let dir = std::env::temp_dir().join(format!("ag_auth_unit_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let mut state = ServerState::new();
         state.plan_approved = false;
@@ -137,27 +138,14 @@ mod tests {
         assert!(res.contains("PATH_TRAVERSAL_PROHIBITED"));
         assert!(state.deferred_authorized_paths.is_empty());
 
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_auth_tip_emitted_once_per_session_and_skipped_when_authorized() {
-        let dir = std::env::temp_dir().join(format!("ag_auth_tip_{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let mut state = ServerState::new();
         let paths = vec!["src/main.rs".to_string()];
-
         let first = evaluate_read_authorization(&json!({"operation": "read"}), &dir, &paths, &mut state);
-        assert!(first.contains("One-Turn Edit Authorization"));
-        assert!(state.auth_tip_shown);
-
-        let second = evaluate_read_authorization(&json!({"operation": "read"}), &dir, &paths, &mut state);
-        assert!(second.is_empty());
+        assert!(first.contains("One-Turn Edit Authorization") && state.auth_tip_shown);
+        assert!(evaluate_read_authorization(&json!({"operation": "read"}), &dir, &paths, &mut state).is_empty());
 
         let mut auth_state = ServerState::new();
         auth_state.edit_authorized = true;
-        let third = evaluate_read_authorization(&json!({"operation": "read"}), &dir, &paths, &mut auth_state);
-        assert!(third.is_empty());
+        assert!(evaluate_read_authorization(&json!({"operation": "read"}), &dir, &paths, &mut auth_state).is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

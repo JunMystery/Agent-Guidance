@@ -1,7 +1,7 @@
 # Agent Guidance MCP Server
 
 [![Releases](https://img.shields.io/github/v/release/JunMystery/Agent-Guidance?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases)
-[![Version](https://img.shields.io/badge/Version-v2.0.8-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.0.8)
+[![Version](https://img.shields.io/badge/Version-v2.1.0-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.1.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
 ![Agent Guidance Hero Banner](docs/images/hero-banner.png)
@@ -32,13 +32,13 @@
 
 AI coding agents frequently struggle on real repositories (5k–50k+ LOC): they dump huge source files into context, generate sprawling monolithic modules, repeat verbose boilerplate across turns, and get stuck in blind edit-fail loops. Agent Guidance replaces ad-hoc prompting with structural engineering guardrails:
 
-| Capability | Without Agent Guidance | With Agent Guidance (v2.0.8) |
+| Capability | Without Agent Guidance | With Agent Guidance (v2.1.0) |
 | :--- | :--- | :--- |
 | **Modularity & Function Quality** | Agents write 800–1,500 LOC monoliths mixing persistence, routing, and UI logic in one file. | **Project-Adaptive Soft Cohesion & Polyglot AST Analyzer** (calibrated P80/P85 from `code_graph.db`, role multipliers, `.agent-guidance.toml` overrides, cohesion-first suppression, and repo-native split targets). |
 | **Domain & Feature Cohesion** | Junk-drawer files (`utils.ts`, `helpers.py`, `services.go`) accumulate unrelated logic. | **Domain Cohesion Advisories** (`DOMAIN_COHESION_ADVISORY`) respect established directory conventions and suggest feature/domain colocation matching sibling layout. |
 | **Codebase Onboarding** | Agents spend dozens of turns reading files linearly to guess call chains. | **Hierarchical GraphRAG + LSP + Data-Flow**: Level 0/1/2 community summaries, 1-hop `subgraph_bundle` (< 250 LOC), symbol definitions, and intra-procedural taint/dispatch tracing. |
 | **MCP Token Budget & Compaction** | Tool responses repeat static rules, raw JSON templates, and full 500-line skill docs every turn. | **Token Compaction Engine + Function-Aware Reads**: Session-deduped `[Rule:...]` banners, telegraphic templates, AST skeleton folding (`400L` default / up to `800L` per symbol), and token-aware skill slicing. |
-| **Skill Precision** | Unrelated checklists crowd the system prompt or dilute task instructions. | **Two-Stage Int8 ONNX Vector + Cross-Encoder Retrieval** (`Snowflake/snowflake-arctic-embed-s` + `ms-marco-MiniLM-L-6-v2`, 57 MB total) over **629 embedded skills** + local/staged overrides with mandatory user confirmation gates. |
+| **Skill Precision** | Unrelated checklists crowd the system prompt or dilute task instructions. | **Two-Stage Int8 ONNX Vector + Cross-Encoder Retrieval** (`Snowflake/snowflake-arctic-embed-s` + `ms-marco-MiniLM-L-6-v2`, 57 MB total, configurable `max_length` default `256`) over **629 embedded skills** + local/staged overrides with Auto Skill Selection toggle. |
 | **Test & Data Safety** | Blind test commands touch live user configs or production databases; repair loops spin indefinitely. | **Empirical Verification Contracts (`guidance verify`)**, `TEST_SAFETY_VIOLATION` blockers, pre-edit rollback snapshots, and a **3-attempt Fix Circuit Breaker**. |
 | **Runtime Footprint** | Running local neural models in every IDE window consumes gigabytes of RAM. | **Dual-Role Topology**: Thin local MCP client with SQLite FTS5 fallback + optional shared **Remote ML Worker** (`--server`, port `11998`) and shared **Daemon/Proxy** mode. |
 | **Observability & Customization** | Hidden prompt rules and opaque token spend across agent sessions. | **Web Command Deck** (`http://127.0.0.1:11997`): live telemetry charts, interactive 3D/2D and radial edge-bundling code graph explorer, micro-rule editor, and staging skill registry. |
@@ -353,6 +353,9 @@ Dashboard, Daemon & Maintenance:
   --setup-runtime             Download & verify ONNX Runtime shared library (--force, --cpu-only, --url, --sha256)
   --build-manifest            Regenerate semantic skill index manifest only
   --delete-skill <NAME...>    Tombstone skills and compact binary skill bundle
+  --check [--strict]          Run project-adaptive AST quality & test-safety CI guard
+  --benchmark                 Measure FTS5 search latency and SQLite fragmentation
+  --sync-rules [--check]      Check or sync GEMINI.md and CLAUDE.md from canonical AGENTS.md
   --prune-missing             Remove deleted/moved project entries from registry
   --cleanup                   Prune expired logs, dead projects, and vacuum SQLite DB
   --retention-days <N>        Detail log retention window for --cleanup (default: 7, min: 1)
@@ -372,7 +375,7 @@ Launch the built-in local dashboard at **`http://127.0.0.1:11997`** (`agent-guid
 - **Interactive Code Graph Explorer**: Inspect file dependencies (filled 3D Cluster Globes + non-overlapping 2D Cluster Islands), function drill-downs (2D File Group Pods + 3D Satellite Pods with All-Files 2D/3D parity), and cross-folder AST symbol communities (Radial Edge Bundling) directly from `.agent-context/code_graph.db`.
 - **Tool Micro-Rules Editor (`/#rules`)**: Customize per-project or global tool banners without editing code (subordinate to `AGENTS.md` / `RULES.md`).
 - **In-Browser Skill Registry (`/#skills`)**: Browse, test, create, and stage custom domain skills (`~/.agent-guidance/staging/skills/`) or delete unwanted skills.
-- **Security Hardening**: Origin validation blocks cross-origin loopback requests (`403`), non-loopback API requests require Bearer authentication (`server.api_key` / `AGENT_GUIDANCE_API_KEY`), and request bodies are strictly bounded to 1 MB.
+- **Security Hardening**: Strict loopback `Host`/Origin validation blocks DNS rebinding and cross-origin requests (`403`), non-loopback API requests require Bearer authentication (`server.api_key` / `AGENT_GUIDANCE_API_KEY`), SSRF guards protect `/api/config/test`, security headers (`nosniff`, `DENY`, `no-referrer`) are applied, and request bodies are strictly bounded to 1 MB.
 
 > Full dashboard walkthrough: [Dashboard & GraphRAG Guide](docs/dashboard.md).
 
@@ -386,7 +389,7 @@ Launch the built-in local dashboard at **`http://127.0.0.1:11997`** (`agent-guid
 | **Setup** | [Installation](docs/installation.md) & [Getting Started](docs/getting-started.md) | Installers, first-time checks, and onboarding walkthrough |
 | **Workflow** | [Usage Guide](docs/usage.md) | Practical multi-turn examples and guardrail workflows |
 | **Architecture** | [System Architecture](docs/ARCHITECTURE.md) | Daemon topology, GraphRAG, ML pipeline, and data layer |
-| **Reference** | [MCP Surface](docs/reference/mcp-surface.md) & [Context Tools](docs/reference/project-context-tools.md) | Complete MCP tools, parameters, LSP, and data-flow specs |
+| **Reference** | [MCP Surface](docs/reference/mcp-surface.md) & [Context Tools](docs/reference/project-context-tools.md) | MCP `2025-11-25`, `prompts/*`, `structuredContent`, tools, LSP & data-flow specs |
 | **Skills** | [Skills Overview](docs/skills/SKILLS_OVERVIEW.md) & [Skill Anatomy](docs/skills/skill-anatomy.md) | Full catalog of 629 skills and authoring guidelines |
 | **Maintainers** | [Development Guide](docs/development.md) & [Changelog](CHANGELOG.md) | Test suites, repo layout, and release history |
 

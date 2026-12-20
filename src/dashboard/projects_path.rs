@@ -270,7 +270,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_normalize_project_path_edge_cases() {
+    fn test_normalize_and_find_project_root_edge_cases() {
         assert_eq!(normalize_project_path(""), "");
         assert_eq!(normalize_project_path("   "), "");
         // Non-alphabetic char before ':' must not be mistaken for a Windows drive or panic
@@ -280,10 +280,7 @@ mod tests {
         let drive = normalize_project_path("z:/nonexistent_ag_test_dir/");
         assert!(drive.starts_with("Z:"));
         assert!(!drive.ends_with('\\') && !drive.ends_with('/'));
-    }
 
-    #[test]
-    fn test_find_project_root_preserves_unix_file_uri_root() {
         let unix_uri = find_project_root(Path::new("file:///opt/nonexistent_ag_repo"));
         let s = unix_uri.to_string_lossy();
         assert!(s.starts_with('/') || s.contains("/opt/nonexistent_ag_repo"), "got: {s}");

@@ -1,7 +1,5 @@
 use anyhow::Result;
 use rusqlite::Connection;
-#[cfg(test)]
-use rusqlite::params;
 use std::path::Path;
 
 pub mod schema;
@@ -12,8 +10,6 @@ pub mod semantic;
 pub mod storage;
 pub mod vectors;
 
-#[allow(unused_imports)]
-pub use file_search::FileMatchResult;
 pub use vectors::{bytes_to_f32_vec, cosine_similarity};
 
 pub struct CodeGraphDb {
@@ -27,6 +23,9 @@ impl CodeGraphDb {
         }
         let conn = Connection::open(db_path)?;
         let _ = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0));
+        // Must be set before table creation so `PRAGMA incremental_vacuum` in `prune_orphaned_files`
+        // actually reclaims freelist pages on newly created databases.
+        let _ = conn.pragma_update(None, "auto_vacuum", "INCREMENTAL");
         let _ = conn.busy_timeout(std::time::Duration::from_millis(5000));
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
         let _ = conn.pragma_update(None, "foreign_keys", "ON");
@@ -63,6 +62,23 @@ impl CodeGraphDb {
         vectors::invalidate_if_empty(&self.conn);
         Ok(())
     }
+}
+
+pub(crate) const PHASE2_BIND_CHUNK_SIZE: usize = 500;
+
+/// Escapes SQL `LIKE` wildcards (`\`, `%`, `_`) for use with `ESCAPE '\'`.
+pub(crate) fn escape_like_literal(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 fn sanitize_fts5_tokens(query: &str) -> Vec<String> {

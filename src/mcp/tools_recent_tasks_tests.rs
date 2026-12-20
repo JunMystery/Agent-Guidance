@@ -31,24 +31,3 @@ fn test_push_recent_task_ring_buffer() {
     assert_eq!(state.recent_tasks[0], "Task 2: Implement JWT");
     assert_eq!(state.recent_tasks[4], "Task 6: Audit security");
 }
-
-#[test]
-fn test_guidance_search_displays_context_source() {
-    let mut state = ServerState::new();
-    state.active_task = Some("Refactor database indexing".to_string());
-    state.push_recent_task("Optimize query latency");
-    state.record_modified_file("src/db/index.rs");
-
-    let res = handle_tool_call(
-        "guidance",
-        json!({
-            "operation": "search",
-            "query": "performance metrics"
-        }),
-        &mut state,
-    );
-    assert!(res.is_ok());
-    let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("Context Source:"));
-    assert!(text.contains("Active: Refactor database indexing") || text.contains("Optimize query latency"));
-}

@@ -13,18 +13,18 @@ pub use super::projects_prune::prune_missing_projects;
 pub use super::project_delete::handle_api_delete_project;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct TrackedProject {
-    pub name: String,
-    pub path: String,
-    pub status: String, // "active" or "missing"
-    pub first_seen: i64,
-    pub last_active: i64,
-    pub total_calls: i64,
-    pub tokens_saved: i64,
+pub(crate) struct TrackedProject {
+    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) status: String, // "active" or "missing"
+    pub(crate) first_seen: i64,
+    pub(crate) last_active: i64,
+    pub(crate) total_calls: i64,
+    pub(crate) tokens_saved: i64,
 }
 
 /// Lists all tracked projects from usage.db with dynamic status detection and deduplication.
-pub fn list_tracked_projects(db_path: &Path) -> Result<Vec<TrackedProject>> {
+pub(crate) fn list_tracked_projects(db_path: &Path) -> Result<Vec<TrackedProject>> {
     if !db_path.exists() {
         return Ok(Vec::new());
     }

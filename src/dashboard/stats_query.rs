@@ -142,7 +142,7 @@ pub fn query_usage_stats(db_path: &Path, proj_filter: Option<&str>, timeframe: &
         }
     }
     let r_skill_sql = if is_proj {
-        "SELECT skill_id, SUM(calls) FROM daily_skill_rollups WHERE CAST(strftime('%s', day) AS INTEGER) >= ?1 AND (project_path = ?2 COLLATE NOCASE OR project_path = ?3 COLLATE NOCASE OR project_path = '') GROUP BY skill_id"
+        "SELECT skill_id, SUM(calls) FROM daily_skill_rollups WHERE CAST(strftime('%s', day) AS INTEGER) >= ?1 AND (project_path = ?2 COLLATE NOCASE OR project_path = ?3 COLLATE NOCASE) GROUP BY skill_id"
     } else {
         "SELECT skill_id, SUM(calls) FROM daily_skill_rollups WHERE CAST(strftime('%s', day) AS INTEGER) >= ?1 GROUP BY skill_id"
     };
@@ -324,72 +324,51 @@ mod tests {
     }
 
     #[test]
-    fn test_query_usage_stats_initializes_fresh_db_and_reuses_read_only() {
+    fn test_query_usage_stats_fresh_init_and_wal_non_blocking_ro() {
         let dir = unique_stats_test_dir("fresh");
         fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("usage.db");
         let conn = Connection::open(&db_path).unwrap();
         drop(conn);
 
-        let first = query_usage_stats(&db_path, None, "past_24h").unwrap();
-        assert_eq!(first["db_status"], "ok");
-
-        let second = query_usage_stats(&db_path, None, "past_24h").unwrap();
-        assert_eq!(second["db_status"], "ok");
-
+        assert_eq!(query_usage_stats(&db_path, None, "past_24h").unwrap()["db_status"], "ok");
+        assert_eq!(query_usage_stats(&db_path, None, "past_24h").unwrap()["db_status"], "ok");
         let _ = fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn test_query_usage_stats_does_not_mutate_or_block_on_wal_writer() {
-        let dir = unique_stats_test_dir("wal_ro");
-        fs::create_dir_all(&dir).unwrap();
-        let db_path = dir.join("usage.db");
-
+        let dir_wal = unique_stats_test_dir("wal_ro");
+        fs::create_dir_all(&dir_wal).unwrap();
+        let wal_db = dir_wal.join("usage.db");
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64;
 
-        let writer = Connection::open(&db_path).unwrap();
-        let _: String = writer
-            .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
-            .unwrap();
+        let writer = Connection::open(&wal_db).unwrap();
+        let _: String = writer.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
         ensure_tables(&writer);
-        writer
-            .execute(
-                "INSERT INTO tool_calls (tool_name, operation, started_at, tokens_original, tokens_optimized)
-                 VALUES ('project_context', 'read', ?1, 500, 100)",
-                params![now],
-            )
-            .unwrap();
-        writer
-            .execute(
-                "INSERT INTO tool_calls (tool_name, operation, started_at)
-                 VALUES ('mcp_tool', 'legacy', ?1)",
-                params![now],
-            )
-            .unwrap();
+        writer.execute(
+            "INSERT INTO tool_calls (tool_name, operation, started_at, tokens_original, tokens_optimized)
+             VALUES ('project_context', 'read', ?1, 500, 100)",
+            params![now],
+        ).unwrap();
+        writer.execute(
+            "INSERT INTO tool_calls (tool_name, operation, started_at) VALUES ('mcp_tool', 'legacy', ?1)",
+            params![now],
+        ).unwrap();
 
         // Hold an active write lock via BEGIN IMMEDIATE while querying stats.
         writer.execute_batch("BEGIN IMMEDIATE;").unwrap();
-        let stats = query_usage_stats(&db_path, None, "past_24h").unwrap();
+        let stats = query_usage_stats(&wal_db, None, "past_24h").unwrap();
         writer.execute_batch("ROLLBACK;").unwrap();
 
         assert_eq!(stats["db_status"], "ok");
         assert_eq!(stats["totals"]["tool_calls"], 1);
-
-        // Verify query_usage_stats did not execute a DELETE on 'mcp_tool' rows.
         let mcp_tool_rows: i64 = writer
-            .query_row(
-                "SELECT COUNT(*) FROM tool_calls WHERE tool_name = 'mcp_tool'",
-                [],
-                |r| r.get(0),
-            )
+            .query_row("SELECT COUNT(*) FROM tool_calls WHERE tool_name = 'mcp_tool'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(mcp_tool_rows, 1);
 
         drop(writer);
-        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir_wal);
     }
 }

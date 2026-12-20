@@ -222,38 +222,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_pool_and_normalize_zero_mask_and_zero_norm_no_nan() {
+    fn test_pool_and_normalize_mean_zero_mask_and_cls_modes() {
         let device = Device::Cpu;
-        let embeddings =
-            Tensor::from_vec(vec![1.0f32, 2.0, 0.0, 0.0], (2, 1, 2), &device).unwrap();
+        let embeddings = Tensor::from_vec(vec![1.0f32, 2.0, 0.0, 0.0], (2, 1, 2), &device).unwrap();
         let attention_mask = Tensor::from_vec(vec![0u32, 1u32], (2, 1), &device).unwrap();
-
-        let normalized =
-            CandleBertInner::pool_and_normalize_tensor(&embeddings, &attention_mask).unwrap();
-        let rows = normalized.to_vec2::<f32>().unwrap();
+        let rows = CandleBertInner::pool_and_normalize_tensor(&embeddings, &attention_mask)
+            .unwrap()
+            .to_vec2::<f32>()
+            .unwrap();
         assert_eq!(rows.len(), 2);
         for row in &rows {
             for val in row {
-                assert!(val.is_finite(), "Expected finite value, got {}", val);
-                assert_eq!(*val, 0.0);
+                assert!(val.is_finite() && *val == 0.0, "Expected 0.0, got {}", val);
             }
         }
-    }
 
-    #[test]
-    fn test_pool_cls_and_normalize_uses_token_zero() {
-        let device = Device::Cpu;
-        // 2 items, 2 tokens, hidden dim = 2. Token 0 is [3, 4], Token 1 is ignored [99, 99].
-        let embeddings = Tensor::from_vec(
-            vec![3.0f32, 4.0, 99.0, 99.0, 0.0, 0.0, 5.0, 6.0],
-            (2, 2, 2),
-            &device,
-        )
-        .unwrap();
-        let normalized = CandleBertInner::pool_cls_and_normalize_tensor(&embeddings).unwrap();
-        let rows = normalized.to_vec2::<f32>().unwrap();
-        assert!((rows[0][0] - 0.6).abs() < 1e-5);
-        assert!((rows[0][1] - 0.8).abs() < 1e-5);
-        assert_eq!(rows[1], vec![0.0, 0.0]);
+        let cls_emb = Tensor::from_vec(vec![3.0f32, 4.0, 99.0, 99.0, 0.0, 0.0, 5.0, 6.0], (2, 2, 2), &device).unwrap();
+        let cls_rows = CandleBertInner::pool_cls_and_normalize_tensor(&cls_emb)
+            .unwrap()
+            .to_vec2::<f32>()
+            .unwrap();
+        assert!((cls_rows[0][0] - 0.6).abs() < 1e-5 && (cls_rows[0][1] - 0.8).abs() < 1e-5);
+        assert_eq!(cls_rows[1], vec![0.0, 0.0]);
     }
 }

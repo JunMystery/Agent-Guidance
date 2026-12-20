@@ -9,7 +9,7 @@ use crate::config::project_rules::{delete_project_rules, load_project_rules, sav
 use crate::config::schema::{ToolRuleItem, ToolRulesConfig};
 use crate::config::ConfigWatcher;
 
-pub const CORE_TOOLS: [&str; 6] = [
+const CORE_TOOLS: [&str; 6] = [
     "task_pipeline",
     "select_skills",
     "guidance",
@@ -17,6 +17,8 @@ pub const CORE_TOOLS: [&str; 6] = [
     "workflow_gate",
     "session_continuity",
 ];
+
+const MAX_RULE_CHARS: usize = 16 * 1024;
 
 #[derive(Deserialize)]
 struct SaveRulesRequest {
@@ -39,13 +41,42 @@ fn resolve_auto_skill_meta(
     }
 }
 
+/// Rejects rule keys outside `CORE_TOOLS` and oversized rule bodies.
+fn validate_rule_keys(rules: &HashMap<String, ToolRuleItem>) -> Result<(), String> {
+    for (tool, item) in rules {
+        if !CORE_TOOLS.contains(&tool.as_str()) {
+            return Err(format!("Unknown tool rule key '{}'", tool));
+        }
+        if item.rule.chars().count() > MAX_RULE_CHARS {
+            return Err(format!("Rule for '{}' exceeds {} characters", tool, MAX_RULE_CHARS));
+        }
+    }
+    Ok(())
+}
+
+/// Normalizes a submitted rule: `source` is always recomputed against the shipped
+/// default and `schema_version` is pinned to the current version.
+fn tag_rule_item(tool: &str, mut item: ToolRuleItem, defaults: &HashMap<String, ToolRuleItem>) -> ToolRuleItem {
+    let matches_default = defaults
+        .get(tool)
+        .is_some_and(|d| d.rule.trim() == item.rule.trim());
+    item.source = Some(if matches_default { "default" } else { "custom" }.to_string());
+    item.schema_version = Some(ToolRuleItem::CURRENT_SCHEMA_VERSION);
+    item
+}
+
+/// Per-key merge: submitted tools overwrite their entry, omitted tools are kept.
 fn merge_tool_rules_config(
     existing: Option<ToolRulesConfig>,
     req: SaveRulesRequest,
 ) -> ToolRulesConfig {
     let mut cfg = existing.unwrap_or_default();
     if let Some(rules) = req.rules {
-        cfg.rules = rules;
+        let defaults = ToolRulesConfig::default_rules();
+        for (tool, item) in rules {
+            let tagged = tag_rule_item(&tool, item, &defaults);
+            cfg.rules.insert(tool, tagged);
+        }
     }
     if let Some(auto_select) = req.auto_select_skills {
         cfg.auto_select_skills = Some(auto_select);
@@ -176,6 +207,12 @@ pub fn handle_api_tool_rules(mut request: Request) {
                 return;
             }
 
+            if let Some(Err(msg)) = req_data.rules.as_ref().map(validate_rule_keys) {
+                let err = json!({ "status": "error", "message": msg });
+                super::router::json_response(request, 400, &err);
+                return;
+            }
+
             if let Some(ref proj_path) = project_arg {
                 if !is_tracked_or_cwd_project(proj_path) {
                     let err = json!({ "status": "error", "message": "Forbidden: project path is not tracked" });
@@ -266,22 +303,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_core_tools_length() {
-        assert_eq!(CORE_TOOLS.len(), 6);
-        assert!(CORE_TOOLS.contains(&"task_pipeline"));
-        assert!(CORE_TOOLS.contains(&"project_context"));
-    }
-
-    #[test]
-    fn test_resolve_auto_skill_meta_precedence() {
+    fn test_rules_meta_merge_and_validation() {
         assert_eq!(resolve_auto_skill_meta(None, None), (true, "default", false));
         assert_eq!(resolve_auto_skill_meta(Some(false), None), (false, "global", false));
         assert_eq!(resolve_auto_skill_meta(Some(false), Some(true)), (true, "project", true));
         assert_eq!(resolve_auto_skill_meta(Some(true), Some(false)), (false, "project", true));
-    }
 
-    #[test]
-    fn test_merge_tool_rules_config_preserves_unmodified_fields() {
         let mut initial_rules = HashMap::new();
         initial_rules.insert("guidance".to_string(), ToolRuleItem::new(true, "Keep me"));
         let existing = ToolRulesConfig {
@@ -291,17 +318,14 @@ mod tests {
 
         // Toggling auto_select_skills alone preserves existing rules
         let after_toggle = merge_tool_rules_config(
-            Some(existing.clone()),
+            Some(existing),
             SaveRulesRequest {
                 rules: None,
                 auto_select_skills: Some(false),
             },
         );
         assert_eq!(after_toggle.auto_select_skills, Some(false));
-        assert_eq!(
-            after_toggle.get_rule("guidance").map(|r| r.rule.as_str()),
-            Some("Keep me")
-        );
+        assert_eq!(after_toggle.get_rule("guidance").map(|r| r.rule.as_str()), Some("Keep me"));
 
         // Saving rules alone preserves existing auto_select_skills
         let mut updated_rules = HashMap::new();
@@ -326,5 +350,47 @@ mod tests {
         );
         assert_eq!(fresh_project.auto_select_skills, Some(false));
         assert!(fresh_project.rules.is_empty());
+
+        // Merge keeps omitted keys and retags source
+        let defaults = ToolRulesConfig::default_rules();
+        let default_guidance = defaults.get("guidance").map(|r| r.rule.clone()).unwrap_or_default();
+        let mut initial = HashMap::new();
+        initial.insert("task_pipeline".to_string(), ToolRuleItem::new(true, "Keep pipeline"));
+        let mut stale = ToolRuleItem::new_default(true, "Edited by user");
+        stale.schema_version = Some(1);
+        initial.insert("guidance".to_string(), stale.clone());
+        let existing_stale = ToolRulesConfig { auto_select_skills: None, rules: initial };
+
+        let mut submitted = HashMap::new();
+        submitted.insert("guidance".to_string(), stale);
+        let merged = merge_tool_rules_config(
+            Some(existing_stale),
+            SaveRulesRequest { rules: Some(submitted), auto_select_skills: None },
+        );
+        assert_eq!(merged.get_rule("task_pipeline").map(|r| r.rule.as_str()), Some("Keep pipeline"));
+        let g = merged.get_rule("guidance").cloned().unwrap_or_else(|| ToolRuleItem::new(true, ""));
+        assert_eq!(g.source.as_deref(), Some("custom"));
+        assert_eq!(g.schema_version, Some(ToolRuleItem::CURRENT_SCHEMA_VERSION));
+
+        let mut back_to_default = HashMap::new();
+        back_to_default.insert("guidance".to_string(), ToolRuleItem::new(true, default_guidance));
+        let reset = merge_tool_rules_config(
+            Some(merged),
+            SaveRulesRequest { rules: Some(back_to_default), auto_select_skills: None },
+        );
+        assert_eq!(reset.get_rule("guidance").and_then(|r| r.source.as_deref()), Some("default"));
+
+        // Validation rejects unknown and oversized keys
+        let mut ok = HashMap::new();
+        ok.insert("guidance".to_string(), ToolRuleItem::new(true, "x"));
+        assert!(validate_rule_keys(&ok).is_ok());
+
+        let mut unknown = HashMap::new();
+        unknown.insert("evil_tool".to_string(), ToolRuleItem::new(true, "x"));
+        assert!(validate_rule_keys(&unknown).is_err());
+
+        let mut big = HashMap::new();
+        big.insert("guidance".to_string(), ToolRuleItem::new(true, "a".repeat(MAX_RULE_CHARS + 1)));
+        assert!(validate_rule_keys(&big).is_err());
     }
 }

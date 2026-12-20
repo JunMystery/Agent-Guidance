@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tiny_http::{Header, Response, StatusCode};
 
-pub(crate) const MAX_API_BODY_BYTES: u64 = 1024 * 1024;
+const MAX_API_BODY_BYTES: u64 = 1024 * 1024;
 static ENGINE_REFRESH_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn read_bounded_body(request: &mut tiny_http::Request) -> Result<String, (u16, String)> {
@@ -20,22 +20,16 @@ pub(crate) fn read_bounded_body(request: &mut tiny_http::Request) -> Result<Stri
     String::from_utf8(buf).map_err(|e| (400, format!("Invalid UTF-8 request body: {}", e)))
 }
 
-pub(crate) fn is_loopback_origin(origin: &str) -> bool {
-    let lower = origin.trim().to_ascii_lowercase();
-    let rest = if let Some(r) = lower.strip_prefix("http://") {
-        r
-    } else if let Some(r) = lower.strip_prefix("https://") {
-        r
-    } else {
-        return false;
-    };
-    let rest = rest.trim_end_matches('/');
-    let host_port = if let Some(after_bracket) = rest.strip_prefix("[::1]") {
-        after_bracket
-    } else if let Some(after_host) = rest.strip_prefix("127.0.0.1") {
-        after_host
-    } else if let Some(after_host) = rest.strip_prefix("localhost") {
-        after_host
+/// Validates a `Host` header value as strictly loopback (`127.0.0.1`, `localhost`, `[::1]`)
+/// with an optional numeric port.
+fn is_loopback_host(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    let host_port = if let Some(after) = lower.strip_prefix("[::1]") {
+        after
+    } else if let Some(after) = lower.strip_prefix("127.0.0.1") {
+        after
+    } else if let Some(after) = lower.strip_prefix("localhost") {
+        after
     } else {
         return false;
     };
@@ -45,30 +39,92 @@ pub(crate) fn is_loopback_origin(origin: &str) -> bool {
             .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+pub(crate) fn is_loopback_origin(origin: &str) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("http://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("https://") {
+        r
+    } else {
+        return false;
+    };
+    is_loopback_host(rest.trim_end_matches('/'))
+}
+
+fn configured_dashboard_bind() -> String {
+    crate::config::current_config().dashboard.bind.trim().to_ascii_lowercase()
+}
+
+fn host_matches_configured_bind(host: &str) -> bool {
+    let bind = configured_dashboard_bind();
+    if bind.is_empty() || bind == "127.0.0.1" || bind == "localhost" || bind == "::1" || bind == "[::1]" {
+        return false;
+    }
+    let lower = host.trim().to_ascii_lowercase();
+    let host_only = if let Some(rest) = lower.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        lower.split(':').next().unwrap_or("")
+    };
+    !host_only.is_empty() && host_only == bind.trim_matches(|c| c == '[' || c == ']')
+}
+
 fn allowed_cors_origin(request: &tiny_http::Request) -> Option<String> {
     let origin = request
         .headers()
         .iter()
         .find(|h| h.field.equiv("Origin"))
         .map(|h| h.value.as_str().trim().to_string())?;
-    if is_loopback_origin(&origin) {
-        return Some(origin);
-    }
     let host = request
         .headers()
         .iter()
         .find(|h| h.field.equiv("Host"))
         .map(|h| h.value.as_str().trim());
-    if let Some(h) = host {
-        let lower_origin = origin.trim_end_matches('/').to_ascii_lowercase();
-        let lower_host = h.to_ascii_lowercase();
-        if lower_origin == format!("http://{}", lower_host)
-            || lower_origin == format!("https://{}", lower_host)
-        {
-            return Some(origin);
+    // Reject DNS-rebinding: when a Host header is present on a loopback listener,
+    // never trust an Origin matching a non-loopback (and non-configured-bind) Host.
+    if let Some(h) = host
+        && !is_loopback_host(h) && !host_matches_configured_bind(h) {
+            return None;
         }
+    if is_loopback_origin(&origin) {
+        return Some(origin);
     }
+    if let Some(h) = host
+        && host_matches_configured_bind(h) {
+            let lower_origin = origin.trim_end_matches('/').to_ascii_lowercase();
+            let lower_host = h.to_ascii_lowercase();
+            if lower_origin == format!("http://{}", lower_host)
+                || lower_origin == format!("https://{}", lower_host)
+            {
+                return Some(origin);
+            }
+        }
     None
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn current_ml_status() -> (bool, &'static str, &'static str) {
+    if crate::config::current_config().server.is_remote() {
+        return (false, "remote-worker", "remote");
+    }
+    if let Some(model) = crate::ml::embeddings::try_cached_model() {
+        let engine = match model.backend {
+            crate::ml::embeddings::backend::EmbeddingBackend::OnnxInt8(_) => "ort-int8",
+            crate::ml::embeddings::backend::EmbeddingBackend::CandleBert(_) => "candle-bert",
+        };
+        return (true, engine, model.backend.device_name());
+    }
+    (false, "keyword-fallback", "none")
 }
 
 fn check_dashboard_access(request: &tiny_http::Request, path: &str) -> Option<(u16, &'static str)> {
@@ -76,15 +132,27 @@ fn check_dashboard_access(request: &tiny_http::Request, path: &str) -> Option<(u
         return None;
     }
 
-    let has_origin = request.headers().iter().any(|h| h.field.equiv("Origin"));
-    if has_origin && allowed_cors_origin(request).is_none() {
-        return Some((403, "Forbidden: cross-origin request rejected"));
-    }
-
     let is_remote_client = request
         .remote_addr()
         .map(|addr| !addr.ip().is_loopback())
         .unwrap_or(false);
+
+    // Block DNS rebinding even without an Origin header: reject non-loopback Host
+    // on loopback connections (unless it matches an explicitly configured bind host).
+    if !is_remote_client
+        && let Some(host) = request
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("Host"))
+            .map(|h| h.value.as_str().trim())
+            && !is_loopback_host(host) && !host_matches_configured_bind(host) {
+                return Some((403, "Forbidden: invalid Host header"));
+            }
+
+    let has_origin = request.headers().iter().any(|h| h.field.equiv("Origin"));
+    if has_origin && allowed_cors_origin(request).is_none() {
+        return Some((403, "Forbidden: cross-origin request rejected"));
+    }
 
     if is_remote_client && path.starts_with("/api/") {
         let cfg_key = crate::config::current_config().server.api_key.clone();
@@ -102,7 +170,7 @@ fn check_dashboard_access(request: &tiny_http::Request, path: &str) -> Option<(u
             .find(|h| h.field.equiv("Authorization"))
             .map(|h| h.value.as_str());
         let expected = format!("Bearer {}", expected_key);
-        if auth_hdr != Some(expected.as_str()) {
+        if auth_hdr.is_none_or(|hdr| !constant_time_eq(hdr.as_bytes(), expected.as_bytes())) {
             return Some((401, "Unauthorized: invalid or missing Bearer token"));
         }
     }
@@ -186,13 +254,14 @@ pub(crate) fn handle_dashboard_request(
         "/api/logs" | "/api/logs/clear" => logs_api::handle_api_logs(request),
         "/health" => {
             let db_bytes = crate::mcp::db::get_db_size_bytes();
+            let (model_loaded, engine, backend) = current_ml_status();
             let json_data = json!({
                 "status": "ok",
                 "server": "agent-guidance-dashboard",
                 "version": env!("CARGO_PKG_VERSION"),
-                "model_loaded": true,
-                "engine": "rust-candle",
-                "backend": "candle-bert",
+                "model_loaded": model_loaded,
+                "engine": engine,
+                "backend": backend,
                 "db_size_bytes": db_bytes,
                 "clients": crate::daemon::active_clients_count()
             });
@@ -200,6 +269,10 @@ pub(crate) fn handle_dashboard_request(
         }
         _ if path.starts_with("/js/") => {
             let rel = path.trim_start_matches("/js/");
+            if !is_safe_asset_rel(rel) {
+                json_response(request, 400, &json!({"error": "Invalid asset path"}));
+                return;
+            }
             let asset_path = format!("js/{}", rel);
             serve_asset(
                 request,
@@ -209,6 +282,10 @@ pub(crate) fn handle_dashboard_request(
         }
         _ if path.starts_with("/css/") => {
             let rel = path.trim_start_matches("/css/");
+            if !is_safe_asset_rel(rel) {
+                json_response(request, 400, &json!({"error": "Invalid asset path"}));
+                return;
+            }
             let asset_path = format!("css/{}", rel);
             serve_asset(
                 request,
@@ -220,13 +297,34 @@ pub(crate) fn handle_dashboard_request(
     }
 }
 
-pub(crate) fn serve_asset(request: tiny_http::Request, name: &str, mime_type: &str) {
+fn is_safe_asset_rel(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.contains('\\')
+        && !rel.contains('\0')
+        && !rel.contains('%')
+        && !rel.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+}
+
+fn add_security_headers(response: &mut Response<impl std::io::Read>) {
+    if let Ok(h) = Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]) {
+        response.add_header(h);
+    }
+    if let Ok(h) = Header::from_bytes(&b"X-Frame-Options"[..], &b"DENY"[..]) {
+        response.add_header(h);
+    }
+    if let Ok(h) = Header::from_bytes(&b"Referrer-Policy"[..], &b"no-referrer"[..]) {
+        response.add_header(h);
+    }
+}
+
+fn serve_asset(request: tiny_http::Request, name: &str, mime_type: &str) {
     if let Some(file) = DashboardAssets::get(name) {
         let data = file.data.into_owned();
         let header = Header::from_bytes(&b"Content-Type"[..], mime_type.as_bytes()).unwrap();
-        let response = Response::from_data(data)
+        let mut response = Response::from_data(data)
             .with_header(header)
             .with_status_code(StatusCode(200));
+        add_security_headers(&mut response);
         let _ = request.respond(response);
     } else {
         json_response(
@@ -244,6 +342,7 @@ pub(crate) fn json_response(request: tiny_http::Request, status_code: u16, data:
     let mut response = Response::from_string(body)
         .with_header(header_ct)
         .with_status_code(StatusCode(status_code));
+    add_security_headers(&mut response);
     if let Some(origin_str) = cors_origin
         && let Ok(hdr) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], origin_str.as_bytes()) {
             response.add_header(hdr);
@@ -271,7 +370,8 @@ fn handle_api_cleanup(request: tiny_http::Request) {
             c
         }
         Err(e) => {
-            json_response(request, 500, &json!({"error": e.to_string()}));
+            tracing::warn!("Dashboard cleanup DB open failed: {}", e);
+            json_response(request, 500, &json!({"error": "Database unavailable"}));
             return;
         }
     };
@@ -290,7 +390,10 @@ fn handle_api_cleanup(request: tiny_http::Request) {
                 }),
             );
         }
-        Err(e) => json_response(request, 500, &json!({"error": e.to_string()})),
+        Err(e) => {
+            tracing::warn!("Dashboard auto cleanup failed: {}", e);
+            json_response(request, 500, &json!({"error": "Cleanup operation failed"}));
+        }
     }
 }
 
@@ -316,6 +419,7 @@ fn handle_api_engine_refresh(request: tiny_http::Request, cache: &Arc<Mutex<Stat
             ENGINE_REFRESH_IN_FLIGHT.store(false, Ordering::SeqCst);
         }
     let db_bytes = crate::mcp::db::get_db_size_bytes();
+    let (model_loaded, engine, backend) = current_ml_status();
     json_response(
         request,
         200,
@@ -323,9 +427,9 @@ fn handle_api_engine_refresh(request: tiny_http::Request, cache: &Arc<Mutex<Stat
             "success": true,
             "message": "Neural vector embeddings cache refresh scheduled in background",
             "status": "ok",
-            "engine": "rust-candle",
-            "backend": "candle-bert",
-            "model_loaded": true,
+            "engine": engine,
+            "backend": backend,
+            "model_loaded": model_loaded,
             "db_size_bytes": db_bytes,
             "clients": crate::daemon::active_clients_count()
         }),
@@ -364,7 +468,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_is_loopback_origin_validation() {
+    fn test_router_helpers_url_decode_constant_time_and_safe_asset() {
+        assert_eq!(url_decode("t%E1%BA%A3o+code"), "tảo code");
+        assert_eq!(url_decode("agent-guidance"), "agent-guidance");
+        assert!(constant_time_eq(b"Bearer abc", b"Bearer abc"));
+        assert!(!constant_time_eq(b"Bearer abc", b"Bearer abd"));
+        assert!(!constant_time_eq(b"Bearer ab", b"Bearer abc"));
+        assert!(is_safe_asset_rel("main.js"));
+        assert!(is_safe_asset_rel("render/health.js"));
+        assert!(!is_safe_asset_rel(""));
+        assert!(!is_safe_asset_rel("../secret.js"));
+        assert!(!is_safe_asset_rel("render/../../secret.js"));
+        assert!(!is_safe_asset_rel("a\\b.js"));
+        assert!(!is_safe_asset_rel("%2e%2e/secret.js"));
+    }
+
+    #[test]
+    fn test_router_loopback_origin_host_dns_rebinding_and_access_guards() {
         assert!(is_loopback_origin("http://127.0.0.1:11997"));
         assert!(is_loopback_origin("http://localhost:3000"));
         assert!(is_loopback_origin("http://[::1]:11997"));
@@ -372,11 +492,50 @@ mod tests {
         assert!(!is_loopback_origin("http://localhost.evil.com"));
         assert!(!is_loopback_origin("https://evil.com"));
         assert!(!is_loopback_origin("null"));
-    }
 
-    #[test]
-    fn test_url_decode_utf8_multibyte() {
-        assert_eq!(url_decode("t%E1%BA%A3o+code"), "tảo code");
-        assert_eq!(url_decode("agent-guidance"), "agent-guidance");
+        assert!(is_loopback_host("127.0.0.1:11997"));
+        assert!(is_loopback_host("localhost:3000"));
+        assert!(is_loopback_host("[::1]:11997"));
+        assert!(!is_loopback_host("evil.com"));
+        assert!(!is_loopback_host("evil.com:11997"));
+        assert!(!is_loopback_host("localhost.evil.com"));
+
+        // Attacker DNS-rebinding: Host=evil.com, Origin=http://evil.com
+        let rebind: tiny_http::Request = tiny_http::TestRequest::new()
+            .with_method(tiny_http::Method::Post)
+            .with_path("/api/config/server")
+            .with_header(Header::from_bytes(&b"Host"[..], &b"evil.com:11997"[..]).unwrap())
+            .with_header(Header::from_bytes(&b"Origin"[..], &b"http://evil.com:11997"[..]).unwrap())
+            .into();
+        assert!(allowed_cors_origin(&rebind).is_none());
+        assert_eq!(check_dashboard_access(&rebind, "/api/config/server").map(|(s, _)| s), Some(403));
+
+        // Attacker DNS-rebinding without Origin header
+        let rebind_no_origin: tiny_http::Request = tiny_http::TestRequest::new()
+            .with_method(tiny_http::Method::Get)
+            .with_path("/api/config/server")
+            .with_header(Header::from_bytes(&b"Host"[..], &b"evil.com"[..]).unwrap())
+            .into();
+        assert_eq!(check_dashboard_access(&rebind_no_origin, "/api/config/server").map(|(s, _)| s), Some(403));
+
+        // Legitimate loopback Origin + Host allowed
+        let local: tiny_http::Request = tiny_http::TestRequest::new()
+            .with_method(tiny_http::Method::Get)
+            .with_path("/api/stats")
+            .with_header(Header::from_bytes(&b"Host"[..], &b"127.0.0.1:11997"[..]).unwrap())
+            .with_header(Header::from_bytes(&b"Origin"[..], &b"http://127.0.0.1:11997"[..]).unwrap())
+            .into();
+        assert_eq!(allowed_cors_origin(&local).as_deref(), Some("http://127.0.0.1:11997"));
+        assert!(check_dashboard_access(&local, "/api/stats").is_none());
+
+        // Cross-origin request rejected; static assets bypass API access guard
+        let cross: tiny_http::Request = tiny_http::TestRequest::new()
+            .with_method(tiny_http::Method::Post)
+            .with_path("/api/tool-rules")
+            .with_header(Header::from_bytes(&b"Host"[..], &b"127.0.0.1:11997"[..]).unwrap())
+            .with_header(Header::from_bytes(&b"Origin"[..], &b"https://evil.example"[..]).unwrap())
+            .into();
+        assert_eq!(check_dashboard_access(&cross, "/api/tool-rules").map(|(s, _)| s), Some(403));
+        assert!(check_dashboard_access(&cross, "/index.html").is_none());
     }
 }

@@ -115,21 +115,3 @@ pub(crate) fn check_confirmation_gate(
         options_list
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::clean_skill_identifier;
-
-    #[test]
-    fn test_clean_skill_identifier_utf8_bullets() {
-        assert_eq!(clean_skill_identifier("\u{2022} rust-async"), "rust-async");
-        assert_eq!(
-            clean_skill_identifier("\u{2022}   (Recommended) my-skill - desc"),
-            "my-skill"
-        );
-        assert_eq!(
-            clean_skill_identifier("  - * \u{2022}  `clean-code` : description"),
-            "clean-code"
-        );
-    }
-}

@@ -30,7 +30,7 @@ export async function initSettingsView() {
   await loadCurrentConfig();
 }
 
-export async function loadCurrentConfig() {
+async function loadCurrentConfig() {
   try {
     const res = await fetchServerConfig();
     if (!res || !res.config) return;
@@ -158,7 +158,7 @@ async function onTestConnection() {
         <div style="background:rgba(16,185,129,0.1);border:1px solid #10b981;border-radius:6px;padding:8px 12px;margin-top:8px">
           <div style="color:#10b981;font-weight:600;margin-bottom:4px">✓ Connected (${escapeHtml(latency)})</div>
           <div style="font-size:12px;color:var(--text-secondary)">
-            Server: ${escapeHtml(h.engine || 'rust-candle')} (${escapeHtml(h.backend || 'candle-bert')}) | Version: ${escapeHtml(h.version || 'unknown')}
+            Server: ${escapeHtml(h.engine || 'unknown')} (${escapeHtml(h.backend || 'unknown')}) | Version: ${escapeHtml(h.version || 'unknown')}
           </div>
           <div style="font-size:12px;color:var(--text-secondary)">
             Skills Loaded: ${Number(h.total_skills) || 0} (${Number(h.total_sections) || 0} sections)

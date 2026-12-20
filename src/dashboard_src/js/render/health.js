@@ -32,5 +32,5 @@ export function renderHealthPanel(h) {
   setText('sys-embed-model', modelStatus);
   setText('sys-embed-daemon', daemonStatus);
   setText('sys-embed-clients', clients === null ? '0' : String(clients));
-  setText('sys-embed-backend', h.backend || h.engine || 'candle-bert');
+  setText('sys-embed-backend', h.backend || h.engine || t('status.unknown'));
 }

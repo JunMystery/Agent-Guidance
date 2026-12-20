@@ -1,7 +1,5 @@
 // Client-side table sorting + text filtering. State-light, no framework.
 
-import { qsa } from './dom.js';
-
 // Sort state per table id: { key, dir }
 const sortState = {};
 const sortTargetRows = {};

@@ -37,6 +37,25 @@ pub(crate) async fn monitor_client_lifecycle_with_checker<F>(
     startup_timeout_secs: u64,
     idle_cooldown_secs: u64,
     max_idle_cooldown_secs: u64,
+    has_ides_fn: F,
+) where
+    F: FnMut() -> bool,
+{
+    monitor_client_lifecycle_with_durations(
+        Duration::from_secs(startup_timeout_secs),
+        Duration::from_secs(idle_cooldown_secs),
+        Duration::from_secs(max_idle_cooldown_secs),
+        Duration::from_secs(5),
+        has_ides_fn,
+    )
+    .await;
+}
+
+async fn monitor_client_lifecycle_with_durations<F>(
+    startup_limit: Duration,
+    idle_limit: Duration,
+    max_idle_limit: Duration,
+    tick_interval: Duration,
     mut has_ides_fn: F,
 ) where
     F: FnMut() -> bool,
@@ -45,7 +64,6 @@ pub(crate) async fn monitor_client_lifecycle_with_checker<F>(
     let startup_started = tokio::time::Instant::now();
     let mut zero_clients_since: Option<tokio::time::Instant> = None;
     let mut zero_ides_since: Option<tokio::time::Instant> = None;
-    let tick_interval = Duration::from_secs(5);
     let mut next_sleep = tick_interval;
     let mut last_ide_log = tokio::time::Instant::now();
 
@@ -68,21 +86,20 @@ pub(crate) async fn monitor_client_lifecycle_with_checker<F>(
         if has_connected {
             let clients_idle_start = *zero_clients_since.get_or_insert(now);
             let idle_without_clients = now.saturating_duration_since(clients_idle_start);
-            let max_idle_limit = Duration::from_secs(max_idle_cooldown_secs);
 
             if has_ides_fn() {
                 zero_ides_since = None;
                 if idle_without_clients >= max_idle_limit {
                     info!(
-                        "Max idle cooldown reached ({}s with 0 active client connections despite running IDE process). Shutting down daemon cleanly.",
-                        max_idle_cooldown_secs
+                        "Max idle cooldown reached ({:?} with 0 active client connections despite running IDE process). Shutting down daemon cleanly.",
+                        max_idle_limit
                     );
                     break;
                 }
                 if last_ide_log.elapsed() >= Duration::from_secs(30) {
                     info!(
                         "0 active MCP client connections (idle {}s / max {}s), IDE process(es) still detected. Keeping daemon temporarily resident.",
-                        idle_without_clients.as_secs(), max_idle_cooldown_secs
+                        idle_without_clients.as_secs(), max_idle_limit.as_secs()
                     );
                     last_ide_log = now;
                 }
@@ -91,11 +108,10 @@ pub(crate) async fn monitor_client_lifecycle_with_checker<F>(
             } else {
                 let ides_idle_start = *zero_ides_since.get_or_insert(now);
                 let idle_without_ides = now.saturating_duration_since(ides_idle_start);
-                let idle_limit = Duration::from_secs(idle_cooldown_secs);
                 if idle_without_ides >= idle_limit {
                     info!(
-                        "No IDEs detected for {}s (cooldown reached). Shutting down daemon cleanly.",
-                        idle_cooldown_secs
+                        "No IDEs detected for {:?} (cooldown reached). Shutting down daemon cleanly.",
+                        idle_limit
                     );
                     break;
                 }
@@ -104,11 +120,10 @@ pub(crate) async fn monitor_client_lifecycle_with_checker<F>(
             }
         } else {
             let startup_elapsed = now.saturating_duration_since(startup_started);
-            let startup_limit = Duration::from_secs(startup_timeout_secs);
             if startup_elapsed >= startup_limit {
                 info!(
-                    "No IDE client connected within startup window ({}s). Shutting down daemon cleanly.",
-                    startup_timeout_secs
+                    "No IDE client connected within startup window ({:?}). Shutting down daemon cleanly.",
+                    startup_limit
                 );
                 break;
             }
@@ -135,30 +150,33 @@ mod tests {
         let ide_flag = ide_running.clone();
 
         let monitor_handle = tokio::spawn(async move {
-            monitor_client_lifecycle_with_checker(10, 1, 5, move || {
-                ide_flag.load(Ordering::SeqCst)
-            })
+            monitor_client_lifecycle_with_durations(
+                Duration::from_millis(500),
+                Duration::from_millis(60),
+                Duration::from_millis(400),
+                Duration::from_millis(15),
+                move || ide_flag.load(Ordering::SeqCst),
+            )
             .await;
         });
 
-        // 1. Initial client connects and disconnects
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
         client_connected();
         assert_eq!(ACTIVE_CLIENTS.load(Ordering::SeqCst), 1);
 
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
         client_disconnected();
         assert_eq!(ACTIVE_CLIENTS.load(Ordering::SeqCst), 0);
 
-        // 2. 0 active clients, but IDE is STILL RUNNING -> monitor MUST NOT finish within 1s!
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // 0 active clients, but IDE is STILL RUNNING -> must stay alive before max idle (400ms)
+        tokio::time::sleep(Duration::from_millis(120)).await;
         assert!(!monitor_handle.is_finished(), "Daemon MUST stay alive while at least 1 IDE is running and max idle not reached");
 
-        // 3. IDE terminates (0 IDEs remaining) -> monitor must finish after cooldown
+        // IDE terminates -> must finish after 60ms cooldown
         ide_running.store(false, Ordering::SeqCst);
         CLIENT_NOTIFY.notify_waiters();
 
-        let completed = tokio::time::timeout(Duration::from_millis(1500), monitor_handle).await;
+        let completed = tokio::time::timeout(Duration::from_millis(400), monitor_handle).await;
         assert!(completed.is_ok(), "Daemon must exit when 0 IDEs are running");
     }
 
@@ -168,31 +186,33 @@ mod tests {
         ACTIVE_CLIENTS.store(0, Ordering::SeqCst);
 
         let monitor_handle = tokio::spawn(async {
-            monitor_client_lifecycle_with_checker(10, 1, 5, || false).await;
+            monitor_client_lifecycle_with_durations(
+                Duration::from_millis(500),
+                Duration::from_millis(60),
+                Duration::from_millis(400),
+                Duration::from_millis(15),
+                || false,
+            )
+            .await;
         });
 
-        // 1. Simulate Client 1 connects
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
         client_connected();
         assert_eq!(ACTIVE_CLIENTS.load(Ordering::SeqCst), 1);
-
-        // 2. Simulate Client 2 connects
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
         client_connected();
         assert_eq!(ACTIVE_CLIENTS.load(Ordering::SeqCst), 2);
 
-        // 3. Client 1 disconnects -> 1 active remains -> monitor must NOT finish
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
         client_disconnected();
         assert_eq!(ACTIVE_CLIENTS.load(Ordering::SeqCst), 1);
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(!monitor_handle.is_finished(), "Daemon must still run while >= 1 client is active");
 
-        // 4. Client 2 disconnects -> 0 active and 0 IDEs running -> monitor must finish
         client_disconnected();
         assert_eq!(ACTIVE_CLIENTS.load(Ordering::SeqCst), 0);
 
-        let completed = tokio::time::timeout(Duration::from_millis(1500), monitor_handle).await;
+        let completed = tokio::time::timeout(Duration::from_millis(400), monitor_handle).await;
         assert!(completed.is_ok(), "Monitor must exit when 0 active clients and 0 IDEs running");
     }
 
@@ -201,20 +221,24 @@ mod tests {
         let _guard = TEST_MUTEX.lock().await;
         ACTIVE_CLIENTS.store(0, Ordering::SeqCst);
 
-        // max_idle_cooldown_secs set to 1s: even if has_ides returns true, after 1s of 0 clients it must exit!
         let monitor_handle = tokio::spawn(async {
-            monitor_client_lifecycle_with_checker(10, 5, 1, || true).await;
+            monitor_client_lifecycle_with_durations(
+                Duration::from_millis(500),
+                Duration::from_millis(400),
+                Duration::from_millis(60),
+                Duration::from_millis(15),
+                || true,
+            )
+            .await;
         });
 
-        // Client connects then disconnects
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
         client_connected();
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
         client_disconnected();
 
-        // Monitor must exit after 1s max idle despite IDE process returning true
-        let completed = tokio::time::timeout(Duration::from_millis(2000), monitor_handle).await;
-        assert!(completed.is_ok(), "Daemon MUST shut down after max_idle_cooldown_secs even if IDE process is running");
+        let completed = tokio::time::timeout(Duration::from_millis(400), monitor_handle).await;
+        assert!(completed.is_ok(), "Daemon MUST shut down after max_idle_limit even if IDE process is running");
     }
 
     #[tokio::test]
@@ -223,15 +247,21 @@ mod tests {
         ACTIVE_CLIENTS.store(0, Ordering::SeqCst);
 
         let monitor_handle = tokio::spawn(async {
-            monitor_client_lifecycle_with_checker(2, 2, 2, || false).await;
+            monitor_client_lifecycle_with_durations(
+                Duration::from_millis(400),
+                Duration::from_millis(400),
+                Duration::from_millis(400),
+                Duration::from_millis(15),
+                || false,
+            )
+            .await;
         });
 
         for _ in 0..10 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
             CLIENT_NOTIFY.notify_waiters();
         }
 
-        // Only ~100ms elapsed; with 2s startup_timeout, monitor must still be running.
         assert!(
             !monitor_handle.is_finished(),
             "Rapid CLIENT_NOTIFY wakeups must not prematurely trigger startup timeout"

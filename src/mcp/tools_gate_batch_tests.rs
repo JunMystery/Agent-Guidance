@@ -1,176 +1,95 @@
 use super::*;
 
+fn make_batch_test_repo(tag: &str) -> std::path::PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("ag_batch_{}_{}_{}", tag, std::process::id(), n));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"tmp\"\nversion = \"0.1.0\"\n").unwrap();
+    dir
+}
+
 #[test]
-fn test_workflow_gate_batch_authorize_edit() {
+fn test_workflow_gate_batch_authorize_cases() {
+    let temp = make_batch_test_repo("auth");
+    let proj = temp.to_str().unwrap();
     let mut state = ServerState::new();
     state.plan_approved = true;
     state.set_stage("Build").unwrap();
 
-    let res = handle_tool_call(
+    // 1. Empty array rejected
+    let empty_text = handle_tool_call(
         "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "project_path": ".",
-            "relative_paths": ["src/main.rs", "Cargo.toml"],
-            "architecture_pattern": "Auto",
-            "risk_level": "LOW",
-            "justification": "Refactoring test batch"
-        }),
+        json!({ "action": "authorize_edit", "project_path": proj, "relative_paths": [], "justification": "Empty array test" }),
         &mut state,
-    );
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(empty_text.contains("NO_FILES_SPECIFIED") || empty_text.contains("RELATIVE_PATH_REQUIRED"));
 
-    assert!(res.is_ok(), "Batch authorize_edit must succeed: {:?}", res);
-    let text = res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(text.contains("Batch Edit Authorization Gate"));
-    assert!(text.contains("PASSED (2/2 authorized)"));
-    assert!(text.contains("`src/main.rs`"));
-    assert!(text.contains("`Cargo.toml`"));
-    assert!(state.edit_authorized);
-    assert!(state.modified_files.contains(&"src/main.rs".to_string()));
-    assert!(state.modified_files.contains(&"Cargo.toml".to_string()));
+    // 2. All blocked keeps edit_authorized false
+    let zero_text = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "authorize_edit", "project_path": proj, "relative_paths": ["../../../evil1.rs", "../../../evil2.rs"], "architecture_pattern": "Auto", "justification": "Testing all blocked batch" }),
+        &mut state,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(zero_text.contains("BLOCKED (0/2 authorized)") && !state.edit_authorized);
+
+    // 3. Partial batch allows valid and blocks traversal
+    let part_text = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "authorize_edit", "project_path": proj, "relative_paths": ["src/main.rs", "../../../evil.rs"], "architecture_pattern": "Auto", "risk_level": "LOW", "justification": "Testing partial batch" }),
+        &mut state,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(part_text.contains("PARTIAL_PASSED (1/2 authorized, 1 blocked)") && part_text.contains("PATH_TRAVERSAL_PROHIBITED"));
+    assert!(state.authorized_files.contains(&"src/main.rs".to_string()) && !state.authorized_files.contains(&"../../../evil.rs".to_string()));
+
+    // 4. Full pass (release prior session's file lease so ok_state can authorize src/main.rs)
+    crate::mcp::state::locks::release_session_leases(&state.session_id);
+    let mut ok_state = ServerState::new();
+    ok_state.plan_approved = true;
+    ok_state.set_stage("Build").unwrap();
+    let ok_text = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "authorize_edit", "project_path": proj, "relative_paths": ["src/main.rs", "Cargo.toml"], "architecture_pattern": "Auto", "risk_level": "LOW", "justification": "Refactoring test batch" }),
+        &mut ok_state,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(ok_text.contains("Batch Edit Authorization Gate") && ok_text.contains("PASSED (2/2 authorized)"));
+    assert!(ok_text.contains("`src/main.rs`") && ok_text.contains("`Cargo.toml`"));
+    assert!(ok_state.edit_authorized && ok_state.authorized_files.contains(&"src/main.rs".to_string()) && ok_state.authorized_files.contains(&"Cargo.toml".to_string()) && ok_state.modified_files.is_empty());
+
+    let _ = std::fs::remove_dir_all(&temp);
 }
 
 #[test]
-fn test_workflow_gate_batch_authorize_with_violations() {
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
+fn test_workflow_gate_approve_plan_and_advance_with_batch_preauth() {
+    let temp = make_batch_test_repo("approve_adv");
+    let proj = temp.to_str().unwrap();
 
-    let res = handle_tool_call(
+    // approve_plan with batch preauth
+    let mut s_app = ServerState::new();
+    assert!(!s_app.plan_approved && s_app.workflow_stage == "Context");
+    let app_text = handle_tool_call(
         "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "project_path": ".",
-            "relative_paths": ["src/main.rs", "../../../evil.rs"],
-            "architecture_pattern": "Auto",
-            "risk_level": "LOW",
-            "justification": "Testing partial batch"
-        }),
-        &mut state,
-    );
+        json!({ "action": "approve_plan", "project_path": proj, "user_confirmed": true, "relative_paths": ["src/main.rs", "Cargo.toml"], "architecture_pattern": "Auto" }),
+        &mut s_app,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(app_text.contains("approve_plan & pre-authorized") && app_text.contains("Plan Approved: true"));
+    assert!(s_app.workflow_stage == "Build" && s_app.plan_approved && s_app.edit_authorized && s_app.authorized_files.contains(&"src/main.rs".to_string()));
+    crate::mcp::state::locks::release_session_leases(&s_app.session_id);
 
-    assert!(res.is_ok());
-    let text = res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(text.contains("PARTIAL_PASSED (1/2 authorized, 1 blocked)"));
-    assert!(text.contains("PATH_TRAVERSAL_PROHIBITED"));
-    assert!(state.modified_files.contains(&"src/main.rs".to_string()));
-    assert!(!state.modified_files.contains(&"../../../evil.rs".to_string()));
-}
-
-#[test]
-fn test_workflow_gate_approve_plan_with_batch_preauth() {
-    let mut state = ServerState::new();
-    assert!(!state.plan_approved);
-    assert_eq!(state.workflow_stage, "Context");
-
-    let res = handle_tool_call(
+    // advance with batch preauth
+    let mut s_adv = ServerState::new();
+    s_adv.set_stage("Plan").unwrap();
+    let adv_text = handle_tool_call(
         "workflow_gate",
-        json!({
-            "action": "approve_plan",
-            "project_path": ".",
-            "user_confirmed": true,
-            "relative_paths": ["src/main.rs", "Cargo.toml"],
-            "architecture_pattern": "Auto"
-        }),
-        &mut state,
-    );
+        json!({ "action": "advance", "target_stage": "Build", "user_confirmed": true, "relative_paths": ["src/main.rs", "Cargo.toml"], "architecture_pattern": "Auto", "project_path": proj }),
+        &mut s_adv,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(adv_text.contains("advance & pre-authorized"));
+    assert!(s_adv.workflow_stage == "Build" && s_adv.plan_approved && s_adv.edit_authorized && s_adv.authorized_files.contains(&"src/main.rs".to_string()));
 
-    assert!(res.is_ok(), "approve_plan with relative_paths must succeed: {:?}", res);
-    let text = res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(text.contains("approve_plan & pre-authorized"));
-    assert!(text.contains("Plan Approved: true"));
-    assert_eq!(state.workflow_stage, "Build");
-    assert!(state.plan_approved);
-    assert!(state.edit_authorized);
-    assert!(state.modified_files.contains(&"src/main.rs".to_string()));
-}
-
-#[test]
-fn test_workflow_gate_batch_empty_array() {
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
-
-    let res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "project_path": ".",
-            "relative_paths": [],
-            "justification": "Empty array test"
-        }),
-        &mut state,
-    );
-
-    assert!(res.is_ok());
-    let text = res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(text.contains("NO_FILES_SPECIFIED") || text.contains("RELATIVE_PATH_REQUIRED"));
-}
-
-#[test]
-fn test_workflow_gate_advance_with_batch_preauth() {
-    let mut state = ServerState::new();
-    state.set_stage("Plan").unwrap();
-
-    let res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "advance",
-            "target_stage": "Build",
-            "user_confirmed": true,
-            "relative_paths": ["src/main.rs", "Cargo.toml"],
-            "architecture_pattern": "Auto",
-            "project_path": "."
-        }),
-        &mut state,
-    );
-
-    assert!(res.is_ok());
-    let text = res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(text.contains("advance & pre-authorized"));
-    assert_eq!(state.workflow_stage, "Build");
-    assert!(state.plan_approved);
-    assert!(state.edit_authorized);
-    assert!(state.modified_files.contains(&"src/main.rs".to_string()));
-}
-
-#[test]
-fn test_workflow_gate_batch_zero_authorized_keeps_edit_authorized_false() {
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
-    state.edit_authorized = false;
-
-    let res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "project_path": ".",
-            "relative_paths": ["../../../evil1.rs", "../../../evil2.rs"],
-            "architecture_pattern": "Auto",
-            "justification": "Testing all blocked batch"
-        }),
-        &mut state,
-    )
-    .unwrap();
-    let text = res["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("BLOCKED (0/2 authorized)"));
-    assert!(!state.edit_authorized);
+    let _ = std::fs::remove_dir_all(&temp);
 }
 
 #[test]
@@ -316,8 +235,8 @@ fn test_batch_normalized_paths_snapshot_honesty_advance_stage_alias_and_fast_pat
     assert!(text.contains("`src/new_file.rs`"));
     assert!(text.contains("Snapshot created"));
     assert!(text.contains("New file (no snapshot needed)"), "Got: {}", text);
-    assert!(state.modified_files.contains(&"src/a.rs".to_string()));
-    assert!(state.modified_files.contains(&"src/new_file.rs".to_string()));
+    assert!(state.authorized_files.contains(&"src/a.rs".to_string()));
+    assert!(state.authorized_files.contains(&"src/new_file.rs".to_string()));
 
     // 2. Fast-path failed validation does not consume quota
     let mut fp_state = ServerState::new();
@@ -353,6 +272,7 @@ fn test_batch_normalized_paths_snapshot_honesty_advance_stage_alias_and_fast_pat
     assert_eq!(ap_state.workflow_stage, "Build");
 
     // 4. advance supports `stage` alias and drains deferred_authorized_paths
+    crate::mcp::state::locks::release_session_leases(&state.session_id);
     let mut adv_state = ServerState::new();
     adv_state.set_stage("Plan").unwrap();
     adv_state.queue_deferred_authorization(&["src/a.rs".to_string()]);
@@ -372,7 +292,7 @@ fn test_batch_normalized_paths_snapshot_honesty_advance_stage_alias_and_fast_pat
     assert!(adv_text.contains("advance & pre-authorized"));
     assert!(adv_state.edit_authorized);
     assert!(adv_state.deferred_authorized_paths.is_empty());
-    assert!(adv_state.modified_files.contains(&"src/a.rs".to_string()));
+    assert!(adv_state.authorized_files.contains(&"src/a.rs".to_string()));
 
     let _ = std::fs::remove_dir_all(&temp);
 }

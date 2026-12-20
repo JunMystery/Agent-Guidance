@@ -292,106 +292,71 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_strip_slash_commands() {
-        let (cleaned, cmds) = strip_slash_commands("/generative_ui render 3 cards /plan");
-        assert_eq!(cleaned, "render 3 cards");
-        assert_eq!(cmds, vec!["generative_ui", "plan"]);
+    fn test_slash_commands_and_intent_analysis() {
+        for (input, exp_cleaned, exp_cmds) in [
+            ("/generative_ui render 3 cards /plan", "render 3 cards", vec!["generative_ui", "plan"]),
+            ("/generative_ui", "", vec!["generative_ui"]),
+            ("/plan fix /api/v1/users and /etc/nginx.conf", "fix /api/v1/users and /etc/nginx.conf", vec!["plan"]),
+            ("Check /health and /login in /tmp", "Check /health and /login in /tmp", vec![]),
+        ] {
+            let (cleaned, cmds) = strip_slash_commands(input);
+            let cmd_refs: Vec<&str> = cmds.iter().map(String::as_str).collect();
+            assert_eq!((cleaned.as_str(), cmd_refs), (exp_cleaned, exp_cmds), "input={input}");
+        }
 
-        let (empty_cleaned, empty_cmds) = strip_slash_commands("/generative_ui");
-        assert_eq!(empty_cleaned, "");
-        assert_eq!(empty_cmds, vec!["generative_ui"]);
+        let known = vec!["agent-guidance".to_string(), "sql-safety".to_string()];
+        let empty = analyze_query_intent("/generative_ui", &known);
+        assert!(empty.is_empty_task && empty.slash_commands == vec!["generative_ui"]);
 
-        // Unix paths and REST routes must NOT be stripped as slash commands
-        let (route_cleaned, route_cmds) = strip_slash_commands("/plan fix /api/v1/users and /etc/nginx.conf");
-        assert_eq!(route_cleaned, "fix /api/v1/users and /etc/nginx.conf");
-        assert_eq!(route_cmds, vec!["plan"]);
+        let hyphen = analyze_query_intent("/generative-ui render dashboard", &[]);
+        assert_eq!((hyphen.slash_commands, hyphen.cleaned_query.as_str()), (vec!["generative_ui".to_string()], "render dashboard"));
+
+        let slash_skill = analyze_query_intent("/sql-safety fix query", &known);
+        assert_eq!((slash_skill.cleaned_query.as_str(), slash_skill.mentioned_skills), ("sql-safety fix query", vec!["sql-safety".to_string()]));
+
+        let with_task = analyze_query_intent("/generative_ui render cards", &known);
+        assert!(!with_task.is_empty_task && with_task.cleaned_query == "render cards" && with_task.slash_commands == vec!["generative_ui"]);
+
+        let mentioned = analyze_query_intent("Dùng agent-guidance để audit", &known);
+        assert!(!mentioned.is_question && mentioned.mentioned_skills == vec!["agent-guidance"]);
+
+        let question = analyze_query_intent("Làm thế nào để index dữ liệu?", &known);
+        assert!(question.is_question && question.mentioned_skills.is_empty());
     }
 
     #[test]
-    fn test_is_informational_question() {
-        assert!(is_informational_question("Làm thế nào để index skill?"));
-        assert!(is_informational_question("how to run tests?"));
-        assert!(is_informational_question("what is Clean Architecture"));
-        assert!(is_informational_question("giải thích cho tôi file này"));
-        assert!(!is_informational_question("tạo chức năng đăng nhập cho tôi"));
-        assert!(!is_informational_question("Can you add JWT authentication middleware?"));
-        assert!(!is_informational_question("Could you refactor the login form?"));
-        assert!(is_informational_question("What is JWT authentication?"));
-        assert!(is_informational_question("Can you explain how JWT works?"));
-    }
+    fn test_question_patterns_tooling_and_mention_order() {
+        for q in [
+            "Làm thế nào để index skill?",
+            "how to run tests?",
+            "what is Clean Architecture",
+            "giải thích cho tôi file này",
+            "What is JWT authentication?",
+            "Can you explain how JWT works?",
+        ] {
+            assert!(is_informational_question(q), "expected question: {q}");
+        }
+        for action in [
+            "tạo chức năng đăng nhập cho tôi",
+            "Can you add JWT authentication middleware?",
+            "Could you refactor the login form?",
+            "Could you implement JWT auth",
+            "Review PR security",
+            "Đánh giá hiệu năng API",
+            "Phân tích bug crash",
+        ] {
+            assert!(!is_informational_question(action), "expected action: {action}");
+        }
 
-    #[test]
-    fn test_detect_mentioned_skills() {
-        let known = vec!["agent-guidance".to_string(), "android-cli".to_string()];
-        let found = detect_mentioned_skills("dùng android-cli để build", &known);
-        assert_eq!(found, vec!["android-cli"]);
-
-        let found_builtin = detect_mentioned_skills("sử dụng generative_ui", &known);
-        assert_eq!(found_builtin, vec!["generative_ui"]);
-    }
-
-    #[test]
-    fn test_analyze_query_intent() {
-        let known = vec!["agent-guidance".to_string()];
-
-        // Only slash command -> is_empty_task = true
-        let res = analyze_query_intent("/generative_ui", &known);
-        assert!(res.is_empty_task);
-        assert_eq!(res.slash_commands, vec!["generative_ui"]);
-
-        // Slash command + task
-        let res = analyze_query_intent("/generative_ui render cards", &known);
-        assert_eq!(res.cleaned_query, "render cards");
-        assert_eq!(res.slash_commands, vec!["generative_ui"]);
-        assert!(!res.is_empty_task);
-
-        // Mentioned skill in text
-        let res = analyze_query_intent("Dùng agent-guidance để audit", &known);
-        assert_eq!(res.mentioned_skills, vec!["agent-guidance"]);
-        assert!(!res.is_question);
-
-        // Question without skill
-        let res = analyze_query_intent("Làm thế nào để index dữ liệu?", &known);
-        assert!(res.is_question);
-        assert!(res.mentioned_skills.is_empty());
-    }
-
-    #[test]
-    fn test_slash_command_hardening_and_hyphen_normalization() {
-        // Hyphenated /generative-ui normalizes to generative_ui
-        let res = analyze_query_intent("/generative-ui render dashboard", &[]);
-        assert_eq!(res.slash_commands, vec!["generative_ui"]);
-        assert_eq!(res.cleaned_query, "render dashboard");
-
-        // Unknown /health, /login, /tmp are NOT stripped
-        let (cleaned, cmds) = strip_slash_commands("Check /health and /login in /tmp");
-        assert_eq!(cleaned, "Check /health and /login in /tmp");
-        assert!(cmds.is_empty());
-
-        // Known /<skill> is preserved in cleaned_query and boosted in mentioned_skills
-        let known = vec!["sql-safety".to_string(), "agent-guidance".to_string()];
-        let skill_res = analyze_query_intent("/sql-safety fix query", &known);
-        assert_eq!(skill_res.cleaned_query, "sql-safety fix query");
-        assert_eq!(skill_res.mentioned_skills, vec!["sql-safety"]);
-    }
-
-    #[test]
-    fn test_word_boundaries_question_patterns_and_mention_order() {
         assert!(!is_tooling_skill("pricing-rules"));
         assert!(!is_tooling_skill("incident-response"));
         assert!(is_tooling_skill("ci-cd-and-automation"));
         assert!(is_tooling_skill("git-ops"));
 
-        assert!(!is_informational_question("Could you implement JWT auth"));
-        assert!(!is_informational_question("Review PR security"));
-        assert!(!is_informational_question("Đánh giá hiệu năng API"));
-        assert!(!is_informational_question("Phân tích bug crash"));
-
-        // Generic plugin/automation without slash prefix must not auto-inject
+        let known = vec!["agent-guidance".to_string(), "android-cli".to_string(), "sql-safety".to_string()];
+        assert_eq!(detect_mentioned_skills("dùng android-cli để build", &known), vec!["android-cli"]);
+        assert_eq!(detect_mentioned_skills("sử dụng generative_ui", &known), vec!["generative_ui"]);
         assert!(detect_mentioned_skills("write automation tests with plugin", &[]).is_empty());
-
-        // Order of multiple mentioned skills preserved
-        let known = vec!["agent-guidance".to_string(), "sql-safety".to_string()];
         assert_eq!(
             detect_mentioned_skills("use sql-safety then agent-guidance", &known),
             vec!["sql-safety", "agent-guidance"]

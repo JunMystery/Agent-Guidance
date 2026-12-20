@@ -2,7 +2,6 @@
 export const telemetryVi = {
   // Actions Telemetry
   'actions.title': 'Đo Đạc & Nhật Ký Lệnh Gần Đây',
-  'actions.hero_title': 'ĐO ĐẠC TRỰC TIẾP',
   'actions.display_mode_aria': 'Chế độ hiển thị hành động',
   'actions.breakdown_title': 'Bảng phân tích tổng hợp công cụ',
   'actions.stream_title': 'Luồng thực thi theo trình tự thời gian',
@@ -18,7 +17,6 @@ export const telemetryVi = {
   'actions.kpi_compressed': 'Dữ liệu đã nén',
   'actions.kpi_net_savings': 'TIẾT KIỆM TOKEN RÒNG',
   'actions.kpi_rate': 'Đã tiết kiệm {rate}%',
-  'actions.efficiency_title': 'Lệnh Gọi Hành Động & Hiệu Quả Tối Ưu',
   'actions.filter_placeholder': 'Lọc theo công cụ, thao tác, trạng thái…',
   'actions.filter_aria': 'Lọc các hành động',
   'actions.domain_label': 'Lĩnh vực công cụ:',
@@ -40,14 +38,11 @@ export const telemetryVi = {
   'actions.th_opt': 'Token Tối Ưu',
   'actions.th_efficiency': 'Hiệu Quả / Tiết Kiệm',
   'actions.th_time': 'Thời Gian',
-  'actions.th_latency': 'Độ Trễ',
   'actions.th_status': 'Trạng Thái',
   'actions.compression_title': 'Nén {pct}% token',
   'actions.inspect_traces_title': 'Kiểm tra dấu vết lệnh gọi',
-  'actions.tok_stat': 'gốc: {orig} → tối ưu: {opt}',
   'actions.drilldown_empty': 'Không có dấu vết chi tiết nào trong bộ nhớ đệm.',
   'actions.drilldown_inspector': 'Thanh Tra Đo Đạc: {tool} ({op})',
-  'actions.drilldown_avg_saved': 'TB Tiết Kiệm / Lệnh: {saved}',
   'actions.chart_title': 'Sóng Lệnh Gọi & Độ Trễ Thực Thi Agent',
   'actions.chart_subtitle': 'Lưu Lượng Lệnh Gọi & Độ Trễ Thực Thi (ms) · 24 Giờ Qua',
   'actions.empty_breakdown': 'Không có hành động nào khớp với bộ lọc này.',
@@ -68,17 +63,9 @@ export const telemetryVi = {
   'governance.phase_review': 'Đánh Giá',
 
   // Recent Calls
-  'recent.title': 'Cuộc Gọi Gần Đây',
-  'recent.filter_placeholder': 'Lọc theo công cụ, thao tác, trạng thái…',
-  'recent.filter_aria': 'Lọc cuộc gọi gần đây',
-  'recent.th_time': 'Thời Gian',
   'recent.th_tool': 'Công Cụ',
-  'recent.th_operation': 'Thao Tác',
   'recent.th_target': 'Mục Tiêu / Ngữ Cảnh',
-  'recent.th_orig': 'Token Gốc',
-  'recent.th_opt': 'Token Tối Ưu',
   'recent.th_savings': 'Tiết Kiệm',
-  'recent.th_status': 'Trạng Thái',
   'recent.empty': 'Không có cuộc gọi nào phù hợp.',
 
   // Chart & Visualizer
@@ -129,8 +116,6 @@ export const telemetryVi = {
   'top_skills.rank': 'Thứ Hạng',
   'top_skills.skill_name': 'ID / Tên Kỹ Năng',
   'top_skills.load_count': 'Lượt Tải',
-  'top_skills.last_logs_title': '10 Nhật Ký Kích Hoạt Kỹ Năng Gần Nhất',
-  'top_skills.time': 'Thời Gian',
   'top_skills.empty': 'Chưa có kỹ năng nào khớp bộ lọc.',
   'top_skills.empty_recent': 'Chưa ghi nhận kích hoạt kỹ năng nào.',
 };

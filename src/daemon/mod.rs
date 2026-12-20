@@ -22,8 +22,6 @@ pub mod lifecycle;
 
 pub use proxy::try_proxy_mode;
 pub use handler::handle_mcp_lines;
-pub use lock::acquire_daemon_lock;
-pub use spawn::ensure_daemon_running;
 pub use ide_detector::has_running_ide_processes;
 
 pub static ACTIVE_CLIENTS: AtomicUsize = AtomicUsize::new(0);

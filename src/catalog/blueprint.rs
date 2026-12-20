@@ -95,83 +95,11 @@ pub fn generate_dynamic_blueprint(proj_path: &Path, task: &str, arch_pattern: &s
     blueprint
 }
 
-/// Formats a soft modularity & domain cohesion advisory when reviewing a file > 300 LOC.
-#[cfg(test)]
-pub fn format_decomposition_guidance(rel_path: &str, loc: usize, arch_pattern: &str) -> String {
-    let mut guidance = format!(
-        "# Soft Modularity & Domain Cohesion Advisory\n\n\
-        - Target File: `{}`\n\
-        - Current Length: **{} lines** (soft limit: 300 lines)\n\
-        - Architecture Pattern: **{}**\n\n\
-        **Review Question**: *Is `{}` handling unrelated responsibilities, or does it contain overly long/complex functions (> 60 LOC, nesting > 4)?* If it is cohesive within one domain/use case and composed of small focused functions, keeping it intact is reasonable.\n\n\
-        ### Domain Grouping Guide for [{}] (if splitting is warranted)\n",
-        rel_path, loc, arch_pattern, rel_path, arch_pattern
-    );
-
-    match arch_pattern {
-        "Clean_Architecture" => {
-            guidance.push_str(
-                "- Colocate domain models & interfaces in `domain/`\n\
-                - Place specific business use cases in `usecase/` with small functions (15-40 LOC)\n\
-                - Keep external I/O & database adapters in `infrastructure/`\n\
-                - Keep entry handlers thin and focused on dispatch\n"
-            );
-        }
-        "Layered_Architecture" => {
-            guidance.push_str(
-                "- Keep routing and request parsing in `controllers/`\n\
-                - Keep cohesive domain workflows in `services/`\n\
-                - Keep schemas and data mapping in `models/`\n"
-            );
-        }
-        "Package_By_Feature" => {
-            guidance.push_str(
-                "- Group feature files together to localize edits:\n\
-                - `<feature>/handlers.*`: Flow control & entry points\n\
-                - `<feature>/service.*`: Core feature computations\n\
-                - `<feature>/types.*`: Feature entities & error types\n"
-            );
-        }
-        "CLI_Pipeline" => {
-            guidance.push_str(
-                "- Keep `main.*` focused on CLI parsing and dispatch\n\
-                - Group sub-command handlers under `commands/<command_name>.*`\n\
-                - Keep reusable pipelines in `core/`\n"
-            );
-        }
-        "Orchestrator" => {
-            guidance.push_str(
-                "- Keep the orchestrator focused on high-level stage transitions\n\
-                - Group pipeline stages into `steps/` or `workers/` by domain\n\
-                - Keep pipeline state models in `types.*`\n"
-            );
-        }
-        "Flat_Library" => {
-            guidance.push_str(
-                "- Keep `lib.*` as a clean public API facade\n\
-                - Group internal modules under `internal/` by domain responsibility\n"
-            );
-        }
-        _ => {
-            guidance.push_str(
-                "- Extract long/complex functions (> 60 LOC) into focused helpers\n\
-                - Group cohesive files by domain/feature to avoid cross-module side effects\n"
-            );
-        }
-    }
-
-    guidance.push_str(
-        "\n**Optional Refactoring**: Only split if the file mixes unrelated domains or has complex functions; otherwise keep cohesive domain logic together.\n"
-    );
-
-    guidance
-}
-
 /// Synthesizes top recommended skills into an actionable, unified step-by-step checklist.
 #[cfg(test)]
 pub fn generate_skill_recipe(skills: &[(f32, SkillItem)], task: &str) -> String {
     if skills.is_empty() {
-        return "1. Review project standards and verify architectural boundaries.\n2. Implement targeted modifications respecting the 300 LOC limit.\n3. Run automated tests to verify behavior.".to_string();
+        return "1. Review project standards and verify architectural boundaries.\n2. Implement targeted modifications respecting adaptive project quality thresholds.\n3. Run automated tests to verify behavior.".to_string();
     }
 
     let top_skills: Vec<&SkillItem> = skills.iter().take(3).map(|(_, item)| item).collect();
@@ -222,12 +150,16 @@ mod tests {
         assert!(bp_cli.contains("CLI_Pipeline"));
         assert!(bp_cli.contains("main.rs"));
         assert!(bp_cli.contains("commands/"));
-        let _ = std::fs::remove_dir_all(&greenfield);
-
         // Existing repo surfaces its real top source directories instead of generic placeholders
-        let repo_bp = generate_dynamic_blueprint(Path::new("."), "manage context", "CLI_Pipeline");
+        let real_repo = greenfield.join("repo");
+        std::fs::create_dir_all(real_repo.join("src").join("mcp")).unwrap();
+        std::fs::create_dir_all(real_repo.join("src").join("context")).unwrap();
+        std::fs::write(real_repo.join("src").join("mcp").join("mod.rs"), "pub fn m() {}").unwrap();
+        std::fs::write(real_repo.join("src").join("context").join("mod.rs"), "pub fn c() {}").unwrap();
+        let repo_bp = generate_dynamic_blueprint(&real_repo, "manage context", "CLI_Pipeline");
         assert!(repo_bp.contains("src/mcp/") || repo_bp.contains("src/context/"), "Got: {}", repo_bp);
         assert!(repo_bp.contains("Quality Baseline"));
+        let _ = std::fs::remove_dir_all(&greenfield);
     }
 
     #[test]

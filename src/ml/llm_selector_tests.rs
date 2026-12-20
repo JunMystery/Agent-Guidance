@@ -1,513 +1,155 @@
     use super::*;
+    use crate::catalog::language_detector::ProjectLanguageProfile;
     use crate::catalog::store::SkillSource;
+    use super::super::llm_selector_filter::is_skill_candidate_compatible;
+
+    fn mk_skill(name: &str, rel: &str, content: &str) -> SkillItem {
+        SkillItem {
+            name: name.to_string(),
+            relative_path: rel.to_string(),
+            source: SkillSource::Embedded,
+            content: content.to_string(),
+        }
+    }
 
     #[test]
-    fn test_keyword_fallback() {
+    fn test_keyword_fallback_ranking_filtering_and_meta_queries() {
         let selector = LLMSelector::new();
-        let candidates = vec![
-            (
-                0.5,
-                SkillItem {
-                    name: "rust-testing".to_string(),
-                    relative_path: "rust-testing/SKILL.md".to_string(),
-                    source: SkillSource::Embedded,
-                    content: "Testing in Rust.".to_string(),
-                },
-            ),
-            (
-                0.8,
-                SkillItem {
-                    name: "rust-async".to_string(),
-                    relative_path: "rust-async/SKILL.md".to_string(),
-                    source: SkillSource::Embedded,
-                    content: "Async programming in Rust.".to_string(),
-                },
-            ),
-        ];
-        let ranked = selector.keyword_fallback("rust async programming", candidates, 2);
+
+        // Ranking async > testing
+        let ranked = selector.keyword_fallback(
+            "rust async programming",
+            vec![
+                (0.5, mk_skill("rust-testing", "rust-testing/SKILL.md", "Testing in Rust.")),
+                (0.8, mk_skill("rust-async", "rust-async/SKILL.md", "Async programming in Rust.")),
+            ],
+            2,
+        );
         assert_eq!(ranked.len(), 2);
         assert_eq!(ranked[0].1.name, "rust-async");
+
+        // Generic maintenance yields 0 skills
+        let maint = selector.keyword_fallback(
+            "bump version to 1.6.2 and update changelog",
+            vec![
+                (0.4, mk_skill("prisma-patterns", "prisma-patterns/SKILL.md", "---\nname: prisma-patterns\ndescription: Prisma ORM patterns\n---\nPrisma ORM guidelines")),
+                (0.4, mk_skill("hermes-imports", "hermes-imports/SKILL.md", "---\nname: hermes-imports\ndescription: Hermes operator workflows\n---\nHermes workflows")),
+            ],
+            5,
+        );
+        assert!(maint.is_empty(), "Generic maintenance task must not return irrelevant skills");
+
+        // Domain task preserves relevant skill
+        let domain = selector.keyword_fallback(
+            "git rebase branch workflow",
+            vec![(0.6, mk_skill("git-advanced-workflows", "git-advanced-workflows/SKILL.md", "---\nname: git-advanced-workflows\ndescription: Git workflow and branching\nactions: [rebase, merge, branch]\n---\nGit branching and rebase guidelines"))],
+            5,
+        );
+        assert_eq!(domain.len(), 1);
+        assert_eq!(domain[0].1.name, "git-advanced-workflows");
+
+        // English skill-proposal meta queries ignored
+        let proposal_cands = vec![(0.95, mk_skill("doc-coauthoring", "doc-coauthoring/SKILL.md", "---\nname: doc-coauthoring\ndescription: Structured workflow proposal and suggestion guide\nactions: [proposal, suggestion, recommendation]\nintent: Recommend workflow proposal\n---\nProposal recommendation workflow."))];
+        for query in ["Fix skill proposal", "/goal Fix skill proposal", "improve skill suggestions", "fix skill recommendation"] {
+            assert!(selector.keyword_fallback(query, proposal_cands.clone(), 5).is_empty(), "Meta query '{query}' must return empty");
+        }
+
+        // Single incidental keyword rejected in multi-term query
+        let readme_cand = vec![(0.95, mk_skill("token-card", "token-card/SKILL.md", "---\nname: token-card\ndescription: Render a token-usage stat card from local session logs and reference it in a README.\n---\nWrite a usage figure into README."))];
+        assert!(selector.keyword_fallback("Fix typo in README", readme_cand, 5).is_empty());
+
+        // Short 2-char tech token 'ui' preserved
+        let ui_cands = vec![(0.85, mk_skill("frontend-ui-design", "frontend-ui-design/SKILL.md", "---\nname: frontend-ui-design\ndescription: UI layout and component patterns\nactions: [design ui]\nintent: Build ui interfaces\n---\nUI patterns."))];
+        let ui_res = selector.keyword_fallback("fix ui", ui_cands.clone(), 5);
+        assert!(!ui_res.is_empty() && ui_res[0].1.name == "frontend-ui-design");
+        assert!(selector.rerank("Fix skill proposal", ui_cands, &ProjectLanguageProfile::default(), 5).is_empty());
+
+        // Mixed non-ASCII with single English tech keyword preserved
+        let auth_cands = vec![(0.80, mk_skill("auth-patterns", "auth-patterns/SKILL.md", "---\nname: auth-patterns\ndescription: Authentication and login workflows\nactions: [login]\nintent: Implement login flow\n---\nLogin form and session patterns."))];
+        let vn_res = selector.keyword_fallback("xây dựng trang login cho ứng dụng", auth_cands, 5);
+        assert!(!vn_res.is_empty() && vn_res[0].1.name == "auth-patterns");
     }
 
     #[test]
-    fn test_language_aware_filtering() {
-        use crate::catalog::language_detector::ProjectLanguageProfile;
-
+    fn test_rerank_non_ascii_language_filter_and_inflated_score_guards() {
         let selector = LLMSelector::new();
-        let candidates = vec![
-            (
-                0.8,
-                SkillItem {
-                    name: "python-fastapi-guide".to_string(),
-                    relative_path: "skills/python-fastapi/SKILL.md".to_string(),
-                    content: "FastAPI guidelines".to_string(),
-                    source: SkillSource::Embedded,
-                },
-            ),
-            (
-                0.8,
-                SkillItem {
-                    name: "rust-best-practices".to_string(),
-                    relative_path: "skills/rust-best-practices/SKILL.md".to_string(),
-                    content: "Rust coding guidelines to optimize code and performance.".to_string(),
-                    source: SkillSource::Embedded,
-                },
-            ),
-        ];
 
-        let mut rust_profile = ProjectLanguageProfile::default();
-        rust_profile.primary_languages.insert("rust".to_string());
-
-        let results = selector.rerank("optimize code", candidates, &rust_profile, 5);
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].1.name, "rust-best-practices");
-    }
-
-    #[test]
-    fn test_generic_maintenance_task_yields_zero_skills() {
-        let selector = LLMSelector::new();
-        let candidates = vec![
-            (
-                0.4,
-                SkillItem {
-                    name: "prisma-patterns".to_string(),
-                    relative_path: "prisma-patterns/SKILL.md".to_string(),
-                    source: SkillSource::Embedded,
-                    content: "---\nname: prisma-patterns\ndescription: Prisma ORM patterns\n---\nPrisma ORM guidelines".to_string(),
-                },
-            ),
-            (
-                0.4,
-                SkillItem {
-                    name: "hermes-imports".to_string(),
-                    relative_path: "hermes-imports/SKILL.md".to_string(),
-                    source: SkillSource::Embedded,
-                    content: "---\nname: hermes-imports\ndescription: Hermes operator workflows\n---\nHermes workflows".to_string(),
-                },
-            ),
-        ];
-
-        // All keywords (bump, version, update, release, changelog) are stopped -> returns 0 skills
-        let results = selector.keyword_fallback("bump version to 1.6.2 and update changelog", candidates, 5);
-        assert!(results.is_empty(), "Generic maintenance task must not return irrelevant skills");
-    }
-
-    #[test]
-    fn test_domain_task_preserves_relevant_skill() {
-        let selector = LLMSelector::new();
-        let candidates = vec![
-            (
-                0.6,
-                SkillItem {
-                    name: "git-advanced-workflows".to_string(),
-                    relative_path: "git-advanced-workflows/SKILL.md".to_string(),
-                    source: SkillSource::Embedded,
-                    content: "---\nname: git-advanced-workflows\ndescription: Git workflow and branching\nactions: [rebase, merge, branch]\n---\nGit branching and rebase guidelines".to_string(),
-                },
-            ),
-        ];
-
-        let results = selector.keyword_fallback("git rebase branch workflow", candidates, 5);
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].1.name, "git-advanced-workflows");
-    }
-
-    #[test]
-    fn test_query_contains_non_ascii_alpha() {
         assert!(!query_contains_non_ascii_alpha("optimize rust async code 123"));
         assert!(!query_contains_non_ascii_alpha("src/main.rs -> cargo test --all"));
         assert!(query_contains_non_ascii_alpha("tối ưu hiệu năng rust"));
         assert!(query_contains_non_ascii_alpha("fix bug đăng nhập"));
         assert!(query_contains_non_ascii_alpha("認証フローを修正"));
-    }
 
-    #[test]
-    fn test_rerank_non_ascii_stopword_query_returns_empty_even_with_inflated_score() {
-        use crate::catalog::language_detector::ProjectLanguageProfile;
+        // Language-aware filtering
+        let mut rust_profile = ProjectLanguageProfile::default();
+        rust_profile.primary_languages.insert("rust".to_string());
+        let lang_res = selector.rerank(
+            "optimize code",
+            vec![
+                (0.8, mk_skill("python-fastapi-guide", "skills/python-fastapi/SKILL.md", "FastAPI guidelines")),
+                (0.8, mk_skill("rust-best-practices", "skills/rust-best-practices/SKILL.md", "Rust coding guidelines to optimize code and performance.")),
+            ],
+            &rust_profile,
+            5,
+        );
+        assert_eq!(lang_res.len(), 1);
+        assert_eq!(lang_res[0].1.name, "rust-best-practices");
 
-        let selector = LLMSelector::new();
-        let candidates = vec![(
-            0.97,
-            SkillItem {
-                name: "skill-stocktake".to_string(),
-                relative_path: "skill-stocktake/SKILL.md".to_string(),
-                source: SkillSource::Embedded,
-                content: "---\nname: skill-stocktake\ndescription: Audit installed skills.\n---\nAudit skills.".to_string(),
-            },
-        )];
-        let profile = ProjectLanguageProfile::default();
-        let res = selector.rerank(
+        // Non-ASCII stopword query returns empty even with inflated score
+        let empty_prof = ProjectLanguageProfile::default();
+        let vn_stop = selector.rerank(
             "Sửa lại đề xuất của 'select_skill' nếu không có skill nào liên quan đến action thì hoàn toàn không gợi ý lên, tránh làm phiền user.",
-            candidates,
-            &profile,
+            vec![(0.97, mk_skill("skill-stocktake", "skill-stocktake/SKILL.md", "---\nname: skill-stocktake\ndescription: Audit installed skills.\n---\nAudit skills."))],
+            &empty_prof,
             5,
         );
-        assert!(
-            res.is_empty(),
-            "Stopword-only non-ASCII query must not trigger skill proposals even if base score was boosted: {:?}",
-            res.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
-        );
-    }
+        assert!(vn_stop.is_empty());
 
-    #[test]
-    fn test_rerank_does_not_bypass_cross_encoder_or_accept_inflated_irrelevant_candidate() {
-        use crate::catalog::language_detector::ProjectLanguageProfile;
-
-        let selector = LLMSelector::new();
-        let candidates = vec![
-            (
-                0.96,
-                SkillItem {
-                    name: "codehealth-mcp".to_string(),
-                    relative_path: "codehealth-mcp/SKILL.md".to_string(),
-                    source: SkillSource::Embedded,
-                    content: "---\nname: codehealth-mcp\ndescription: Real-time structural Code Health via CodeScene.\n---\nCodeScene diagnostics.".to_string(),
-                },
-            ),
-            (
-                0.93,
-                SkillItem {
-                    name: "blueprint".to_string(),
-                    relative_path: "blueprint/SKILL.md".to_string(),
-                    source: SkillSource::Embedded,
-                    content: "---\nname: blueprint\ndescription: Turn an objective into a step-by-step execution plan.\n---\nPlan objective.".to_string(),
-                },
-            ),
-            (
-                0.92,
-                SkillItem {
-                    name: "planning-and-task-breakdown".to_string(),
-                    relative_path: "planning-and-task-breakdown/SKILL.md".to_string(),
-                    source: SkillSource::Embedded,
-                    content: "---\nname: planning-and-task-breakdown\ndescription: Breaks work into ordered tasks.\n---\nTask breakdown.".to_string(),
-                },
-            ),
-        ];
-
-        let profile = ProjectLanguageProfile::default();
-        let res = selector.rerank("Fix skill proposal", candidates, &profile, 6);
-        assert!(
-            res.is_empty(),
-            "Irrelevant candidates with inflated base scores must not bypass reranking or pass for 'Fix skill proposal': {:?}",
-            res.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn test_language_and_domain_filter_avoids_universal_and_substring_bypasses() {
-        use super::super::llm_selector_filter::is_skill_candidate_compatible;
-        use crate::catalog::language_detector::ProjectLanguageProfile;
-
-        let mut rust_db_profile = ProjectLanguageProfile::default();
-        rust_db_profile.primary_languages.insert("rust".to_string());
-        rust_db_profile.secondary_tech.insert("database".to_string());
-
-        let docker = SkillItem {
-            name: "docker-patterns".to_string(),
-            relative_path: "docker-patterns/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        assert!(
-            !is_skill_candidate_compatible(&docker, "optimize query", &rust_db_profile),
-            "docker-patterns must not bypass domain filter via 'doc' substring"
-        );
-
-        let py_test = SkillItem {
-            name: "python-testing-patterns".to_string(),
-            relative_path: "python-testing-patterns/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        assert!(
-            !is_skill_candidate_compatible(&py_test, "write unit tests", &rust_db_profile),
-            "python-testing-patterns must not bypass Rust filter via 'test' substring"
-        );
-
-        let mut java_profile = ProjectLanguageProfile::default();
-        java_profile.primary_languages.insert("java".to_string());
-        let js = SkillItem {
-            name: "javascript-patterns".to_string(),
-            relative_path: "javascript-patterns/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        assert!(
-            !is_skill_candidate_compatible(&js, "refactor class", &java_profile),
-            "javascript-patterns must not match 'java' substring"
-        );
-
-        let django = SkillItem {
-            name: "django-rest".to_string(),
-            relative_path: "django-rest/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        let mongo = SkillItem {
-            name: "mongodb-guide".to_string(),
-            relative_path: "mongodb-guide/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        let mut python_profile = ProjectLanguageProfile::default();
-        python_profile.primary_languages.insert("python".to_string());
-        assert!(
-            !is_skill_candidate_compatible(&django, "add endpoint", &rust_db_profile),
-            "django-rest is a Python framework and should be rejected on a Rust repo"
-        );
-        assert!(
-            is_skill_candidate_compatible(&django, "add endpoint", &python_profile),
-            "django-rest should be allowed on a Python repo"
-        );
-        assert!(is_skill_candidate_compatible(&mongo, "query collection", &rust_db_profile));
-
-        let quarkus = SkillItem {
-            name: "quarkus-security".to_string(),
-            relative_path: "quarkus-security/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        let springboot = SkillItem {
-            name: "springboot-security".to_string(),
-            relative_path: "springboot-security/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        assert!(
-            !is_skill_candidate_compatible(
-                &quarkus,
-                "implement jwt authentication middleware",
-                &rust_db_profile
-            ),
-            "quarkus-security must be rejected on a Rust repo"
-        );
-        assert!(
-            !is_skill_candidate_compatible(
-                &springboot,
-                "implement jwt authentication middleware",
-                &rust_db_profile
-            ),
-            "springboot-security must be rejected on a Rust repo"
-        );
-        assert!(
-            is_skill_candidate_compatible(
-                &springboot,
-                "optimize springboot jwt filter",
-                &rust_db_profile
-            ),
-            "springboot-security should be allowed when springboot is explicitly mentioned"
-        );
-        assert!(is_skill_candidate_compatible(
-            &quarkus,
-            "implement jwt authentication middleware",
-            &java_profile
-        ));
-        assert!(is_skill_candidate_compatible(
-            &springboot,
-            "implement jwt authentication middleware",
-            &java_profile
-        ));
-
-        let axios = SkillItem {
-            name: "axios-client".to_string(),
-            relative_path: "axios-client/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        assert!(
-            is_skill_candidate_compatible(&axios, "fetch api", &ProjectLanguageProfile::default()),
-            "axios-client must not be rejected as an iOS skill"
-        );
-
-        let jwt = SkillItem {
-            name: "json-web-token-cheat-sheet".to_string(),
-            relative_path: "json-web-token-cheat-sheet/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        assert!(
-            is_skill_candidate_compatible(
-                &jwt,
-                "implement jwt authentication middleware",
-                &rust_db_profile
-            ),
-            "json-web-token-cheat-sheet must be compatible with rust_db_profile"
-        );
-
-        let dotnet = SkillItem {
-            name: "dotnet-security-cheat-sheet".to_string(),
-            relative_path: "dotnet-security-cheat-sheet/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        let nodejs = SkillItem {
-            name: "nodejs-security-cheat-sheet".to_string(),
-            relative_path: "nodejs-security-cheat-sheet/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-        assert!(
-            !is_skill_candidate_compatible(
-                &dotnet,
-                "implement jwt authentication middleware",
-                &rust_db_profile
-            ),
-            "dotnet-security-cheat-sheet must be rejected on rust_db_profile"
-        );
-        assert!(
-            !is_skill_candidate_compatible(
-                &nodejs,
-                "implement jwt authentication middleware",
-                &rust_db_profile
-            ),
-            "nodejs-security-cheat-sheet must be rejected on rust_db_profile"
-        );
-    }
-
-    #[test]
-    fn test_keyword_fallback_ignores_english_skill_proposal_meta_queries() {
-        let selector = LLMSelector::new();
-        let candidates = vec![(
-            0.95,
-            SkillItem {
-                name: "doc-coauthoring".to_string(),
-                relative_path: "doc-coauthoring/SKILL.md".to_string(),
-                source: SkillSource::Embedded,
-                content: "---\nname: doc-coauthoring\ndescription: Structured workflow proposal and suggestion guide\nactions: [proposal, suggestion, recommendation]\nintent: Recommend workflow proposal\n---\nProposal recommendation workflow."
-                    .to_string(),
-            },
-        )];
-
-        for query in [
+        // Inflated irrelevant candidates must not bypass reranking
+        let inflated = selector.rerank(
             "Fix skill proposal",
-            "/goal Fix skill proposal",
-            "improve skill suggestions",
-            "fix skill recommendation",
-        ] {
-            let results = selector.keyword_fallback(query, candidates.clone(), 5);
-            assert!(
-                results.is_empty(),
-                "Skill-proposal meta query '{}' must return empty in keyword_fallback: {:?}",
-                query,
-                results.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
-            );
-        }
+            vec![
+                (0.96, mk_skill("codehealth-mcp", "codehealth-mcp/SKILL.md", "---\nname: codehealth-mcp\ndescription: Real-time structural Code Health via CodeScene.\n---\nCodeScene diagnostics.")),
+                (0.93, mk_skill("blueprint", "blueprint/SKILL.md", "---\nname: blueprint\ndescription: Turn an objective into a step-by-step execution plan.\n---\nPlan objective.")),
+                (0.92, mk_skill("planning-and-task-breakdown", "planning-and-task-breakdown/SKILL.md", "---\nname: planning-and-task-breakdown\ndescription: Breaks work into ordered tasks.\n---\nTask breakdown.")),
+            ],
+            &empty_prof,
+            6,
+        );
+        assert!(inflated.is_empty());
     }
 
     #[test]
-    fn test_keyword_fallback_rejects_single_incidental_keyword_in_multi_term_query() {
-        let selector = LLMSelector::new();
-        let candidates = vec![(
-            0.95,
-            SkillItem {
-                name: "token-card".to_string(),
-                relative_path: "token-card/SKILL.md".to_string(),
-                source: SkillSource::Embedded,
-                content: "---\nname: token-card\ndescription: Render a token-usage stat card from local session logs and reference it in a README.\n---\nWrite a usage figure into README."
-                    .to_string(),
-            },
-        )];
+    fn test_language_domain_and_frontend_cue_compatibility() {
+        let mut rust_db = ProjectLanguageProfile::default();
+        rust_db.primary_languages.insert("rust".to_string());
+        rust_db.secondary_tech.insert("database".to_string());
+        let mut java = ProjectLanguageProfile::default();
+        java.primary_languages.insert("java".to_string());
+        let mut python = ProjectLanguageProfile::default();
+        python.primary_languages.insert("python".to_string());
+        let empty = ProjectLanguageProfile::default();
 
-        let results = selector.keyword_fallback("Fix typo in README", candidates, 5);
-        assert!(
-            results.is_empty(),
-            "Single incidental keyword ('README') must not trigger unrelated skills on multi-term query 'Fix typo in README': {:?}",
-            results.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
-        );
-    }
+        let skill = |n: &str| mk_skill(n, &format!("{n}/SKILL.md"), "");
+        assert!(!is_skill_candidate_compatible(&skill("docker-patterns"), "optimize query", &rust_db));
+        assert!(!is_skill_candidate_compatible(&skill("python-testing-patterns"), "write unit tests", &rust_db));
+        assert!(!is_skill_candidate_compatible(&skill("javascript-patterns"), "refactor class", &java));
+        assert!(!is_skill_candidate_compatible(&skill("django-rest"), "add endpoint", &rust_db));
+        assert!(is_skill_candidate_compatible(&skill("django-rest"), "add endpoint", &python));
+        assert!(is_skill_candidate_compatible(&skill("mongodb-guide"), "query collection", &rust_db));
+        assert!(!is_skill_candidate_compatible(&skill("quarkus-security"), "implement jwt authentication middleware", &rust_db));
+        assert!(!is_skill_candidate_compatible(&skill("springboot-security"), "implement jwt authentication middleware", &rust_db));
+        assert!(is_skill_candidate_compatible(&skill("springboot-security"), "optimize springboot jwt filter", &rust_db));
+        assert!(is_skill_candidate_compatible(&skill("quarkus-security"), "implement jwt authentication middleware", &java));
+        assert!(is_skill_candidate_compatible(&skill("springboot-security"), "implement jwt authentication middleware", &java));
+        assert!(is_skill_candidate_compatible(&skill("axios-client"), "fetch api", &empty));
+        assert!(is_skill_candidate_compatible(&skill("json-web-token-cheat-sheet"), "implement jwt authentication middleware", &rust_db));
+        assert!(!is_skill_candidate_compatible(&skill("dotnet-security-cheat-sheet"), "implement jwt authentication middleware", &rust_db));
+        assert!(!is_skill_candidate_compatible(&skill("nodejs-security-cheat-sheet"), "implement jwt authentication middleware", &rust_db));
 
-    #[test]
-    fn test_short_tech_token_fix_ui_preserved() {
-        let selector = LLMSelector::new();
-        let candidates = vec![(
-            0.85,
-            SkillItem {
-                name: "frontend-ui-design".to_string(),
-                relative_path: "frontend-ui-design/SKILL.md".to_string(),
-                source: SkillSource::Embedded,
-                content: "---\nname: frontend-ui-design\ndescription: UI layout and component patterns\nactions: [design ui]\nintent: Build ui interfaces\n---\nUI patterns."
-                    .to_string(),
-            },
-        )];
-
-        let ui_results = selector.keyword_fallback("fix ui", candidates.clone(), 5);
-        assert!(
-            !ui_results.is_empty() && ui_results[0].1.name == "frontend-ui-design",
-            "2-char tech token 'ui' in 'fix ui' must match UI skill: {:?}",
-            ui_results.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
-        );
-
-        let profile = crate::catalog::language_detector::ProjectLanguageProfile::default();
-        assert!(selector.rerank("Fix skill proposal", candidates, &profile, 5).is_empty());
-    }
-
-    #[test]
-    fn test_frontend_domain_prompt_cues_compatible_with_backend_secondary_tech() {
-        use super::super::llm_selector_filter::is_skill_candidate_compatible;
-        use crate::catalog::language_detector::ProjectLanguageProfile;
-
-        let mut rust_db_profile = ProjectLanguageProfile::default();
-        rust_db_profile.primary_languages.insert("rust".to_string());
-        rust_db_profile.secondary_tech.insert("database".to_string());
-
-        let frontend_design = SkillItem {
-            name: "frontend-design".to_string(),
-            relative_path: "frontend-design/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: String::new(),
-        };
-
-        assert!(is_skill_candidate_compatible(
-            &frontend_design,
-            "design responsive dashboard layout with dark mode",
-            &rust_db_profile
-        ));
-        assert!(is_skill_candidate_compatible(
-            &frontend_design,
-            "build login page with form validation",
-            &rust_db_profile
-        ));
-        assert!(!is_skill_candidate_compatible(
-            &frontend_design,
-            "optimize database index",
-            &rust_db_profile
-        ));
-    }
-
-    #[test]
-    fn test_keyword_fallback_mixed_non_ascii_with_single_english_tech_keyword() {
-        let selector = LLMSelector::new();
-        let auth_candidates = vec![(
-            0.80,
-            SkillItem {
-                name: "auth-patterns".to_string(),
-                relative_path: "auth-patterns/SKILL.md".to_string(),
-                source: SkillSource::Embedded,
-                content: "---\nname: auth-patterns\ndescription: Authentication and login workflows\nactions: [login]\nintent: Implement login flow\n---\nLogin form and session patterns."
-                    .to_string(),
-            },
-        )];
-
-        let vn_results = selector.keyword_fallback(
-            "xây dựng trang login cho ứng dụng",
-            auth_candidates.clone(),
-            5,
-        );
-        assert!(
-            !vn_results.is_empty() && vn_results[0].1.name == "auth-patterns",
-            "Mixed Vietnamese + single English tech keyword must match in keyword_fallback: {:?}",
-            vn_results.iter().map(|(s, i)| (&i.name, s)).collect::<Vec<_>>()
-        );
-
-        let unrelated = vec![(
-            0.95,
-            SkillItem {
-                name: "token-card".to_string(),
-                relative_path: "token-card/SKILL.md".to_string(),
-                source: SkillSource::Embedded,
-                content: "---\nname: token-card\ndescription: Reference usage in README.\n---\nREADME."
-                    .to_string(),
-            },
-        )];
-        assert!(selector.keyword_fallback("Fix typo in README", unrelated, 5).is_empty());
+        // Frontend prompt cues compatible with backend secondary tech
+        let fe = skill("frontend-design");
+        assert!(is_skill_candidate_compatible(&fe, "design responsive dashboard layout with dark mode", &rust_db));
+        assert!(is_skill_candidate_compatible(&fe, "build login page with form validation", &rust_db));
+        assert!(!is_skill_candidate_compatible(&fe, "optimize database index", &rust_db));
     }

@@ -200,27 +200,13 @@ mod tests {
     }
 
     #[test]
-    fn test_save_and_get_staging_skill() {
+    fn test_save_get_and_purge_dual_staging_skill() {
         let slug = "test-temp-skill-xyz";
         let content = "# Temp Skill\nTest content";
-        let res = save_staging_skill(slug, content);
-        assert!(res.is_ok());
-
-        let loaded = get_skill_content(slug);
-        assert!(loaded.is_some());
-        let (body, source) = loaded.unwrap();
+        assert!(save_staging_skill(slug, content).is_ok());
+        let (body, source) = get_skill_content(slug).expect("staging skill should load");
         assert_eq!(body, content);
         assert_eq!(source, "staging");
-
-        let purged = purge_staging_skill(slug);
-        assert!(purged.unwrap());
-        assert!(get_skill_content(slug).is_none());
-    }
-
-    #[test]
-    fn test_purge_removes_both_dir_and_flat_file() {
-        let slug = "test-dual-staging-skill";
-        save_staging_skill(slug, "# Dir version").unwrap();
         let flat = staging_dir().join(format!("{}.md", slug));
         fs::write(&flat, "# Legacy flat version").unwrap();
 

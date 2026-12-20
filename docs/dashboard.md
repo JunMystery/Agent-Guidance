@@ -96,7 +96,7 @@ The visualizer offers 3 specialized modes to explore and analyze codebase archit
 ### 4. Diagnostics (`#logs`)
 - **System Health & Runtime Info**: Daemon uptime, memory usage, CPU/GPU compute provider (`CPU`, `CUDA`, `DirectML`, `Metal`).
 - **IDE Process Detector**: Status of connected IDE client instances and detected IDE processes (monitoring 26 supported IDE binaries).
-- **ML Engine Status**: Candle BERT embeddings engine status, loaded ONNX models, and vector cache stats.
+- **ML Engine Status**: Int8 ONNX embeddings engine status (Snowflake Arctic-embed-s primary, Candle BERT fallback), loaded models, and vector cache stats.
 - **Filesystem Watcher**: Active watches, debounce status, and queue depth for real-time AST re-indexing.
 
 ### 5. Skill Registry (`#skills`)

@@ -2,7 +2,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::mcp::state::ServerState;
 use crate::mcp::state::workspace::{canonicalize_or_normalize, strip_verbatim_prefix};
 
-pub use crate::dashboard::projects_container::{is_generic_container_dir, is_generic_home_dir};
+pub use crate::dashboard::projects_container::is_generic_container_dir;
 
 fn is_ide_install_dir(p: &Path) -> bool {
     let s = p.to_string_lossy().to_lowercase();

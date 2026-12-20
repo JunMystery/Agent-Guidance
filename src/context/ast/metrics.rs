@@ -14,17 +14,6 @@ use super::metrics_heuristic::analyze_heuristic_functions;
 use super::metrics_walker::collect_tier1_functions;
 use super::types::AstLanguage;
 
-#[allow(dead_code)]
-pub const SOFT_FILE_LOC_LIMIT: usize = 300;
-#[allow(dead_code)]
-pub const MAX_FUNCTION_LOC: usize = 60;
-#[allow(dead_code)]
-pub const MAX_CYCLOMATIC: usize = 10;
-#[allow(dead_code)]
-pub const MAX_COGNITIVE: usize = 15;
-#[allow(dead_code)]
-pub const MAX_NESTING_DEPTH: usize = 4;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionMetrics {
     pub name: String,
@@ -37,11 +26,6 @@ pub struct FunctionMetrics {
 }
 
 impl FunctionMetrics {
-    #[allow(dead_code)]
-    pub fn is_flagged(&self) -> bool {
-        self.is_flagged_with(&QualityThresholds::default())
-    }
-
     pub fn is_flagged_with(&self, t: &QualityThresholds) -> bool {
         self.loc > t.max_fn_loc
             || self.cyclomatic > t.max_cyclomatic
@@ -166,13 +150,23 @@ pub fn is_test_file_path(rel_path: &str) -> bool {
         || (file_name.starts_with("test_") && file_name.ends_with(".py"))
 }
 
-#[allow(dead_code)]
-pub fn analyze_file_path(full_path: &Path, rel_path: &str) -> Option<FileQualityReport> {
-    if !full_path.exists() || !full_path.is_file() {
-        return None;
+pub fn analyze_file_content_for_project(
+    proj_path: &Path,
+    content: &str,
+    rel_path: &str,
+    db: Option<&CodeGraphDb>,
+    arch_pattern: &str,
+) -> FileQualityReport {
+    if crate::mcp::tools::gate_exemptions::is_exempt_from_loc_limit(rel_path)
+        || is_test_file_path(rel_path)
+    {
+        return FileQualityReport::default();
     }
-    let content = std::fs::read_to_string(full_path).ok()?;
-    Some(analyze_file_quality(&content, rel_path))
+    let lang = AstLanguage::from_path(rel_path);
+    let profile = resolve_project_quality_profile(proj_path, db);
+    let thresholds = resolve_file_thresholds(&profile, rel_path, lang);
+    let split_rec = infer_split_recommendation(proj_path, rel_path, db, arch_pattern);
+    analyze_file_quality_with_thresholds(content, rel_path, thresholds, Some(split_rec))
 }
 
 pub fn analyze_file_path_for_project(
@@ -191,19 +185,16 @@ pub fn analyze_file_path_for_project(
         return Some(FileQualityReport::default());
     }
     let content = std::fs::read_to_string(full_path).ok()?;
-    let lang = AstLanguage::from_path(rel_path);
-    let profile = resolve_project_quality_profile(proj_path, db);
-    let thresholds = resolve_file_thresholds(&profile, rel_path, lang);
-    let split_rec = infer_split_recommendation(proj_path, rel_path, db, arch_pattern);
-    Some(analyze_file_quality_with_thresholds(
+    Some(analyze_file_content_for_project(
+        proj_path,
         &content,
         rel_path,
-        thresholds,
-        Some(split_rec),
+        db,
+        arch_pattern,
     ))
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn analyze_file_quality(content: &str, rel_path: &str) -> FileQualityReport {
     analyze_file_quality_with_thresholds(content, rel_path, QualityThresholds::default(), None)
 }

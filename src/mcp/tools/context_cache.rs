@@ -127,20 +127,14 @@ impl AstResponseCache {
         }
     }
 
-    #[allow(dead_code)]
     pub fn clear(&mut self) {
         if let Ok(mut guard) = self.entries.lock() {
             guard.clear();
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.entries.lock().map(|g| g.len()).unwrap_or(0)
-    }
-
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.entries.lock().map(|g| g.is_empty()).unwrap_or(true)
     }
 }

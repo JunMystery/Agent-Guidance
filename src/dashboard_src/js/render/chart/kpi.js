@@ -1,6 +1,6 @@
 // KPI + legend blocks for Glass Stream chart.
 
-import { fmtTokens, fmtPct } from '../../format.js';
+import { fmtTokens } from '../../format.js';
 import { t } from '../../i18n/index.js';
 
 export function buildKpi(tot, hours = []) {

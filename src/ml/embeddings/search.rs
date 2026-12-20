@@ -245,47 +245,38 @@ mod tests {
     use crate::catalog::store::{SkillItem, SkillSource};
 
     #[test]
-    fn test_fast_path_keyword_search_returns_relevant_skills() {
+    fn test_fast_path_keyword_and_implicit_intent_matching() {
         let candidates = vec![
             SkillItem {
-                name: "rust-performance".to_string(),
-                relative_path: "rust-performance/SKILL.md".to_string(),
+                name: "rust-performance".into(),
+                relative_path: "rust-performance/SKILL.md".into(),
                 source: SkillSource::Embedded,
-                content: "High performance Rust profiling, memory allocation, and CPU optimization techniques.".to_string(),
+                content: "High performance Rust profiling, memory allocation, and CPU optimization techniques.".into(),
             },
             SkillItem {
-                name: "react-components".to_string(),
-                relative_path: "react-components/SKILL.md".to_string(),
+                name: "react-components".into(),
+                relative_path: "react-components/SKILL.md".into(),
                 source: SkillSource::Embedded,
-                content: "Building reusable React UI components and hooks.".to_string(),
+                content: "Building reusable React UI components and hooks.".into(),
+            },
+            SkillItem {
+                name: "sql-injection-prevention-cheat-sheet".into(),
+                relative_path: "sql-injection-prevention-cheat-sheet/SKILL.md".into(),
+                source: SkillSource::Embedded,
+                content: "# SQL Injection Prevention\n\nDefense in depth against SQL injection.\n\n## Primary Defenses\n- Use Parameterized Queries".into(),
+            },
+            SkillItem {
+                name: "docker-security".into(),
+                relative_path: "docker-security/SKILL.md".into(),
+                source: SkillSource::Embedded,
+                content: "# Docker Security\n\nContainer hardening guidelines.".into(),
             },
         ];
 
-        let results = hybrid_vector_search("optimize rust CPU", &candidates, 5);
-        assert!(!results.is_empty());
-        assert_eq!(results[0].1.name, "rust-performance");
-    }
+        let kw = hybrid_vector_search("optimize rust CPU", &candidates, 5);
+        assert!(!kw.is_empty() && kw[0].1.name == "rust-performance");
 
-    #[test]
-    fn test_implicit_intent_and_action_matching() {
-        let candidates = vec![
-            SkillItem {
-                name: "sql-injection-prevention-cheat-sheet".to_string(),
-                relative_path: "sql-injection-prevention-cheat-sheet/SKILL.md".to_string(),
-                source: SkillSource::Embedded,
-                content: "# SQL Injection Prevention\n\nDefense in depth against SQL injection.\n\n## Primary Defenses\n- Use Parameterized Queries".to_string(),
-            },
-            SkillItem {
-                name: "docker-security".to_string(),
-                relative_path: "docker-security/SKILL.md".to_string(),
-                source: SkillSource::Embedded,
-                content: "# Docker Security\n\nContainer hardening guidelines.".to_string(),
-            },
-        ];
-
-        // Prompt without naming "sql-injection-prevention-cheat-sheet"
-        let results = hybrid_vector_search("refactor database query execution", &candidates, 5);
-        assert!(!results.is_empty());
-        assert_eq!(results[0].1.name, "sql-injection-prevention-cheat-sheet");
+        let implicit = hybrid_vector_search("refactor database query execution", &candidates, 5);
+        assert!(!implicit.is_empty() && implicit[0].1.name == "sql-injection-prevention-cheat-sheet");
     }
 }

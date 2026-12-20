@@ -1,6 +1,50 @@
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, sync::atomic::{AtomicBool, AtomicU64, Ordering}, time::{SystemTime, UNIX_EPOCH}};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkflowStage {
+    Context,
+    Plan,
+    #[serde(rename = "Ask_Revise")]
+    AskRevise,
+    Build,
+    #[serde(rename = "Test_Recheck")]
+    TestRecheck,
+    Fix,
+    Proposal,
+}
+
+impl WorkflowStage {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "context" => Some(Self::Context),
+            "plan" => Some(Self::Plan),
+            "ask_revise" | "ask" | "revise" | "ask/revise" => Some(Self::AskRevise),
+            "build" => Some(Self::Build),
+            "test_recheck" | "test" | "recheck" | "test/recheck" => Some(Self::TestRecheck),
+            "fix" => Some(Self::Fix),
+            "proposal" | "document" | "review" | "proposal/review" => Some(Self::Proposal),
+            _ => None,
+        }
+    }
+
+    pub fn is_edit_stage(self) -> bool {
+        matches!(self, Self::Build | Self::Fix)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Context => "Context",
+            Self::Plan => "Plan",
+            Self::AskRevise => "Ask_Revise",
+            Self::Build => "Build",
+            Self::TestRecheck => "Test_Recheck",
+            Self::Fix => "Fix",
+            Self::Proposal => "Proposal",
+        }
+    }
+}
+
 pub const SESSION_STALE_TIMEOUT_SECS: u64 = 300;
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -54,6 +98,8 @@ pub struct ServerState {
     pub active_architecture_pattern: Option<String>,
     #[serde(default)]
     pub modified_files: Vec<String>,
+    #[serde(default)]
+    pub authorized_files: Vec<String>,
     #[serde(default)]
     pub dirty_files: Vec<String>,
     #[serde(default)]
@@ -119,6 +165,7 @@ impl Default for ServerState {
             edit_authorized: false,
             active_architecture_pattern: None,
             modified_files: Vec::new(),
+            authorized_files: Vec::new(),
             dirty_files: Vec::new(),
             deferred_authorized_paths: Vec::new(),
             is_fast_path: false,
@@ -229,7 +276,24 @@ impl ServerState {
         self.fast_path_files.clear();
     }
 
+    /// Records a relative file path authorized for editing (not yet confirmed modified).
+    pub fn record_authorized_file(&mut self, rel_path: &str) {
+        let clean = rel_path
+            .trim()
+            .trim_start_matches(['/', '\\'])
+            .replace('\\', "/");
+        if !clean.is_empty() {
+            if !self.authorized_files.contains(&clean) {
+                self.authorized_files.push(clean.clone());
+            }
+            if !self.dirty_files.contains(&clean) {
+                self.dirty_files.push(clean);
+            }
+        }
+    }
+
     /// Records a relative file path modified during this active session.
+    #[cfg(test)]
     pub fn record_modified_file(&mut self, rel_path: &str) {
         let clean = rel_path
             .trim()
@@ -269,6 +333,12 @@ impl ServerState {
         }
         dirty
     }
+    pub fn is_edit_allowed(&self) -> bool {
+        WorkflowStage::parse(&self.workflow_stage).is_some_and(WorkflowStage::is_edit_stage)
+            && self.plan_approved
+            && self.edit_authorized
+    }
+
     pub fn record_call(&mut self, orig_tokens: u64, opt_tokens: u64) {
         self.tool_calls += 1;
         self.tokens_original += orig_tokens;
@@ -330,17 +400,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_with_client_name_sanitizes_session_id() {
+    fn test_server_state_sanitization_init_and_fast_path_normalization() {
         let s = ServerState::with_client_name(Some("Claude Desktop (v1.2) / ../evil".to_string()));
         assert!(
             ServerState::is_valid_session_id(&s.session_id),
             "Sanitized session_id must be valid: {}",
             s.session_id
         );
-    }
 
-    #[test]
-    fn test_set_roots_from_initialize_safe_without_tokio_runtime() {
         let mut state = ServerState::new();
         let dir = std::env::temp_dir().join(format!(
             "ag_init_notokio_{}_{}",
@@ -353,11 +420,7 @@ mod tests {
         }));
         assert_eq!(state.workspace_roots.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn test_record_fast_path_file_normalizes_slashes() {
-        let mut state = ServerState::new();
         state.record_fast_path_file("src\\main.rs");
         state.record_fast_path_file("./src/main.rs");
         state.record_fast_path_file("/src/main.rs");

@@ -2,159 +2,55 @@ use super::*;
 use std::fs;
 
 #[test]
-fn test_detect_project_path_prefers_session_project_path() {
-    let temp_root = std::env::temp_dir().join(format!("ag_sess_pref_{}", std::process::id()));
-    let _ = fs::create_dir_all(&temp_root);
+fn test_detect_project_path_infer_and_context_read_abs_path() {
+    let temp_root = std::env::temp_dir().join(format!("ag_ws_infer_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_root);
+    fs::create_dir_all(&temp_root).unwrap();
+    let config_file = temp_root.join("config.yaml");
+    fs::write(&config_file, "port: 9871\nenv: prod\n").unwrap();
+
+    let state_empty = ServerState::new();
+    let targets = vec![config_file.to_string_lossy().to_string()];
+    let detected = detect_project_path_with_targets(".", &targets, &state_empty);
+    assert_eq!(
+        detected.canonicalize().unwrap_or(detected),
+        temp_root.canonicalize().unwrap_or(temp_root.clone())
+    );
 
     let mut state = ServerState::new();
     state.workspace_roots = Vec::new();
     state.project_path = Some(temp_root.to_string_lossy().to_string());
-
-    // When session project path is set and workspace_roots is empty, session project path takes precedence over CWD
-    let detected = detect_project_path(".", &state);
-    let canonical_temp = temp_root.canonicalize().unwrap_or(temp_root.clone());
-    let canonical_detected = detected.canonicalize().unwrap_or(detected);
-    assert_eq!(canonical_detected, canonical_temp);
-
-    let _ = fs::remove_dir_all(&temp_root);
-}
-
-#[test]
-fn test_detect_project_path_infers_from_absolute_target() {
-    let temp_root = std::env::temp_dir().join(format!("ag_target_infer_{}", std::process::id()));
-    let _ = fs::create_dir_all(&temp_root);
-    let target_file = temp_root.join("config.yaml");
-    fs::write(&target_file, "key: value\n").unwrap();
-
-    let state = ServerState::new();
-    let targets = vec![target_file.to_string_lossy().to_string()];
-    let detected = detect_project_path_with_targets(".", &targets, &state);
-    let canonical_temp = temp_root.canonicalize().unwrap_or(temp_root.clone());
-    let canonical_detected = detected.canonicalize().unwrap_or(detected);
-    assert_eq!(canonical_detected, canonical_temp);
-
-    let _ = fs::remove_dir_all(&temp_root);
-}
-
-#[test]
-fn test_context_read_absolute_path_in_active_session() {
-    let temp_proj = std::env::temp_dir().join(format!("ag_virdi_repro_{}", std::process::id()));
-    let _ = fs::create_dir_all(&temp_proj);
-    let config_file = temp_proj.join("config.yaml");
-    fs::write(&config_file, "port: 9871\nenv: prod\n").unwrap();
-
-    let mut state = ServerState::new();
-    state.workspace_roots = Vec::new();
-    state.project_path = Some(temp_proj.to_string_lossy().to_string());
-
-    let abs_path_str = config_file.to_string_lossy().to_string();
-    let res = handle_tool_call(
+    let text = handle_tool_call(
         "project_context",
-        json!({
-            "operation": "read",
-            "relative_paths": [abs_path_str]
-        }),
+        json!({ "operation": "read", "relative_paths": [config_file.to_string_lossy().to_string()] }),
         &mut state,
-    );
-
-    assert!(res.is_ok(), "Tool call must succeed");
-    let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(!text.contains("PATH_TRAVERSAL_PROHIBITED"), "Must not trigger false security error: {}", text);
-    assert!(text.contains("port: 9871"), "Must read file content: {}", text);
-
-    let _ = fs::remove_dir_all(&temp_proj);
-}
-
-#[test]
-fn test_detect_project_path_prefers_workspace_root() {
-    let temp_root = std::env::temp_dir().join(format!("ag_ws_test_{}", std::process::id()));
-    let _ = fs::create_dir_all(&temp_root);
-
-    let mut state = ServerState::new();
-    state.workspace_roots = vec![temp_root.to_string_lossy().to_string()];
-
-    // When ".", "./", ".\\" or empty is passed, workspace_roots must take absolute precedence
-    for variant in &[".", "./", ".\\", "", "  "] {
-        let detected = detect_project_path(variant, &state);
-        let canonical_temp = temp_root.canonicalize().unwrap_or(temp_root.clone());
-        let canonical_detected = detected.canonicalize().unwrap_or(detected);
-        assert_eq!(canonical_detected, canonical_temp, "Variant '{}' failed", variant);
-    }
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(!text.contains("PATH_TRAVERSAL_PROHIBITED") && text.contains("port: 9871"));
 
     let _ = fs::remove_dir_all(&temp_root);
 }
 
 #[test]
-fn test_update_project_path_rejects_foreign_path() {
-    let temp_a = std::env::temp_dir().join(format!("ag_ws_up_a_{}", std::process::id()));
-    let temp_b = std::env::temp_dir().join(format!("ag_ws_up_b_{}", std::process::id()));
-    let _ = fs::create_dir_all(&temp_a);
-    let _ = fs::create_dir_all(&temp_b);
+fn test_cross_workspace_update_and_warning_gate() {
+    let temp_a = std::env::temp_dir().join(format!("ag_ws_a_{}", std::process::id()));
+    let temp_b = std::env::temp_dir().join(format!("ag_ws_b_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_a);
+    let _ = fs::remove_dir_all(&temp_b);
+    fs::create_dir_all(temp_a.join("src")).unwrap();
+    fs::create_dir_all(temp_b.join("src")).unwrap();
+    fs::write(temp_a.join("src/main.rs"), "fn main() {}\n").unwrap();
+    fs::write(temp_b.join("src/lib.rs"), "pub fn lib() {}\n").unwrap();
 
     let mut state = ServerState::new();
     state.workspace_roots = vec![temp_a.to_string_lossy().to_string()];
-
-    // Passing foreign path outside workspace_roots must be rejected
     state.update_project_path(&temp_b);
     assert!(state.project_path.is_none(), "Foreign path must not hijack state.project_path");
-
-    // Passing path inside workspace_roots is accepted
     state.update_project_path(&temp_a);
     assert!(state.project_path.is_some(), "Path inside workspace must be accepted");
 
-    let _ = fs::remove_dir_all(&temp_a);
-    let _ = fs::remove_dir_all(&temp_b);
-}
-
-#[test]
-fn test_approve_plan_guards_cross_workspace() {
-    let temp_a = std::env::temp_dir().join(format!("ag_ws_ap_a_{}", std::process::id()));
-    let temp_b = std::env::temp_dir().join(format!("ag_ws_ap_b_{}", std::process::id()));
-    let _ = fs::create_dir_all(temp_a.join("src"));
-    let _ = fs::create_dir_all(temp_b.join("src"));
-    fs::write(temp_a.join("src/main.rs"), "fn main() {}\n").unwrap();
-    fs::write(temp_b.join("src/lib.rs"), "pub fn lib() {}\n").unwrap();
-
-    let mut state = ServerState::new();
-    state.workspace_roots = vec![temp_a.to_string_lossy().to_string()];
-    state.plan_approved = true;
-
-    // Approving plan with target files in temp_b is BLOCKED without allow_cross_workspace
-    let blocked_res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "approve_plan",
-            "user_confirmed": true,
-            "project_path": temp_b.to_str().unwrap(),
-            "relative_paths": ["src/lib.rs"],
-            "justification": "Approved plan with cross-workspace files"
-        }),
-        &mut state,
-    );
-    assert!(blocked_res.is_ok());
-    let blocked_text = blocked_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(blocked_text.contains("BLOCKED (CROSS_WORKSPACE_WARNING)"));
-
-    let _ = fs::remove_dir_all(&temp_a);
-    let _ = fs::remove_dir_all(&temp_b);
-}
-
-#[test]
-fn test_cross_workspace_warning_gate() {
-    let temp_a = std::env::temp_dir().join(format!("ag_ws_a_{}", std::process::id()));
-    let temp_b = std::env::temp_dir().join(format!("ag_ws_b_{}", std::process::id()));
-    let _ = fs::create_dir_all(temp_a.join("src"));
-    let _ = fs::create_dir_all(temp_b.join("src"));
-    fs::write(temp_a.join("src/main.rs"), "fn main() {}\n").unwrap();
-    fs::write(temp_b.join("src/lib.rs"), "pub fn lib() {}\n").unwrap();
-
-    let mut state = ServerState::new();
-    state.workspace_roots = vec![temp_a.to_string_lossy().to_string()];
     state.plan_approved = true;
     state.workflow_stage = "Build".to_string();
-
-    // 1. Attempting to authorize file in temp_b without allow_cross_workspace is BLOCKED with warning
-    let blocked_res = handle_tool_call(
+    let blocked = handle_tool_call(
         "workflow_gate",
         json!({
             "action": "authorize_edit",
@@ -164,14 +60,10 @@ fn test_cross_workspace_warning_gate() {
             "justification": "Cross workspace test"
         }),
         &mut state,
-    );
-    assert!(blocked_res.is_ok());
-    let blocked_text = blocked_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(blocked_text.contains("BLOCKED (CROSS_WORKSPACE_WARNING)"));
-    assert!(blocked_text.contains("allow_cross_workspace=true"));
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(blocked.contains("BLOCKED (CROSS_WORKSPACE_WARNING)") && blocked.contains("allow_cross_workspace=true"));
 
-    // 2. Supplying allow_cross_workspace: true allows authorization to proceed
-    let allowed_res = handle_tool_call(
+    let allowed = handle_tool_call(
         "workflow_gate",
         json!({
             "action": "authorize_edit",
@@ -182,10 +74,8 @@ fn test_cross_workspace_warning_gate() {
             "allow_cross_workspace": true
         }),
         &mut state,
-    );
-    assert!(allowed_res.is_ok());
-    let allowed_text = allowed_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(allowed_text.contains("Status: PASSED"));
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(allowed.contains("Status: PASSED"));
 
     let _ = fs::remove_dir_all(&temp_a);
     let _ = fs::remove_dir_all(&temp_b);

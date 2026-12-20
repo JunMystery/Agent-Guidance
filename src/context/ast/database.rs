@@ -185,78 +185,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_sql_tables_and_references() {
-        let sql = r#"
-CREATE TABLE users (
-    id INTEGER PRIMARY KEY,
-    username TEXT NOT NULL
-);
-
-CREATE TABLE posts (
-    id INTEGER PRIMARY KEY,
-    user_id INTEGER REFERENCES users(id),
-    title TEXT NOT NULL
-);
-"#;
+    fn test_sql_prisma_and_graphql_extraction() {
+        let sql = "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL);\n\
+                   CREATE TABLE posts (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), title TEXT NOT NULL);\n\
+                   CREATE TABLE reviews (id INT);\nCREATE TABLE trigger_logs (id INT);\nCREATE VIEW active_tables AS SELECT 1;\n";
         let syms = extract_symbols(sql, AstLanguage::Sql);
-        assert!(syms.iter().any(|s| s.name == "users" && s.kind == "table"));
-        assert!(syms.iter().any(|s| s.name == "posts" && s.kind == "table"));
+        for (name, kind) in [("users", "table"), ("posts", "table"), ("reviews", "table"), ("trigger_logs", "table"), ("active_tables", "view")] {
+            assert!(syms.iter().any(|s| s.name == name && s.kind == kind), "missing SQL {kind} {name}");
+        }
+        assert!(extract_calls(sql, AstLanguage::Sql).iter().any(|c| c.callee_name == "users"));
 
-        let calls = extract_calls(sql, AstLanguage::Sql);
-        assert!(calls.iter().any(|c| c.callee_name == "users"));
-    }
-
-    #[test]
-    fn test_sql_table_name_containing_kind_keyword_keeps_table_kind() {
-        let sql = "CREATE TABLE reviews (id INT);\nCREATE TABLE trigger_logs (id INT);\nCREATE VIEW active_tables AS SELECT 1;\n";
-        let syms = extract_symbols(sql, AstLanguage::Sql);
-        assert!(syms.iter().any(|s| s.name == "reviews" && s.kind == "table"));
-        assert!(syms.iter().any(|s| s.name == "trigger_logs" && s.kind == "table"));
-        assert!(syms.iter().any(|s| s.name == "active_tables" && s.kind == "view"));
-    }
-
-    #[test]
-    fn test_prisma_and_graphql_extraction() {
-        let prisma = r#"
-datasource db {
-  provider = "postgresql"
-}
-
-model User {
-  id    Int     @id @default(autoincrement())
-  posts Post[]
-}
-
-model Post {
-  id       Int  @id
-  authorId Int
-  author   User @relation(fields: [authorId], references: [id])
-}
-"#;
+        let prisma = "datasource db { provider = \"postgresql\" }\nmodel User {\n  id Int @id @default(autoincrement())\n  posts Post[]\n}\nmodel Post {\n  id Int @id\n  authorId Int\n  author User @relation(fields: [authorId], references: [id])\n}\n";
         let p_syms = extract_symbols(prisma, AstLanguage::Prisma);
-        assert!(p_syms.iter().any(|s| s.name == "User" && s.kind == "model"));
-        assert!(p_syms.iter().any(|s| s.name == "Post" && s.kind == "model"));
-
+        assert!(p_syms.iter().any(|s| s.name == "User" && s.kind == "model") && p_syms.iter().any(|s| s.name == "Post" && s.kind == "model"));
         let p_calls = extract_calls(prisma, AstLanguage::Prisma);
-        assert!(p_calls.iter().any(|c| c.callee_name == "Post"));
-        assert!(p_calls.iter().any(|c| c.callee_name == "User"));
+        assert!(p_calls.iter().any(|c| c.callee_name == "Post") && p_calls.iter().any(|c| c.callee_name == "User"));
 
-        let gql = r#"
-type User {
-  id: ID!
-  posts: [Post!]!
-}
-
-type Post {
-  id: ID!
-  title: String!
-}
-"#;
+        let gql = "type User { id: ID!\n  posts: [Post!]!\n}\ntype Post { id: ID!\n  title: String!\n}\n";
         let g_syms = extract_symbols(gql, AstLanguage::Graphql);
-        assert!(g_syms.iter().any(|s| s.name == "User" && s.kind == "type"));
-        assert!(g_syms.iter().any(|s| s.name == "Post" && s.kind == "type"));
-
-        let g_calls = extract_calls(gql, AstLanguage::Graphql);
-        assert!(g_calls.iter().any(|c| c.callee_name == "Post"));
+        assert!(g_syms.iter().any(|s| s.name == "User" && s.kind == "type") && g_syms.iter().any(|s| s.name == "Post" && s.kind == "type"));
+        assert!(extract_calls(gql, AstLanguage::Graphql).iter().any(|c| c.callee_name == "Post"));
     }
 }

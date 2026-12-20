@@ -66,6 +66,10 @@ async fn main() -> Result<()> {
         println!("  --stats, --status   Display client mode, system telemetry, and remote skill stats");
         println!("  --prune-missing     Prune deleted/moved projects from usage tracking registry");
         println!("  --cleanup           Auto-clean expired logs, prune dead projects, and vacuum DB");
+        println!("  --check             Run project-adaptive AST quality & test-safety CI guard (--strict)");
+        println!("  --benchmark         Measure FTS5 search latency and SQLite fragmentation");
+        println!("  --sync-rules        Check or sync GEMINI.md and CLAUDE.md from canonical AGENTS.md (--check)");
+        println!("  --delete-skill <N..> Delete skill(s) and compact semantic vector bundle");
         println!("  --retention-days <N> Retention window in days for detail logs (default: 7)");
         println!("  --reindex           Reindex code graph and update GraphRAG communities for project");
         println!("  --reindex-skills    Precompute and build rich semantic vector index for all skills");
@@ -84,6 +88,7 @@ async fn main() -> Result<()> {
     }
 
     if cli::handle_cli_commands(&args)? {
+        crate::mcp::db::logger::flush_usage_logs();
         return Ok(());
     }
 
@@ -96,23 +101,9 @@ async fn main() -> Result<()> {
         }
     }
 
-    let dashboard_port: u16 = args
-        .iter()
-        .position(|a| a == "--dashboard-port" || a == "--port")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|s| s.parse::<u16>().ok())
-        .or_else(|| {
-            std::env::var("AGENT_GUIDANCE_DASHBOARD_PORT")
-                .ok()
-                .and_then(|s| s.parse::<u16>().ok())
-        })
-        .unwrap_or(dashboard::DEFAULT_DASHBOARD_PORT);
+    let dashboard_port = cli::dashboard_port_flag(&args)?;
 
-    let proj_arg = args
-        .iter()
-        .position(|a| a == "--project" || a == "-p")
-        .and_then(|i| args.get(i + 1))
-        .cloned();
+    let proj_arg = cli::flag_value(&args, &["--project", "-p"])?;
 
     if args.contains(&"--dashboard".to_string()) {
         dashboard::run_dashboard_server(dashboard_port, proj_arg)?;
@@ -186,13 +177,11 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    if args.contains(&"--reindex-skills".to_string())
-        || args.contains(&"--generate-passage-cache".to_string())
-    {
-        tracing_subscriber::fmt()
-            .with_env_filter("info".parse::<tracing_subscriber::EnvFilter>().unwrap())
+    if args.contains(&"--reindex-skills".to_string()) {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(EnvFilter::new("info"))
             .with_writer(std::io::stderr)
-            .init();
+            .try_init();
         let start = std::time::Instant::now();
         println!("============================================================");
         println!("  Agent Guidance — Semantic Skill Indexer & RAG DB Builder  ");
@@ -225,10 +214,10 @@ async fn main() -> Result<()> {
     }
 
     // Initialize logging to stderr (never stdout to avoid corrupting MCP JSON-RPC protocol)
-    tracing_subscriber::fmt()
+    let _ = tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env().add_directive("info".parse()?))
         .with_writer(std::io::stderr)
-        .init();
+        .try_init();
 
     let is_mcp_server_mode = args.len() == 1
         || args.contains(&"--daemon".to_string())

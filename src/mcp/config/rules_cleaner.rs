@@ -105,29 +105,26 @@ mod tests {
     use super::strip_tagged_section;
 
     #[test]
-    fn test_strip_tagged_section_ignores_reversed_end_tag() {
-        let content = "before\n<!-- END -->\nmiddle\n<!-- START -->\nkeep";
-        assert_eq!(
-            strip_tagged_section(content, "<!-- START -->", "<!-- END -->"),
-            content
-        );
-    }
-
-    #[test]
-    fn test_strip_tagged_section_removes_matched_block() {
-        let content = "header\n<!-- START -->\nremove me\n<!-- END -->\nfooter";
-        assert_eq!(
-            strip_tagged_section(content, "<!-- START -->", "<!-- END -->"),
-            "header\nfooter"
-        );
-    }
-
-    #[test]
-    fn test_strip_tagged_section_removes_all_blocks() {
-        let content = "a\n<!-- START -->\nfirst\n<!-- END -->\nb\n<!-- START -->\nsecond\n<!-- END -->\nc";
-        assert_eq!(
-            strip_tagged_section(content, "<!-- START -->", "<!-- END -->"),
-            "a\nb\nc"
-        );
+    fn test_strip_tagged_section_cases() {
+        for (content, expected) in [
+            (
+                "before\n<!-- END -->\nmiddle\n<!-- START -->\nkeep",
+                "before\n<!-- END -->\nmiddle\n<!-- START -->\nkeep",
+            ),
+            (
+                "header\n<!-- START -->\nremove me\n<!-- END -->\nfooter",
+                "header\nfooter",
+            ),
+            (
+                "a\n<!-- START -->\nfirst\n<!-- END -->\nb\n<!-- START -->\nsecond\n<!-- END -->\nc",
+                "a\nb\nc",
+            ),
+        ] {
+            assert_eq!(
+                strip_tagged_section(content, "<!-- START -->", "<!-- END -->"),
+                expected,
+                "content={content:?}"
+            );
+        }
     }
 }

@@ -1,6 +1,5 @@
 // SVG string builders for Glass Stream Wave & Heatmap Ribbon chart.
 
-import { fmtTokens, fmtPct } from '../../format.js';
 import { escapeHtml } from '../../dom.js';
 import { slotCenter, CHART_W, PAD } from './scale.js';
 import { buildSplinePath, buildSplineAreaPath } from './spline.js';
@@ -93,7 +92,7 @@ export function buildHeatRibbon(hours, box) {
   return '<g class="chart-heat-ribbon">' + mainBar + notches + '</g>';
 }
 
-export function formatHour(h, i) {
+function formatHour(h, i) {
   const ts = typeof h?.timestamp === 'number' ? h.timestamp : (typeof h?.hour === 'number' ? h.hour : null);
   if (ts !== null) {
     const d = new Date(ts * 1000);

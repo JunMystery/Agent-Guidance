@@ -21,30 +21,34 @@ pub fn commit_batch(conn: &Connection) {
     let _ = conn.execute_batch("COMMIT;");
 }
 
-fn escape_like(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '\\' | '%' | '_' => {
-                out.push('\\');
-                out.push(ch);
+pub fn clear_file_edges(conn: &Connection, rel_path: &str) {
+    // Half-open BINARY range `[rel_path::, rel_path:;)` (`;` == `:` + 1 in ASCII) uses
+    // standard SQLite B-tree indexes (unlike case-insensitive LIKE).
+    // Note: assumes file names do not contain `::` (forbidden on Windows; on POSIX a file
+    // literally named `a` could collide with `a::b.rs` — guard below warns on `:` paths).
+    if rel_path.contains("::") {
+        tracing::warn!(file = %rel_path, "path contains '::'; prefix-range edge delete may collide with sibling files");
+    }
+    let lower = format!("{}::", rel_path);
+    let upper = format!("{}:;", rel_path);
+    let statements = [
+        ("symbol_edges.source_id", "DELETE FROM symbol_edges WHERE source_id >= ?1 AND source_id < ?2"),
+        ("symbol_edges.target_id", "DELETE FROM symbol_edges WHERE target_id >= ?1 AND target_id < ?2"),
+        ("data_flow_edges.caller_symbol_id", "DELETE FROM data_flow_edges WHERE caller_symbol_id >= ?1 AND caller_symbol_id < ?2"),
+        ("data_flow_edges.callee_symbol_id", "DELETE FROM data_flow_edges WHERE callee_symbol_id >= ?1 AND callee_symbol_id < ?2"),
+    ];
+    for (label, sql) in statements {
+        match conn.prepare_cached(sql) {
+            Ok(mut stmt) => {
+                if let Err(e) = stmt.execute(rusqlite::params![lower, upper]) {
+                    tracing::warn!(file = %rel_path, target = label, error = %e, "failed to clear file edges");
+                }
             }
-            _ => out.push(ch),
+            Err(e) => {
+                tracing::warn!(file = %rel_path, target = label, error = %e, "failed to prepare clear_file_edges");
+            }
         }
     }
-    out
-}
-
-pub fn clear_file_edges(conn: &Connection, rel_path: &str) {
-    let prefix = format!("{}::%", escape_like(rel_path));
-    let _ = conn.execute(
-        "DELETE FROM symbol_edges WHERE source_id LIKE ?1 ESCAPE '\\' OR target_id LIKE ?1 ESCAPE '\\'",
-        rusqlite::params![prefix],
-    );
-    let _ = conn.execute(
-        "DELETE FROM data_flow_edges WHERE caller_symbol_id LIKE ?1 ESCAPE '\\' OR callee_symbol_id LIKE ?1 ESCAPE '\\'",
-        rusqlite::params![prefix],
-    );
 }
 
 pub fn persist_file_symbols(
@@ -123,49 +127,45 @@ mod tests {
     }
 
     #[test]
-    fn test_clear_file_edges_escapes_like_wildcards() {
+    fn test_clear_file_edges_like_wildcards_unicode_and_backslashes() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE symbol_edges (source_id TEXT, target_id TEXT);
              CREATE TABLE data_flow_edges (caller_symbol_id TEXT, callee_symbol_id TEXT);",
-        )
-        .unwrap();
+        ).unwrap();
 
-        conn.execute(
-            "INSERT INTO symbol_edges VALUES ('src/a_b.rs::fn::f1', 'src/c.rs::fn::f3');",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO symbol_edges VALUES ('src/axb.rs::fn::f2', 'src/c.rs::fn::f3');",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO data_flow_edges VALUES ('src/a_b.rs::fn::f1', 'src/c.rs::fn::f3');",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO data_flow_edges VALUES ('src/axb.rs::fn::f2', 'src/c.rs::fn::f3');",
-            [],
-        )
-        .unwrap();
+        let rows = [
+            "src/a_b.rs::fn::f1",
+            "src/axb.rs::fn::f2",
+            "src/a.rs::fn::main",
+            "src/a.rs.bak::fn::backup",
+            "src/módulo_日本語.rs::fn::greet",
+            "src/módulo_日本語.rs.old::fn::old",
+            "src\\win_path.rs::fn::win",
+            "src\\win_path_2.rs::fn::win2",
+        ];
+        for id in rows {
+            conn.execute("INSERT INTO symbol_edges VALUES (?1, 'ext::fn::sink');", rusqlite::params![id]).unwrap();
+            conn.execute("INSERT INTO data_flow_edges VALUES (?1, 'ext::fn::sink');", rusqlite::params![id]).unwrap();
+        }
 
         clear_file_edges(&conn, "src/a_b.rs");
+        clear_file_edges(&conn, "src/a.rs");
+        clear_file_edges(&conn, "src/módulo_日本語.rs");
+        clear_file_edges(&conn, "src\\win_path.rs");
 
-        let sym_remaining: i64 = conn
-            .query_row("SELECT COUNT(*) FROM symbol_edges;", [], |r| r.get(0))
-            .unwrap();
-        let df_remaining: i64 = conn
-            .query_row("SELECT COUNT(*) FROM data_flow_edges;", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(sym_remaining, 1);
-        assert_eq!(df_remaining, 1);
-
-        let kept_source: String = conn
-            .query_row("SELECT source_id FROM symbol_edges;", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(kept_source, "src/axb.rs::fn::f2");
+        let mut stmt = conn.prepare("SELECT source_id FROM symbol_edges ORDER BY source_id").unwrap();
+        let kept: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(
+            kept,
+            vec![
+                "src/a.rs.bak::fn::backup",
+                "src/axb.rs::fn::f2",
+                "src/módulo_日本語.rs.old::fn::old",
+                "src\\win_path_2.rs::fn::win2",
+            ]
+        );
+        let df_kept: i64 = conn.query_row("SELECT COUNT(*) FROM data_flow_edges", [], |r| r.get(0)).unwrap();
+        assert_eq!(df_kept, 4);
     }
 }

@@ -148,38 +148,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_extract_import_paths() {
+    fn test_extract_and_resolve_polyglot_and_parent_import_paths() {
         assert_eq!(extract_import_path("from .models import User"), Some(".models".to_string()));
         assert_eq!(extract_import_path("#include <vector>"), Some("vector".to_string()));
         assert_eq!(extract_import_path("import \"./styles.css\";"), Some("./styles.css".to_string()));
         assert_eq!(extract_import_path("import com.example.Service;"), Some("com/example/Service".to_string()));
         assert_eq!(extract_import_path("use crate::catalog::store;"), Some("src/catalog/store".to_string()));
-    }
 
-    #[test]
-    fn test_resolve_relative_polyglot_paths() {
-        let mut modules = HashMap::new();
-        modules.insert("src/utils.py".to_string(), "m1".to_string());
-        modules.insert("app/src/main/java/com/example/Service.kt".to_string(), "m2".to_string());
+        let mut py_kt = HashMap::new();
+        py_kt.insert("src/utils.py".to_string(), "m1".to_string());
+        py_kt.insert("app/src/main/java/com/example/Service.kt".to_string(), "m2".to_string());
+        assert_eq!(resolve_relative_import_path("src/main.py", ".utils", &py_kt), Some("src/utils.py".to_string()));
+        assert_eq!(resolve_relative_import_path("app/Main.kt", "Service", &py_kt), Some("app/src/main/java/com/example/Service.kt".to_string()));
 
-        let res_py = resolve_relative_import_path("src/main.py", ".utils", &modules);
-        assert_eq!(res_py, Some("src/utils.py".to_string()));
-
-        let res_kt = resolve_relative_import_path("app/Main.kt", "Service", &modules);
-        assert_eq!(res_kt, Some("app/src/main/java/com/example/Service.kt".to_string()));
-    }
-
-    #[test]
-    fn test_resolve_parent_relative_import_path() {
-        let mut modules = HashMap::new();
-        modules.insert("src/utils.ts".to_string(), "m1".to_string());
-        modules.insert("src/common/helper.rs".to_string(), "m2".to_string());
-
-        let res_parent = resolve_relative_import_path("src/features/auth.ts", "../utils", &modules);
-        assert_eq!(res_parent, Some("src/utils.ts".to_string()));
-
-        let res_grandparent =
-            resolve_relative_import_path("src/a/b/mod.rs", "../../common/helper", &modules);
-        assert_eq!(res_grandparent, Some("src/common/helper.rs".to_string()));
+        let mut parent_mods = HashMap::new();
+        parent_mods.insert("src/utils.ts".to_string(), "m3".to_string());
+        parent_mods.insert("src/common/helper.rs".to_string(), "m4".to_string());
+        assert_eq!(resolve_relative_import_path("src/features/auth.ts", "../utils", &parent_mods), Some("src/utils.ts".to_string()));
+        assert_eq!(resolve_relative_import_path("src/a/b/mod.rs", "../../common/helper", &parent_mods), Some("src/common/helper.rs".to_string()));
     }
 }

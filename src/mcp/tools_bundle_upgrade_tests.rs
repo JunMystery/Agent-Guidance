@@ -66,104 +66,50 @@ mod tests {
     }
 
     #[test]
-    fn test_subgraph_bundle_path_spec_syntax() {
-        let (guard, _db) = create_mock_project();
-        let mut state = ServerState::new();
-
-        let res = handle_subgraph_bundle(
-            &json!({}),
-            &guard.dir,
-            "src/service.rs#process_data",
-            &mut state,
-        );
-
-        assert!(res.contains("Multi-File Subgraph Bundle: `process_data`"));
-        assert!(res.contains("src/service.rs:L1-L3"));
-    }
-
-    #[test]
-    fn test_subgraph_bundle_authorize_target_only() {
+    fn test_subgraph_bundle_path_spec_and_authorize_modes() {
         let (guard, _db) = create_mock_project();
         let mut state = ServerState::new();
         state.workspace_roots = vec![guard.dir.to_string_lossy().to_string()];
+
+        // Path#symbol syntax
+        let res_spec = handle_subgraph_bundle(&json!({}), &guard.dir, "src/service.rs#process_data", &mut state);
+        assert!(res_spec.contains("Multi-File Subgraph Bundle: `process_data`"));
+        assert!(res_spec.contains("src/service.rs:L1-L3"));
+
+        // Build: authorize target only
         state.workflow_stage = "Build".to_string();
         state.plan_approved = true;
-
-        let res = handle_subgraph_bundle(
-            &json!({"authorize": true}),
-            &guard.dir,
-            "process_data",
-            &mut state,
-        );
-
-        assert!(res.contains("Direct Edit Authorization Report"));
-        let auth_report = res.split("## Direct Edit Authorization Report").nth(1).unwrap();
+        let res_one = handle_subgraph_bundle(&json!({"authorize": true}), &guard.dir, "process_data", &mut state);
+        let auth_report = res_one.split("## Direct Edit Authorization Report").nth(1).unwrap();
         assert!(auth_report.contains("src/service.rs"));
-        assert!(!auth_report.contains("src/handler.rs"));
-        assert!(!auth_report.contains("src/repo.rs"));
+        assert!(!auth_report.contains("src/handler.rs") && !auth_report.contains("src/repo.rs"));
+
+        // Build: authorize all
+        let res_all = handle_subgraph_bundle(&json!({"authorize": true, "authorize_all": true}), &guard.dir, "process_data", &mut state);
+        assert!(res_all.contains("Direct Edit Authorization Report"));
+        assert!(res_all.contains("src/service.rs") && res_all.contains("src/handler.rs") && res_all.contains("src/repo.rs"));
     }
 
     #[test]
-    fn test_subgraph_bundle_authorize_all() {
-        let (guard, _db) = create_mock_project();
-        let mut state = ServerState::new();
-        state.workspace_roots = vec![guard.dir.to_string_lossy().to_string()];
-        state.workflow_stage = "Build".to_string();
-        state.plan_approved = true;
-
-        let res = handle_subgraph_bundle(
-            &json!({"authorize": true, "authorize_all": true}),
-            &guard.dir,
-            "process_data",
-            &mut state,
-        );
-
-        assert!(res.contains("Direct Edit Authorization Report"));
-        assert!(res.contains("src/service.rs"));
-        assert!(res.contains("src/handler.rs"));
-        assert!(res.contains("src/repo.rs"));
-    }
-
-    #[test]
-    fn test_subgraph_bundle_deferred_pre_authorization_in_plan_stage() {
+    fn test_subgraph_bundle_plan_deferred_and_fast_path_boundary() {
         let (guard, _db) = create_mock_project();
         let mut state = ServerState::new();
         state.workspace_roots = vec![guard.dir.to_string_lossy().to_string()];
         state.workflow_stage = "Plan".to_string();
         state.plan_approved = false;
 
-        let res = handle_subgraph_bundle(
-            &json!({"authorize": true, "authorize_all": true}),
-            &guard.dir,
-            "process_data",
-            &mut state,
-        );
-
-        assert!(res.contains("Deferred Pre-Authorization Queued"));
+        let res_plan = handle_subgraph_bundle(&json!({"authorize": true, "authorize_all": true}), &guard.dir, "process_data", &mut state);
+        assert!(res_plan.contains("Deferred Pre-Authorization Queued"));
         assert_eq!(state.deferred_authorized_paths.len(), 3);
-        assert!(state.deferred_authorized_paths.contains(&"src/service.rs".to_string()));
-        assert!(state.deferred_authorized_paths.contains(&"src/handler.rs".to_string()));
-        assert!(state.deferred_authorized_paths.contains(&"src/repo.rs".to_string()));
-    }
+        for p in ["src/service.rs", "src/handler.rs", "src/repo.rs"] {
+            assert!(state.deferred_authorized_paths.contains(&p.to_string()));
+        }
 
-    #[test]
-    fn test_subgraph_bundle_authorize_enforces_fast_path_boundary() {
-        let (guard, _db) = create_mock_project();
-        let mut state = ServerState::new();
-        state.workspace_roots = vec![guard.dir.to_string_lossy().to_string()];
         state.workflow_stage = "Build".to_string();
         state.plan_approved = true;
         state.is_fast_path = true;
-
-        let res = handle_subgraph_bundle(
-            &json!({"authorize": true, "authorize_all": true}),
-            &guard.dir,
-            "process_data",
-            &mut state,
-        );
-        assert!(res.contains("FAST_PATH_BOUNDARY_EXCEEDED"));
-        assert!(!state.is_fast_path);
-        assert!(!state.plan_approved);
-        assert_eq!(state.workflow_stage, "Plan");
+        let res_fp = handle_subgraph_bundle(&json!({"authorize": true, "authorize_all": true}), &guard.dir, "process_data", &mut state);
+        assert!(res_fp.contains("FAST_PATH_BOUNDARY_EXCEEDED"));
+        assert!(!state.is_fast_path && !state.plan_approved && state.workflow_stage == "Plan");
     }
 }

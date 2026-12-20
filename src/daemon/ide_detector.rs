@@ -77,15 +77,6 @@ pub fn is_active_ide_process(proc: &Process) -> bool {
     true
 }
 
-#[cfg(test)]
-pub fn count_running_ide_processes(sys: &mut System) -> usize {
-    sys.refresh_processes_specifics(ProcessRefreshKind::new().with_cmd(UpdateKind::OnlyIfNotSet));
-    sys.processes()
-        .values()
-        .filter(|p| is_active_ide_process(p))
-        .count()
-}
-
 /// Returns true if at least one recognized IDE is currently running.
 pub fn has_running_ide_processes(sys: &mut System) -> bool {
     sys.refresh_processes_specifics(ProcessRefreshKind::new().with_cmd(UpdateKind::OnlyIfNotSet));
@@ -122,17 +113,5 @@ mod tests {
         assert!(!is_ide_process_name("node.exe"));
         assert!(!is_ide_process_name("cargo.exe"));
         assert!(!is_ide_process_name("explorer.exe"));
-    }
-
-    #[test]
-    fn test_system_new_vs_new_all() {
-        let mut sys1 = System::new();
-        let count1 = count_running_ide_processes(&mut sys1);
-
-        let mut sys2 = System::new_all();
-        let count2 = count_running_ide_processes(&mut sys2);
-
-        eprintln!("System::new() count: {}, System::new_all() count: {}", count1, count2);
-        assert_eq!(count1, count2);
     }
 }

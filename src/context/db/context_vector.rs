@@ -6,14 +6,13 @@ use std::sync::Arc;
 use super::vectors::{
     bytes_to_f32_vec, push_bounded, scan_top_k_rowids, FlatVectorTable, MinScoredId,
 };
-use super::CodeGraphDb;
+use super::{CodeGraphDb, PHASE2_BIND_CHUNK_SIZE};
 
-const PHASE2_BIND_CHUNK_SIZE: usize = 500;
 const CONTEXT_VECTOR_MIN_SCORE: f32 = 0.05;
 
 impl CodeGraphDb {
     /// Fetches the top-K context vectors (from symbols and chunks) closest to the query vector.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn fetch_top_context_vectors(&self, query_vector: &[f32], top_k: usize) -> Result<Vec<Vec<f32>>> {
         self.fetch_top_context_vectors_for_model(query_vector, top_k, None)
     }
@@ -137,7 +136,7 @@ impl CodeGraphDb {
                 "SELECT rowid, vector FROM {} WHERE rowid IN ({})",
                 table_name, placeholders
             );
-            let mut stmt = self.conn.prepare(&sql)?;
+            let mut stmt = self.conn.prepare_cached(&sql)?;
             let rows = stmt.query_map(params_from_iter(chunk.iter()), |row| {
                 let rowid: i64 = row.get(0)?;
                 let blob: Vec<u8> = row.get(1)?;
@@ -171,85 +170,40 @@ mod tests {
     }
 
     #[test]
-    fn test_fetch_top_context_vectors_empty_db() {
-        let dir = unique_temp_dir("empty");
-        let _ = std::fs::create_dir_all(&dir);
-        let db_file = dir.join("test.db");
-        let db = CodeGraphDb::open(&db_file).unwrap();
-
-        let qv = vec![1.0, 0.0, 0.0];
-        let res = db.fetch_top_context_vectors(&qv, 5).unwrap();
-        assert!(res.is_empty());
-        drop(db);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_fetch_top_context_vectors_populated() {
-        let dir = unique_temp_dir("pop");
-        let _ = std::fs::create_dir_all(&dir);
-        let db_file = dir.join("test.db");
-        let db = CodeGraphDb::open(&db_file).unwrap();
-        db.conn.execute("PRAGMA foreign_keys = OFF", []).unwrap();
-
-        let v1 = vec![1.0, 0.0, 0.0];
-        let v2 = vec![0.0, 1.0, 0.0];
-        db.store_symbol_vector("sym_1", &v1, "model-1").unwrap();
-        db.store_chunk_vector(101, &v2, "model-1").unwrap();
-
-        let qv = vec![0.9, 0.1, 0.0];
-        let res = db.fetch_top_context_vectors(&qv, 2).unwrap();
-        assert_eq!(res.len(), 2);
-        assert_eq!(res[0], v1);
-        drop(db);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_fetch_top_context_vectors_bounded_top_k_and_cache_invalidation() {
-        let dir = unique_temp_dir("bounded_inval");
+    fn test_fetch_top_context_vectors_empty_populated_bounded_and_invalidation() {
+        let dir = unique_temp_dir("ctx_vec_all");
         let _ = std::fs::create_dir_all(&dir);
         let db = CodeGraphDb::open(&dir.join("test.db")).unwrap();
+
+        let qv = vec![1.0, 0.0, 0.0];
+        assert!(db.fetch_top_context_vectors(&qv, 5).unwrap().is_empty());
 
         db.upsert_file("src/a.rs", "ha", 10, 1).unwrap();
         for i in 0..5 {
             let sid = format!("src/a.rs::fn::s{}::L{}", i, i + 1);
-            db.insert_symbol(&sid, &format!("s{}", i), "function", "src/a.rs", None, i + 1, i + 2, None)
-                .unwrap();
+            db.insert_symbol(&sid, &format!("s{}", i), "function", "src/a.rs", None, i + 1, i + 2, None).unwrap();
             let s = 0.2 + (i as f32) * 0.15;
             db.store_symbol_vector(&sid, &[s, 0.0, 0.0], "m1").unwrap();
-
             let cid = db.insert_chunk("src/a.rs", i + 1, i + 2, &format!("c{}", i), "code").unwrap();
             db.store_chunk_vector(cid, &[s + 0.05, 0.0, 0.0], "m1").unwrap();
         }
         // Below 0.05 threshold must be excluded
-        db.insert_symbol("src/a.rs::fn::low::L99", "low", "function", "src/a.rs", None, 99, 100, None)
-            .unwrap();
-        db.store_symbol_vector("src/a.rs::fn::low::L99", &[0.04, 0.0, 0.0], "m1")
-            .unwrap();
+        db.insert_symbol("src/a.rs::fn::low::L99", "low", "function", "src/a.rs", None, 99, 100, None).unwrap();
+        db.store_symbol_vector("src/a.rs::fn::low::L99", &[0.04, 0.0, 0.0], "m1").unwrap();
 
-        let qv = vec![1.0, 0.0, 0.0];
         let top4 = db.fetch_top_context_vectors(&qv, 4).unwrap();
         assert_eq!(top4.len(), 4);
-        assert!((top4[0][0] - 0.85).abs() < 1e-5);
-        assert!((top4[1][0] - 0.80).abs() < 1e-5);
-        assert!((top4[2][0] - 0.70).abs() < 1e-5);
-        assert!((top4[3][0] - 0.65).abs() < 1e-5);
+        assert!((top4[0][0] - 0.85).abs() < 1e-5 && (top4[1][0] - 0.80).abs() < 1e-5 && (top4[2][0] - 0.70).abs() < 1e-5 && (top4[3][0] - 0.65).abs() < 1e-5);
 
         // Insert a brand-new winner in file b -> cache invalidates automatically
         db.upsert_file("src/b.rs", "hb", 10, 1).unwrap();
-        db.insert_symbol("src/b.rs::fn::top::L1", "top", "function", "src/b.rs", None, 1, 2, None)
-            .unwrap();
-        db.store_symbol_vector("src/b.rs::fn::top::L1", &[0.99, 0.0, 0.0], "m1")
-            .unwrap();
-
-        let top4_after_insert = db.fetch_top_context_vectors(&qv, 4).unwrap();
-        assert!((top4_after_insert[0][0] - 0.99).abs() < 1e-5);
+        db.insert_symbol("src/b.rs::fn::top::L1", "top", "function", "src/b.rs", None, 1, 2, None).unwrap();
+        db.store_symbol_vector("src/b.rs::fn::top::L1", &[0.99, 0.0, 0.0], "m1").unwrap();
+        assert!((db.fetch_top_context_vectors(&qv, 4).unwrap()[0][0] - 0.99).abs() < 1e-5);
 
         // Delete file b -> cache invalidates and reverts
         db.delete_file("src/b.rs").unwrap();
-        let top4_after_delete = db.fetch_top_context_vectors(&qv, 4).unwrap();
-        assert!((top4_after_delete[0][0] - 0.85).abs() < 1e-5);
+        assert!((db.fetch_top_context_vectors(&qv, 4).unwrap()[0][0] - 0.85).abs() < 1e-5);
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);

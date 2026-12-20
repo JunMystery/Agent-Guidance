@@ -6,19 +6,28 @@ use tracing::info;
 use tracing::warn;
 
 fn build_wmi_script(exe_str: &str) -> String {
-    let escaped_path = exe_str.replace('"', "\\\"").replace('\'', "''");
+    // Inside PowerShell single-quoted strings, only single quotes are escaped (by doubling).
+    // Double quotes inside the WMI CommandLine value itself are escaped as \" for CreateProcess.
+    let cmd_escaped = exe_str.replace('"', "\\\"");
+    let ps_escaped = cmd_escaped.replace('\'', "''");
     format!(
         "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine = '\"{}\" --daemon'}}",
-        escaped_path
+        ps_escaped
     )
 }
 
 #[cfg(windows)]
+const DETACHED_PROCESS: u32 = 0x00000008;
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+#[cfg(windows)]
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
+
+#[cfg(windows)]
 fn spawn_windows_wmi_and_fallback(current_exe: &std::path::Path, exe_str: &str) -> Result<()> {
     use std::os::windows::process::CommandExt;
-    const DETACHED_PROCESS: u32 = 0x00000008;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
 
     let wmi_script = build_wmi_script(exe_str);
     let mut ps = Command::new("powershell");
@@ -60,10 +69,6 @@ pub fn ensure_daemon_running() -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x00000008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
 
         // Attempt 1: Direct spawn with CREATE_BREAKAWAY_FROM_JOB
         let mut cmd = Command::new(&current_exe);
@@ -114,6 +119,6 @@ mod tests {
     #[test]
     fn test_build_wmi_script_escapes_quotes() {
         let script = build_wmi_script(r#"C:\O'Brien\My "App"\agent-guidance.exe"#);
-        assert!(script.contains(r#"C:\O''Brien\My \"App\"\agent-guidance.exe"#));
+        assert!(script.contains(r#"CommandLine = '"C:\O''Brien\My \"App\"\agent-guidance.exe" --daemon'"#));
     }
 }

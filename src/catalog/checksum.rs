@@ -133,26 +133,20 @@ mod tests {
     use crate::catalog::store::SkillSource;
 
     #[test]
-    fn test_compute_sha256_and_diff() {
-        let h1 = compute_sha256(b"hello world");
-        assert_eq!(h1.len(), 64);
+    fn test_compute_sha256_and_diff_case_insensitive_manifest() {
+        let content = "hello world";
+        let hash = compute_sha256(content.as_bytes());
+        assert_eq!(hash.len(), 64);
 
         let skill1 = SkillItem {
             name: "test-skill".to_string(),
             relative_path: "test".to_string(),
             source: SkillSource::Embedded,
-            content: "hello world".to_string(),
+            content: content.to_string(),
         };
-
         let diff = detect_catalog_diff(&[skill1], None);
-        assert_eq!(diff.modified_or_new.len(), 1);
-        assert_eq!(diff.unchanged.len(), 0);
-    }
+        assert_eq!((diff.modified_or_new.len(), diff.unchanged.len()), (1, 0));
 
-    #[test]
-    fn test_detect_catalog_diff_case_insensitive_manifest_keys() {
-        let content = "hello world";
-        let hash = compute_sha256(content.as_bytes());
         let mut skills_map = HashMap::new();
         skills_map.insert(
             "MySkill".to_string(),
@@ -175,9 +169,8 @@ mod tests {
             source: SkillSource::Embedded,
             content: content.to_string(),
         };
-        let diff = detect_catalog_diff(&[current], Some(&manifest));
-        assert_eq!(diff.unchanged, vec!["myskill".to_string()]);
-        assert!(diff.modified_or_new.is_empty());
-        assert!(diff.deleted_slugs.is_empty());
+        let diff_ci = detect_catalog_diff(&[current], Some(&manifest));
+        assert_eq!(diff_ci.unchanged, vec!["myskill".to_string()]);
+        assert!(diff_ci.modified_or_new.is_empty() && diff_ci.deleted_slugs.is_empty());
     }
 }

@@ -52,12 +52,12 @@ export function renderFileInspector(container, node, edges = [], allNodes = [], 
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px;">
       <div style="background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 4px; padding: 6px 8px;">
         <div style="font-size: 10px; color: #94a3b8;">LOC</div>
-        <div style="font-size: 15px; font-weight: 700; color: #38bdf8;">${node.loc || 0}</div>
+        <div style="font-size: 15px; font-weight: 700; color: #38bdf8;">${Number(node.loc) || 0}</div>
         <div style="font-size: 9px; color: #64748b;">${t('graph.lines_of_code')}</div>
       </div>
       <div style="background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 4px; padding: 6px 8px;">
         <div style="font-size: 10px; color: #94a3b8;">SYMBOLS</div>
-        <div style="font-size: 15px; font-weight: 700; color: #a78bfa;">${node.total_symbols ?? node.symbol_count ?? 0}</div>
+        <div style="font-size: 15px; font-weight: 700; color: #a78bfa;">${Number(node.total_symbols ?? node.symbol_count) || 0}</div>
         <div style="font-size: 9px; color: #64748b;">${t('graph.functions_types')}</div>
       </div>
       <div style="background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 4px; padding: 6px 8px;">

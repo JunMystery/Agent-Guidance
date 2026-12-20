@@ -1,26 +1,27 @@
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, OwnedMutexGuard, Semaphore};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock, Semaphore};
 use tokio::time::timeout;
 use tracing::{error, info};
 
 use crate::mcp::protocol::{JsonRpcRequest, JsonRpcResponse};
-use crate::mcp::router::handle_request;
+use crate::mcp::router::{handle_request, is_read_only_request};
 use crate::mcp::state::ServerState;
 
 const MAX_REQUEST_WORKERS: usize = 32;
 static REQUEST_WORKERS: std::sync::OnceLock<Arc<Semaphore>> = std::sync::OnceLock::new();
 
 struct CancellationGuard {
-    state: OwnedMutexGuard<ServerState>,
+    state: OwnedRwLockWriteGuard<ServerState>,
 }
 
 impl CancellationGuard {
     fn new(
-        mut state: OwnedMutexGuard<ServerState>,
+        mut state: OwnedRwLockWriteGuard<ServerState>,
         cancellation: Arc<AtomicBool>,
         progress_token: Option<serde_json::Value>,
         progress_tx: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
@@ -96,6 +97,105 @@ async fn read_bounded_line<R: AsyncBufReadExt + Unpin>(
     }
 }
 
+/// Maximum number of pipelined lines buffered while a request is in flight.
+const MAX_PENDING_LINES: usize = 64;
+
+/// A cancel notification only applies when its `params.requestId` matches the active request.
+/// Untargeted cancels are ignored so they cannot abort unrelated in-flight work.
+fn is_cancel_notification_for(line: &str, active_id: Option<&serde_json::Value>) -> bool {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
+        return false;
+    };
+    if val.get("method").and_then(|m| m.as_str()) != Some("notifications/cancelled") {
+        return false;
+    }
+    let Some(target_id) = val.get("params").and_then(|p| p.get("requestId")) else {
+        return false;
+    };
+    active_id.is_some_and(|aid| aid == target_id)
+}
+
+/// Queue a pipelined line. When the queue is full the line is rejected; `Err(Some(frame))`
+/// carries an overload error frame to send back when the rejected line was a request with an id.
+fn enqueue_pending_line(pending: &mut VecDeque<String>, line: String) -> Result<(), Option<String>> {
+    if pending.len() < MAX_PENDING_LINES {
+        pending.push_back(line);
+        return Ok(());
+    }
+    let id = serde_json::from_str::<serde_json::Value>(&line)
+        .ok()
+        .and_then(|v| v.get("id").filter(|id| !id.is_null()).cloned());
+    Err(id.map(|id| {
+        let resp = JsonRpcResponse::error(
+            id,
+            -32000,
+            format!("Server overloaded: more than {} pipelined requests pending", MAX_PENDING_LINES),
+        );
+        serde_json::to_string(&resp).unwrap_or_default() + "\n"
+    }))
+}
+
+async fn write_frame<W: tokio::io::AsyncWrite + Unpin>(writer: &mut W, out: &str) -> std::io::Result<()> {
+    writer.write_all(out.as_bytes()).await?;
+    writer.flush().await
+}
+
+type WorkerResult = (Result<serde_json::Value, (i32, String)>, String);
+
+/// Wait (bounded) for a timed-out worker that may still hold the state write guard.
+/// Returns the worker's final session id when it finished in time.
+async fn drain_orphan_worker(
+    orphan: Option<tokio::task::JoinHandle<WorkerResult>>,
+    wait: Duration,
+) -> Option<String> {
+    match timeout(wait, orphan?).await {
+        Ok(Ok((_, session_id))) => Some(session_id),
+        Ok(Err(e)) => {
+            error!("Timed-out request worker failed: {}", e);
+            None
+        }
+        Err(_) => {
+            error!("Timed-out request worker still running at disconnect");
+            None
+        }
+    }
+}
+
+/// Release leases and persist session state at disconnect. Leases are released using the
+/// session id captured outside the lock so they are never leaked when the guard is busy.
+fn finalize_session(state: &RwLock<ServerState>, last_session_id: &str) {
+    crate::mcp::state::locks::release_session_leases(last_session_id);
+    let Ok(guard) = state.try_read() else {
+        error!("Session state still locked at disconnect; state not persisted");
+        return;
+    };
+    if guard.session_id != last_session_id {
+        crate::mcp::state::locks::release_session_leases(&guard.session_id);
+    }
+    if let Some(ref proj_str) = guard.project_path {
+        let proj = Path::new(proj_str);
+        if proj.is_dir()
+            && (guard.tool_calls > 0
+                || !guard.modified_files.is_empty()
+                || !guard.recent_tasks.is_empty()
+                || guard.plan_approved)
+        {
+            let _ = guard.save_to_dir(proj);
+        }
+    }
+}
+
+async fn next_input_line<R: AsyncBufReadExt + Unpin>(
+    reader: &mut R,
+    pending_lines: &mut VecDeque<String>,
+    max_bytes: usize,
+) -> std::io::Result<Option<Result<String, ()>>> {
+    if let Some(queued) = pending_lines.pop_front() {
+        return Ok(Some(Ok(queued)));
+    }
+    read_bounded_line(reader, max_bytes).await
+}
+
 pub async fn handle_mcp_lines<R, W>(reader: R, mut writer: W)
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
@@ -103,7 +203,7 @@ where
 {
     let mut reader = BufReader::new(reader);
     let client_name = std::env::var("AGENT_CLIENT_NAME").ok();
-    let state = Arc::new(Mutex::new(ServerState::with_client_name(client_name)));
+    let state = Arc::new(RwLock::new(ServerState::with_client_name(client_name)));
 
     // Eagerly warm up ML models in background only when running local standalone (Zero-ML Client Invariant)
     if !crate::config::current_config().server.is_remote() {
@@ -112,9 +212,17 @@ where
 
     const MAX_LINE_BYTES: usize = 10 * 1024 * 1024;
     let request_timeout_secs = configured_request_timeout_secs();
+    let mut pending_lines: VecDeque<String> = VecDeque::new();
+    let mut eof_reached = false;
+    let mut last_session_id = state.read().await.session_id.clone();
+    let mut orphan_worker: Option<tokio::task::JoinHandle<WorkerResult>> = None;
 
     loop {
-        let line = match read_bounded_line(&mut reader, MAX_LINE_BYTES).await {
+        let line = match if pending_lines.is_empty() && eof_reached {
+            Ok(None)
+        } else {
+            next_input_line(&mut reader, &mut pending_lines, MAX_LINE_BYTES).await
+        } {
             Ok(Some(Ok(l))) => l,
             Ok(Some(Err(()))) => {
                 error!(
@@ -249,10 +357,13 @@ where
             }
         };
 
-        // Acquire the async state lock with bounded timeout so a stuck worker never causes permanent lock starvation.
+        // Classify read-only requests for telemetry; execute all requests on the live connection
+        // state so AST cache, micro-rule dedup, auth tips, token counters, timeout, progress, and
+        // mid-request cancellation are always preserved.
+        let is_read_only = is_read_only_request(&request_method, &request_params);
         let state_guard = match timeout(
             Duration::from_secs(request_timeout_secs),
-            state.clone().lock_owned(),
+            state.clone().write_owned(),
         )
         .await
         {
@@ -260,8 +371,8 @@ where
             Err(_) => {
                 drop(permit);
                 error!(
-                    "Request state lock wait exceeded {}s: {}",
-                    request_timeout_secs, timeout_method
+                    "Request state lock wait exceeded {}s (read_only={}): {}",
+                    request_timeout_secs, is_read_only, timeout_method
                 );
                 if let Some(id) = req_id {
                     let resp = JsonRpcResponse::error(
@@ -312,7 +423,7 @@ where
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 "MCP request completed"
             );
-            res
+            (res, guard.state.session_id.clone())
         });
 
         let sleep = tokio::time::sleep(Duration::from_secs(request_timeout_secs));
@@ -326,6 +437,44 @@ where
                 res = &mut join_handle => {
                     join_outcome = Some(res);
                     break;
+                }
+                read_res = async {
+                    if eof_reached {
+                        std::future::pending().await
+                    } else {
+                        read_bounded_line(&mut reader, MAX_LINE_BYTES).await
+                    }
+                } => {
+                    match read_res {
+                        Ok(Some(Ok(next_line))) => {
+                            if is_cancel_notification_for(&next_line, req_id.as_ref()) {
+                                cancellation.store(true, Ordering::Relaxed);
+                            } else if !next_line.trim().is_empty()
+                                && let Err(Some(frame)) = enqueue_pending_line(&mut pending_lines, next_line)
+                                && write_frame(&mut writer, &frame).await.is_err()
+                            {
+                                write_failed = true;
+                                break;
+                            }
+                        }
+                        Ok(Some(Err(()))) => {
+                            let err_resp = JsonRpcResponse::error(
+                                serde_json::Value::Null,
+                                -32600,
+                                "Invalid Request: payload too large",
+                            );
+                            let out = serde_json::to_string(&err_resp).unwrap_or_default() + "\n";
+                            if writer.write_all(out.as_bytes()).await.is_err()
+                                || writer.flush().await.is_err()
+                            {
+                                write_failed = true;
+                                break;
+                            }
+                        }
+                        Ok(None) | Err(_) => {
+                            eof_reached = true;
+                        }
+                    }
                 }
                 Some(notif) = async {
                     match prx.as_mut() {
@@ -353,6 +502,9 @@ where
         }
         if write_failed {
             cancellation.store(true, Ordering::Relaxed);
+            if join_outcome.is_none() {
+                orphan_worker = Some(join_handle);
+            }
             break;
         }
         if !timed_out {
@@ -368,13 +520,14 @@ where
                 }
             }
             if write_failed {
-                cancellation.store(true, Ordering::Relaxed);
                 break;
             }
         }
 
         let result = if timed_out {
             cancellation.store(true, Ordering::Relaxed);
+            // Retain the still-running worker so disconnect handling can wait for it.
+            orphan_worker = Some(join_handle);
             error!(
                 "Request timed out after {}s: {}",
                 request_timeout_secs, timeout_method
@@ -392,7 +545,12 @@ where
             continue;
         } else {
             match join_outcome {
-                Some(Ok(res)) => res,
+                Some(Ok((res, session_id))) => {
+                    // This worker held the lock after any earlier orphan, so it is authoritative.
+                    orphan_worker = None;
+                    last_session_id = session_id;
+                    res
+                }
                 Some(Err(e)) => Err((-32000, format!("Request worker failed: {}", e))),
                 None => Err((-32000, "Request worker terminated without result".to_string())),
             }
@@ -430,19 +588,11 @@ where
         }
     }
 
-    if let Ok(guard) = state.try_lock()
-        && let Some(ref proj_str) = guard.project_path
-    {
-        let proj = Path::new(proj_str);
-        if proj.is_dir()
-            && (guard.tool_calls > 0
-                || !guard.modified_files.is_empty()
-                || !guard.recent_tasks.is_empty()
-                || guard.plan_approved)
-        {
-            let _ = guard.save_to_dir(proj);
-        }
+    if let Some(session_id) = drain_orphan_worker(orphan_worker, Duration::from_secs(5)).await {
+        last_session_id = session_id;
     }
+    finalize_session(&state, &last_session_id);
+    crate::mcp::db::logger::flush_usage_logs();
 }
 
 #[cfg(test)]
@@ -572,5 +722,50 @@ mod tests {
 
         handle.await.unwrap();
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_cancel_matching_and_pending_line_queue_cap() {
+        let req_1 = serde_json::json!(1);
+        let req_2 = serde_json::json!(2);
+        let targeted = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#;
+        let untargeted = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}"#;
+        let other = r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#;
+
+        assert!(is_cancel_notification_for(targeted, Some(&req_1)));
+        assert!(!is_cancel_notification_for(targeted, Some(&req_2)));
+        assert!(!is_cancel_notification_for(untargeted, Some(&req_1)));
+        assert!(!is_cancel_notification_for(other, Some(&req_1)));
+
+        let mut pending = VecDeque::new();
+        for i in 0..MAX_PENDING_LINES {
+            let line = format!(r#"{{"jsonrpc":"2.0","id":{},"method":"ping"}}"#, i);
+            assert!(enqueue_pending_line(&mut pending, line).is_ok());
+        }
+        let overflow = r#"{"jsonrpc":"2.0","id":"x","method":"ping"}"#.to_string();
+        let frame = enqueue_pending_line(&mut pending, overflow).unwrap_err().unwrap();
+        let val: serde_json::Value = serde_json::from_str(frame.trim()).unwrap();
+        assert_eq!(val["id"], "x");
+        assert_eq!(val["error"]["code"], -32000);
+        let notif = r#"{"jsonrpc":"2.0","method":"notifications/x"}"#.to_string();
+        assert_eq!(enqueue_pending_line(&mut pending, notif), Err(None));
+        assert_eq!(pending.len(), MAX_PENDING_LINES);
+    }
+
+    #[test]
+    fn test_finalize_session_releases_leases_even_when_state_locked() {
+        use crate::mcp::state::locks::acquire_file_lease;
+        let proj = std::env::temp_dir().join(format!("ag_finalize_lease_{}", std::process::id()));
+        let owner = format!("sess_finalize_a_{}", std::process::id());
+        let other = format!("sess_finalize_b_{}", std::process::id());
+        let ttl = Duration::from_secs(30);
+        assert!(acquire_file_lease(&proj, "src/lib.rs", &owner, ttl).is_ok());
+
+        let state = Arc::new(RwLock::new(ServerState::default()));
+        let _held = state.clone().try_write_owned().unwrap();
+        // Guard held by a timed-out worker: leases must still be released, without blocking.
+        finalize_session(&state, &owner);
+        assert!(acquire_file_lease(&proj, "src/lib.rs", &other, ttl).is_ok());
+        crate::mcp::state::locks::release_session_leases(&other);
     }
 }

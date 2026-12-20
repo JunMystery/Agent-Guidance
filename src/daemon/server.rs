@@ -1,9 +1,8 @@
 use tracing::{error, info};
 use std::time::Duration;
 
-use super::{
-    acquire_daemon_lock, client_connected, client_disconnected,
-};
+use super::{client_connected, client_disconnected};
+use super::lock::acquire_daemon_lock;
 use super::handler::handle_mcp_lines;
 
 use super::lifecycle::{DEFAULT_STARTUP_TIMEOUT_SECS, monitor_client_lifecycle};
@@ -99,6 +98,7 @@ pub async fn daemon_main(port: u16, project_path: Option<String>) {
     monitor_client_lifecycle(startup_timeout_secs).await;
     let _ = shutdown_tx.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(2), accept_handle).await;
+    crate::mcp::db::logger::flush_usage_logs();
     checkpoint_usage_db();
     drop(_lock);
     let _ = fs::remove_file(&path);
@@ -220,6 +220,7 @@ pub async fn daemon_main(port: u16, project_path: Option<String>) {
     monitor_client_lifecycle(startup_timeout_secs).await;
     let _ = shutdown_tx.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(2), accept_handle).await;
+    crate::mcp::db::logger::flush_usage_logs();
     checkpoint_usage_db();
     drop(_lock);
     crate::mcp::mcp_logger::log_mcp_direct(

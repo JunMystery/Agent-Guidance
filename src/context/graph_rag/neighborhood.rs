@@ -1,14 +1,11 @@
 use anyhow::Result;
 use rusqlite::params;
-use crate::context::db::CodeGraphDb;
+use crate::context::db::{escape_like_literal, CodeGraphDb};
 use super::community::CommunityHierarchy;
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct NeighborNode {
-    pub id: String,
     pub name: String,
-    pub kind: String,
     pub file_path: String,
     pub start_line: usize,
     pub edge_type: String,
@@ -16,9 +13,7 @@ pub struct NeighborNode {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct SymbolNeighborhood {
-    pub target_id: String,
     pub name: String,
     pub kind: String,
     pub file_path: String,
@@ -62,10 +57,10 @@ pub fn fetch_symbol_neighborhood(
             row.get::<_, Option<String>>(6)?,
         ))
     }).ok().or_else(|| {
-        let pattern = format!("%{}%", q);
-        let mut fallback_stmt = db.conn.prepare(
+        let pattern = format!("%{}%", escape_like_literal(q));
+        let mut fallback_stmt = db.conn.prepare_cached(
             "SELECT id, name, kind, file_path, start_line, end_line, signature
-             FROM symbols WHERE name LIKE ?1
+             FROM symbols WHERE name LIKE ?1 ESCAPE '\\'
              ORDER BY (end_line - start_line) DESC LIMIT 1"
         ).ok()?;
         fallback_stmt.query_row(params![pattern], |row| {
@@ -95,37 +90,33 @@ pub fn fetch_symbol_neighborhood(
 
     // 3. Fetch 1-hop callers
     let mut c_stmt = db.conn.prepare(
-        "SELECT s.id, s.name, s.kind, s.file_path, s.start_line, e.edge_type, e.weight
+        "SELECT s.name, s.file_path, s.start_line, e.edge_type, e.weight
          FROM symbol_edges e JOIN symbols s ON e.source_id = s.id
          WHERE e.target_id = ?1 LIMIT 12"
     )?;
     let callers = c_stmt.query_map(params![target_id], |row| {
         Ok(NeighborNode {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            kind: row.get(2)?,
-            file_path: row.get(3)?,
-            start_line: row.get(4)?,
-            edge_type: row.get(5)?,
-            weight: row.get(6)?,
+            name: row.get(0)?,
+            file_path: row.get(1)?,
+            start_line: row.get(2)?,
+            edge_type: row.get(3)?,
+            weight: row.get(4)?,
         })
     })?.filter_map(|r| r.ok()).collect::<Vec<_>>();
 
     // 4. Fetch 1-hop callees
     let mut out_stmt = db.conn.prepare(
-        "SELECT s.id, s.name, s.kind, s.file_path, s.start_line, e.edge_type, e.weight
+        "SELECT s.name, s.file_path, s.start_line, e.edge_type, e.weight
          FROM symbol_edges e JOIN symbols s ON e.target_id = s.id
          WHERE e.source_id = ?1 LIMIT 12"
     )?;
     let callees = out_stmt.query_map(params![target_id], |row| {
         Ok(NeighborNode {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            kind: row.get(2)?,
-            file_path: row.get(3)?,
-            start_line: row.get(4)?,
-            edge_type: row.get(5)?,
-            weight: row.get(6)?,
+            name: row.get(0)?,
+            file_path: row.get(1)?,
+            start_line: row.get(2)?,
+            edge_type: row.get(3)?,
+            weight: row.get(4)?,
         })
     })?.filter_map(|r| r.ok()).collect::<Vec<_>>();
 
@@ -160,7 +151,6 @@ pub fn fetch_symbol_neighborhood(
     dag.push_str("    classDef targetNode fill:#00e5ff,stroke:#ffffff,stroke-width:2px,color:#000;\n");
 
     Ok(Some(SymbolNeighborhood {
-        target_id,
         name,
         kind,
         file_path,

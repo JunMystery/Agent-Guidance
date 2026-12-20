@@ -142,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn test_is_os_temp_dir_rejects_template_paths() {
+    fn test_is_os_temp_dir_and_prune_preserves_template_project() {
         assert!(is_os_temp_dir("c:/users/dev/appdata/local/temp/run123"));
         assert!(is_os_temp_dir("c:/users/dev/appdata/local/temp"));
         assert!(is_os_temp_dir("/tmp/project_a"));
@@ -150,10 +150,7 @@ mod tests {
         assert!(!is_os_temp_dir("d:/git/nextjs-template"));
         assert!(!is_os_temp_dir("/home/user/templates"));
         assert!(!is_os_temp_dir("c:/projects/temporary-notes"));
-    }
 
-    #[test]
-    fn test_prune_preserves_template_project_and_deletes_temp_test() {
         let base = unique_test_dir("preserve_template");
         let template_dir = base.join("my-nextjs-template");
         fs::create_dir_all(template_dir.join(".git")).unwrap();

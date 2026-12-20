@@ -72,6 +72,18 @@ pub fn invalidate_and_sync_file(
     project_path: &Path,
     rel_path: &str,
 ) -> Result<FileInvalidationReport> {
+    let report = invalidate_and_sync_file_inner(project_path, rel_path)?;
+    if report.reindexed {
+        // Reuse the coalesced, deduplicated background refresh worker instead of unbounded spawns.
+        crate::context::watcher::spawn_background_graph_refresh(project_path, None);
+    }
+    Ok(report)
+}
+
+fn invalidate_and_sync_file_inner(
+    project_path: &Path,
+    rel_path: &str,
+) -> Result<FileInvalidationReport> {
     let start = Instant::now();
     let clean_path = rel_path
         .trim()
@@ -103,19 +115,6 @@ pub fn invalidate_and_sync_file(
 
     crate::context::lsp::notify_lsp_file_changed(project_path, &clean_path);
 
-    if report.reindexed {
-        // Spawn background embedding update for the updated file
-        let path_clone = project_path.to_path_buf();
-        let file_clone = clean_path;
-        std::thread::spawn(move || {
-            if let Ok(idx) = IncrementalIndexer::new(&path_clone) {
-                let _ = idx.embed_symbols();
-                let _ = idx.embed_chunks();
-            }
-            let _ = file_clone;
-        });
-    }
-
     Ok(report)
 }
 
@@ -124,12 +123,25 @@ pub fn sync_dirty_files(
     project_path: &Path,
     rel_paths: &[String],
 ) -> Result<Vec<FileInvalidationReport>> {
+    let reports = sync_dirty_files_no_refresh(project_path, rel_paths)?;
+    if !reports.is_empty() {
+        crate::context::watcher::spawn_background_graph_refresh(project_path, None);
+    }
+    Ok(reports)
+}
+
+/// Batch syncs dirty files without scheduling a background refresh (caller manages lifecycle).
+pub(crate) fn sync_dirty_files_no_refresh(
+    project_path: &Path,
+    rel_paths: &[String],
+) -> Result<Vec<FileInvalidationReport>> {
     let mut reports = Vec::new();
     for p in rel_paths {
-        if let Ok(rep) = invalidate_and_sync_file(project_path, p)
-            && rep.reindexed {
-                reports.push(rep);
-            }
+        if let Ok(rep) = invalidate_and_sync_file_inner(project_path, p)
+            && rep.reindexed
+        {
+            reports.push(rep);
+        }
     }
     Ok(reports)
 }

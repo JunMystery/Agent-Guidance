@@ -1,5 +1,6 @@
 use anyhow::Result;
 
+#[cfg(test)]
 fn parse_retention_days(args: &[String]) -> i64 {
     args.iter()
         .position(|a| a == "--retention-days")
@@ -9,12 +10,20 @@ fn parse_retention_days(args: &[String]) -> i64 {
         .max(1)
 }
 
-pub fn handle_cleanup(args: &[String]) -> Result<bool> {
-    let db_path = dirs::home_dir()
-        .map(|h| h.join(".agent-guidance").join("usage.db"))
-        .unwrap_or_else(|| std::path::PathBuf::from("usage.db"));
+fn parse_retention_days_strict(args: &[String]) -> Result<i64> {
+    match super::flag_value(args, &["--retention-days"])? {
+        Some(raw) => raw
+            .parse::<i64>()
+            .map(|v| v.max(1))
+            .map_err(|e| anyhow::anyhow!("Invalid --retention-days '{}': {}", raw, e)),
+        None => Ok(crate::mcp::db::cleanup::DEFAULT_RETENTION_DAYS),
+    }
+}
 
-    let retention = parse_retention_days(args);
+pub fn handle_cleanup(args: &[String]) -> Result<bool> {
+    let db_path = crate::mcp::db::get_db_path();
+
+    let retention = parse_retention_days_strict(args)?;
 
     let conn = rusqlite::Connection::open_with_flags(
         &db_path,
@@ -25,12 +34,7 @@ pub fn handle_cleanup(args: &[String]) -> Result<bool> {
     let summary = crate::mcp::db::run_auto_cleanup(&conn, retention)?;
     let db_bytes = crate::mcp::db::get_db_size_bytes();
 
-    let proj_path = args
-        .iter()
-        .position(|a| a == "--project")
-        .and_then(|i| args.get(i + 1))
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let proj_path = super::project_flag(args)?;
     let pruned_snaps = if proj_path.exists() {
         crate::mcp::snapshots::cleanup_stale_snapshots(&proj_path, retention, 20)
     } else {
@@ -55,17 +59,21 @@ pub fn handle_cleanup(args: &[String]) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_retention_days;
+    use super::{parse_retention_days, parse_retention_days_strict};
 
     #[test]
-    fn test_parse_retention_days_clamps_to_at_least_one() {
-        let zero = vec!["--retention-days".to_string(), "0".to_string()];
-        assert_eq!(parse_retention_days(&zero), 1);
+    fn test_parse_retention_days_clamping_and_strict_errors() {
+        for (raw, expected) in [("0", 1), ("-10", 1), ("14", 14)] {
+            let args = vec!["--retention-days".to_string(), raw.to_string()];
+            assert_eq!(parse_retention_days(&args), expected, "raw={raw}");
+        }
 
-        let negative = vec!["--retention-days".to_string(), "-10".to_string()];
-        assert_eq!(parse_retention_days(&negative), 1);
-
-        let valid = vec!["--retention-days".to_string(), "14".to_string()];
-        assert_eq!(parse_retention_days(&valid), 14);
+        assert!(parse_retention_days_strict(&["--retention-days".to_string()]).is_err());
+        assert!(parse_retention_days_strict(&["--retention-days".to_string(), "--project".to_string()]).is_err());
+        assert!(parse_retention_days_strict(&["--retention-days".to_string(), "abc".to_string()]).is_err());
+        assert_eq!(
+            parse_retention_days_strict(&["--retention-days".to_string(), "-5".to_string()]).unwrap(),
+            1
+        );
     }
 }

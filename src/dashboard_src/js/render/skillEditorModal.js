@@ -1,14 +1,9 @@
 import { fetchSkillContent, saveSkillContent, revertSkillContent } from '../skillsApi.js';
 import { showAlert, showConfirm } from '../dialog.js';
+import { escapeHtml } from '../dom.js';
 
 let activeCallback = null;
 let closeActiveModal = null;
-
-function escapeHtml(str) {
-  return String(str || '').replace(/[&<>"']/g, m => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[m]));
-}
 
 export async function openSkillEditorModal(skillName = '', onSaved = null) {
   activeCallback = onSaved;

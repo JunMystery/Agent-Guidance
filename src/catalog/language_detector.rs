@@ -236,81 +236,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_detect_language_profile() {
+    fn test_language_detector_profile_false_positives_and_parent_docker_dir() {
         let files = vec![
-            FileEntry {
-                path: "src/main.rs".to_string(),
-                file_type: "file".to_string(),
-                size_bytes: 100,
-            },
-            FileEntry {
-                path: "src/lib.rs".to_string(),
-                file_type: "file".to_string(),
-                size_bytes: 100,
-            },
-            FileEntry {
-                path: "migrations/schema.sql".to_string(),
-                file_type: "file".to_string(),
-                size_bytes: 100,
-            },
-            FileEntry {
-                path: "Dockerfile".to_string(),
-                file_type: "file".to_string(),
-                size_bytes: 100,
-            },
+            FileEntry { path: "src/main.rs".into(), file_type: "file".into(), size_bytes: 100 },
+            FileEntry { path: "src/lib.rs".into(), file_type: "file".into(), size_bytes: 100 },
+            FileEntry { path: "migrations/schema.sql".into(), file_type: "file".into(), size_bytes: 100 },
+            FileEntry { path: "Dockerfile".into(), file_type: "file".into(), size_bytes: 100 },
         ];
-
         let profile = detect_language_profile(&files, "refactor database schema");
         assert!(profile.primary_languages.contains("rust"));
         assert!(profile.secondary_tech.contains("sql"));
         assert!(profile.secondary_tech.contains("database"));
         assert!(profile.secondary_tech.contains("docker"));
+        assert!(detect_language_profile(&files, "write a python script").primary_languages.contains("python"));
 
-        let py_profile = detect_language_profile(&files, "write a python script");
-        assert!(py_profile.primary_languages.contains("python"));
-    }
-
-    #[test]
-    fn test_language_detector_avoids_word_and_extension_false_positives() {
-        let files = vec![
-            FileEntry {
-                path: "go".to_string(),
-                file_type: "file".to_string(),
-                size_bytes: 10,
-            },
-            FileEntry {
-                path: "scripts.py".to_string(),
-                file_type: "dir".to_string(),
-                size_bytes: 0,
-            },
+        let fp_files = vec![
+            FileEntry { path: "go".into(), file_type: "file".into(), size_bytes: 10 },
+            FileEntry { path: "scripts.py".into(), file_type: "dir".into(), size_bytes: 0 },
         ];
-        let profile = detect_language_profile(
-            &files,
-            "implement a good javascript algorithm with trust",
-        );
-        assert!(profile.primary_languages.contains("javascript"));
-        assert!(!profile.primary_languages.contains("java"));
-        assert!(!profile.primary_languages.contains("go"));
-        assert!(!profile.primary_languages.contains("rust"));
-        assert!(!profile.primary_languages.contains("python"));
-
+        let fp = detect_language_profile(&fp_files, "implement a good javascript algorithm with trust");
+        assert!(fp.primary_languages.contains("javascript"));
+        for bad in ["java", "go", "rust", "python"] {
+            assert!(!fp.primary_languages.contains(bad), "false positive: {bad}");
+        }
         let go_cpp = detect_language_profile(&[], "write a go and c++20 service");
-        assert!(go_cpp.primary_languages.contains("go"));
-        assert!(go_cpp.primary_languages.contains("c++"));
-    }
+        assert!(go_cpp.primary_languages.contains("go") && go_cpp.primary_languages.contains("c++"));
 
-    #[test]
-    fn test_detect_language_fast_ignores_parent_docker_dir() {
         let tmp_parent = std::env::temp_dir()
             .join(format!("docker_parent_{}_{:?}", std::process::id(), std::thread::current().id()));
         let proj = tmp_parent.join("my_rust_app");
         let _ = std::fs::create_dir_all(proj.join("src"));
         let _ = std::fs::write(proj.join("src").join("main.rs"), "fn main() {}");
-
-        let profile = detect_language_fast(&proj, "build binary");
-        assert!(profile.primary_languages.contains("rust"));
-        assert!(!profile.secondary_tech.contains("docker"));
-
+        let fast = detect_language_fast(&proj, "build binary");
+        assert!(fast.primary_languages.contains("rust"));
+        assert!(!fast.secondary_tech.contains("docker"));
         let _ = std::fs::remove_dir_all(&tmp_parent);
     }
 }

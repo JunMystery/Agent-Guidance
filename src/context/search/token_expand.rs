@@ -2,8 +2,6 @@
 
 #[derive(Debug, Clone, Default)]
 pub struct QueryExpansion {
-    #[allow(dead_code)]
-    pub raw_query: String,
     pub qualifier: Option<String>,
     pub symbol_name: String,
     pub case_variants: Vec<String>,
@@ -45,7 +43,6 @@ pub fn analyze_query_tokens(query: &str) -> QueryExpansion {
     }
 
     QueryExpansion {
-        raw_query: clean.to_string(),
         qualifier,
         symbol_name: sym_clean.to_string(),
         case_variants,

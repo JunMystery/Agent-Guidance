@@ -13,11 +13,9 @@ pub const UBIQUITOUS_THRESHOLD_RATIO: f64 = 0.30;
 pub const UBIQUITOUS_PENALTY_MULTIPLIER: f64 = 0.25;
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct TermDocFreq {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub term: String,
-    pub doc_count: usize,
-    pub total_files: usize,
     pub is_ubiquitous: bool,
     pub multiplier: f64,
 }
@@ -84,8 +82,6 @@ pub fn analyze_query_terms(conn: &Connection, query: &str) -> Vec<TermDocFreq> {
 
         results.push(TermDocFreq {
             term: lower,
-            doc_count,
-            total_files,
             is_ubiquitous,
             multiplier,
         });

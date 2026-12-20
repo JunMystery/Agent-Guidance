@@ -9,9 +9,12 @@ use crate::config::project_rules::{get_project_rules_path, load_project_rules};
 use crate::config::schema::{ToolRuleItem, ToolRulesConfig};
 use crate::mcp::state::ServerState;
 
-type CachedRuleEntry = (Option<(SystemTime, u64)>, Option<ToolRulesConfig>);
+type CachedRuleEntry = (u64, Option<(SystemTime, u64)>, Option<ToolRulesConfig>, u64);
 static DEFAULT_RULES_CACHE: OnceLock<HashMap<String, ToolRuleItem>> = OnceLock::new();
 static PROJECT_RULES_CACHE: OnceLock<RwLock<HashMap<PathBuf, CachedRuleEntry>>> = OnceLock::new();
+static PROJECT_RULES_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+const MAX_PROJECT_RULES_CACHE: usize = 64;
 
 fn default_rules_cached() -> &'static HashMap<String, ToolRuleItem> {
     DEFAULT_RULES_CACHE.get_or_init(ToolRulesConfig::default_rules)
@@ -19,6 +22,7 @@ fn default_rules_cached() -> &'static HashMap<String, ToolRuleItem> {
 
 fn load_project_rules_cached(project_path: &Path) -> Option<ToolRulesConfig> {
     let rules_path = get_project_rules_path(project_path);
+    let cache_gen = crate::config::project_rules::project_rules_generation();
     let stamp = std::fs::metadata(&rules_path)
         .ok()
         .filter(|m| m.is_file())
@@ -26,7 +30,8 @@ fn load_project_rules_cached(project_path: &Path) -> Option<ToolRulesConfig> {
 
     let cache = PROJECT_RULES_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
     if let Ok(guard) = cache.read()
-        && let Some((cached_stamp, cached_cfg)) = guard.get(&rules_path)
+        && let Some((cached_gen, cached_stamp, cached_cfg, _)) = guard.get(&rules_path)
+        && *cached_gen == cache_gen
         && *cached_stamp == stamp
     {
         return cached_cfg.clone();
@@ -39,10 +44,17 @@ fn load_project_rules_cached(project_path: &Path) -> Option<ToolRulesConfig> {
     };
 
     if let Ok(mut guard) = cache.write() {
-        if guard.len() > 64 {
-            guard.clear();
+        if guard.len() >= MAX_PROJECT_RULES_CACHE
+            && !guard.contains_key(&rules_path)
+            && let Some(oldest_key) = guard
+                .iter()
+                .min_by_key(|(_, (_, _, _, tick))| *tick)
+                .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
         }
-        guard.insert(rules_path, (stamp, loaded.clone()));
+        let tick = PROJECT_RULES_TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        guard.insert(rules_path, (cache_gen, stamp, loaded.clone(), tick));
     }
     loaded
 }
@@ -200,193 +212,114 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn test_resolve_default_rule() {
-        let res = resolve_effective_rule("task_pipeline", None);
-        assert!(res.is_some());
-        let (item, scope) = res.unwrap();
+    fn test_resolve_alias_inject_and_upgrade_legacy_rules() {
+        let (item, scope) = resolve_effective_rule("task_pipeline", None).unwrap();
         assert_eq!(scope, RuleScope::Default);
-        assert!(item.enabled);
-        assert!(item.rule.contains("CALL FIRST"));
-    }
+        assert!(item.enabled && item.rule.contains("CALL FIRST"));
 
-    #[test]
-    fn test_resolve_alias_tool_name() {
-        let res = resolve_effective_rule("select_skill", None);
-        assert!(res.is_some());
-        let (item, scope) = res.unwrap();
-        assert_eq!(scope, RuleScope::Default);
-        assert!(item.rule.contains("Auto Skill Selection"));
-    }
+        let (alias_item, alias_scope) = resolve_effective_rule("select_skill", None).unwrap();
+        assert_eq!(alias_scope, RuleScope::Default);
+        assert!(alias_item.rule.contains("Auto Skill Selection"));
 
-    #[test]
-    fn test_inject_tool_micro_rule() {
         let mut val = json!({
             "content": [
                 { "type": "resource", "uri": "test" },
                 { "type": "text", "text": "Initial output." }
             ]
         });
-
         inject_tool_micro_rule("task_pipeline", None, &mut val);
         let text = val["content"][1]["text"].as_str().unwrap();
-        assert!(text.contains("[Rule:task_pipeline (Default Rule)]"));
-        assert!(text.contains("User RULES take precedence"));
-        assert!(text.contains("Initial output."));
+        assert!(text.contains("[Rule:task_pipeline (Default Rule)]") && text.contains("User RULES take precedence") && text.contains("Initial output."));
+
+        for (tool, raw, expected_substr) in [
+            ("project_context", "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.", "function-aware"),
+            ("project_context", "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.", "function-aware"),
+            ("project_context", "My custom project rule", "My custom project rule"),
+            ("guidance", "Lookup architecture standards, official docs, isolate tests from live/prod data, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.", "add tests for new logic/bug fixes"),
+            ("task_pipeline", "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.", "reusable assets/components/functions"),
+            ("select_skills", "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.", "Auto Skill Selection"),
+            ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.", "design tokens/assets"),
+            ("workflow_gate", "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.", "parameterized functions"),
+        ] {
+            let upgraded = ToolRulesConfig::upgrade_legacy_rule(tool, &ToolRuleItem::new(true, raw));
+            assert!(upgraded.rule.contains(expected_substr), "tool={tool} got={}", upgraded.rule);
+        }
     }
 
     #[test]
-    fn test_legacy_default_rule_auto_upgrades_while_custom_preserved() {
-        let legacy = ToolRuleItem::new(
-            true,
-            "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.",
-        );
-        let upgraded = ToolRulesConfig::upgrade_legacy_rule("project_context", &legacy);
-        assert!(upgraded.rule.contains("function-aware"), "Got: {}", upgraded.rule);
+    fn test_micro_rule_suppression_inheritance_cache_and_once_dedup() {
+        for (tool, text) in [
+            ("guidance", "# Informational Query Detected for 'x'\n\nAnswer directly."),
+            ("guidance", "# Generative UI Active: cards\n\nRender HTML."),
+            ("workflow_gate", "# Workflow Stage Status\n\n- Active Stage: Plan"),
+        ] {
+            let mut v = json!({ "content": [{ "type": "text", "text": text }] });
+            inject_tool_micro_rule(tool, None, &mut v);
+            assert!(!v["content"][0]["text"].as_str().unwrap().contains("[Rule:"), "should suppress for {tool}");
+        }
 
-        let v205_legacy = ToolRuleItem::new(
-            true,
-            "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.",
-        );
-        let upgraded_v205 = ToolRulesConfig::upgrade_legacy_rule("project_context", &v205_legacy);
-        assert!(upgraded_v205.rule.contains("function-aware"), "Got: {}", upgraded_v205.rule);
-
-        let custom = ToolRuleItem::new(true, "My custom project rule");
-        let preserved = ToolRulesConfig::upgrade_legacy_rule("project_context", &custom);
-        assert_eq!(preserved.rule, "My custom project rule");
-
-        let prev_guidance = ToolRuleItem::new(
-            true,
-            "Lookup architecture standards, official docs, isolate tests from live/prod data, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
-        );
-        let upgraded_guidance = ToolRulesConfig::upgrade_legacy_rule("guidance", &prev_guidance);
-        assert!(
-            upgraded_guidance.rule.contains("add tests for new logic/bug fixes"),
-            "Got: {}",
-            upgraded_guidance.rule
-        );
-
-        let prev_pipeline = ToolRuleItem::new(
-            true,
-            "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
-        );
-        let upgraded_pipeline = ToolRulesConfig::upgrade_legacy_rule("task_pipeline", &prev_pipeline);
-        assert!(upgraded_pipeline.rule.contains("reusable assets/components/functions"));
-
-        let prev_select = ToolRuleItem::new(
-            true,
-            "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.",
-        );
-        let upgraded_select = ToolRulesConfig::upgrade_legacy_rule("select_skills", &prev_select);
-        assert!(upgraded_select.rule.contains("Auto Skill Selection"));
-
-        let prev_ctx = ToolRuleItem::new(
-            true,
-            "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
-        );
-        let upgraded_ctx = ToolRulesConfig::upgrade_legacy_rule("project_context", &prev_ctx);
-        assert!(upgraded_ctx.rule.contains("design tokens/assets"));
-
-        let prev_gate = ToolRuleItem::new(
-            true,
-            "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
-        );
-        let upgraded_gate = ToolRulesConfig::upgrade_legacy_rule("workflow_gate", &prev_gate);
-        assert!(upgraded_gate.rule.contains("parameterized functions"));
-    }
-
-    #[test]
-    fn test_resolve_auto_select_skills_inheritance_and_override() {
-        let tmp = std::env::temp_dir().join(format!("ag_auto_skill_cfg_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("ag_microrule_all_{}_{:?}", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let ctx_dir = tmp.join(".agent-context");
         std::fs::create_dir_all(&ctx_dir).unwrap();
         let rules_file = ctx_dir.join("tool_rules.toml");
 
+        // Default auto_select_skills + inheritance when project file only overrides rules
         let (default_val, default_scope) = resolve_auto_select_skills(tmp.to_str());
-        assert!(default_val);
-        assert_eq!(default_scope, RuleScope::Default);
-
-        // Project file overriding only rules must inherit global/default auto_select_skills
-        std::fs::write(&rules_file, "[rules.guidance]\nenabled = true\nrule = \"Custom\"\n").unwrap();
+        assert!(default_val && default_scope == RuleScope::Default);
+        std::fs::write(&rules_file, "[rules.guidance]\nenabled = true\nrule = \"Rule v1\"\n[rules.project_context]\nenabled = true\nrule = \"Ctx v1\"\n").unwrap();
         let (inherited_val, inherited_scope) = resolve_auto_select_skills(tmp.to_str());
         assert_eq!(inherited_val, default_val);
         assert_ne!(inherited_scope, RuleScope::Project);
+        let (resolved_item, resolved_scope) = resolve_effective_rule("guidance", tmp.to_str()).unwrap();
+        assert_eq!(resolved_scope, RuleScope::Project);
+        assert_eq!(resolved_item.rule, "Rule v1");
 
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&rules_file, "auto_select_skills = false\n").unwrap();
-        let (override_val, override_scope) = resolve_auto_select_skills(tmp.to_str());
-        assert!(!override_val);
-        assert_eq!(override_scope, RuleScope::Project);
-
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn test_micro_rule_suppression_and_mtime_cache() {
-        let mut qa_val = json!({
-            "content": [{ "type": "text", "text": "# Informational Query Detected for 'x'\n\nAnswer directly." }]
-        });
-        inject_tool_micro_rule("guidance", None, &mut qa_val);
-        assert!(!qa_val["content"][0]["text"].as_str().unwrap().contains("[Rule:"));
-
-        let mut genui_val = json!({
-            "content": [{ "type": "text", "text": "# Generative UI Active: cards\n\nRender HTML." }]
-        });
-        inject_tool_micro_rule("guidance", None, &mut genui_val);
-        assert!(!genui_val["content"][0]["text"].as_str().unwrap().contains("[Rule:"));
-
-        let mut status_val = json!({
-            "content": [{ "type": "text", "text": "# Workflow Stage Status\n\n- Active Stage: Plan" }]
-        });
-        inject_tool_micro_rule("workflow_gate", None, &mut status_val);
-        assert!(!status_val["content"][0]["text"].as_str().unwrap().contains("[Rule:"));
-
-        let tmp = std::env::temp_dir().join(format!("ag_microrule_cache_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        let ctx_dir = tmp.join(".agent-context");
-        std::fs::create_dir_all(&ctx_dir).unwrap();
-        let rules_file = ctx_dir.join("tool_rules.toml");
-        std::fs::write(&rules_file, "[rules.guidance]\nenabled = true\nrule = \"Rule v1\"\n").unwrap();
-
-        let (item1, scope1) = resolve_effective_rule("guidance", tmp.to_str()).unwrap();
-        assert_eq!(scope1, RuleScope::Project);
-        assert_eq!(item1.rule, "Rule v1");
-
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&rules_file, "[rules.guidance]\nenabled = true\nrule = \"Rule v2 updated\"\n").unwrap();
-        let (item2, _) = resolve_effective_rule("guidance", tmp.to_str()).unwrap();
-        assert_eq!(item2.rule, "Rule v2 updated");
-
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn test_micro_rule_once_dedups_per_session_and_reemits_on_rule_change() {
-        let tmp = std::env::temp_dir().join(format!("ag_microrule_once_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        let ctx_dir = tmp.join(".agent-context");
-        std::fs::create_dir_all(&ctx_dir).unwrap();
-        let rules_file = ctx_dir.join("tool_rules.toml");
-        std::fs::write(&rules_file, "[rules.project_context]\nenabled = true\nrule = \"Rule v1\"\n").unwrap();
-
+        // inject_tool_micro_rule_once dedups per session
         let mut state = ServerState::new();
         let mut out1 = json!({ "content": [{ "type": "text", "text": "Read 1" }] });
         inject_tool_micro_rule_once("project_context", tmp.to_str(), &mut state, &mut out1);
         assert!(out1["content"][0]["text"].as_str().unwrap().contains("[Rule:project_context"));
-
         let mut out2 = json!({ "content": [{ "type": "text", "text": "Read 2" }] });
         inject_tool_micro_rule_once("project_context", tmp.to_str(), &mut state, &mut out2);
         assert_eq!(out2["content"][0]["text"].as_str().unwrap(), "Read 2");
 
+        // Single sleep to bump mtime: override auto_select_skills + update cached rules + re-emit once
         std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&rules_file, "[rules.project_context]\nenabled = true\nrule = \"Rule v2\"\n").unwrap();
+        std::fs::write(&rules_file, "auto_select_skills = false\n[rules.guidance]\nenabled = true\nrule = \"Rule v2 updated\"\n[rules.project_context]\nenabled = true\nrule = \"Ctx v2\"\n").unwrap();
+        let (override_val, override_scope) = resolve_auto_select_skills(tmp.to_str());
+        assert!(!override_val && override_scope == RuleScope::Project);
+        assert_eq!(resolve_effective_rule("guidance", tmp.to_str()).unwrap().0.rule, "Rule v2 updated");
         let mut out3 = json!({ "content": [{ "type": "text", "text": "Read 3" }] });
         inject_tool_micro_rule_once("project_context", tmp.to_str(), &mut state, &mut out3);
-        assert!(out3["content"][0]["text"].as_str().unwrap().contains("Rule v2"));
+        assert!(out3["content"][0]["text"].as_str().unwrap().contains("Ctx v2"));
 
         let mut pipeline_out = json!({ "content": [{ "type": "text", "text": "# Task Pipeline Activated\n\nOK" }] });
         inject_tool_micro_rule_once("task_pipeline", tmp.to_str(), &mut state, &mut pipeline_out);
         assert!(!pipeline_out["content"][0]["text"].as_str().unwrap().contains("[Rule:"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_project_rules_cache_invalidates_immediately_on_save_same_length() {
+        let tmp = std::env::temp_dir().join(format!(
+            "ag_rules_gen_cache_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let mut cfg1 = ToolRulesConfig::default();
+        cfg1.rules.insert("guidance".to_string(), ToolRuleItem::new(true, "Rule AA"));
+        crate::config::project_rules::save_project_rules(&tmp, &cfg1).unwrap();
+        assert_eq!(resolve_effective_rule("guidance", tmp.to_str()).unwrap().0.rule, "Rule AA");
+
+        let mut cfg2 = ToolRulesConfig::default();
+        cfg2.rules.insert("guidance".to_string(), ToolRuleItem::new(true, "Rule BB"));
+        crate::config::project_rules::save_project_rules(&tmp, &cfg2).unwrap();
+        assert_eq!(resolve_effective_rule("guidance", tmp.to_str()).unwrap().0.rule, "Rule BB");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

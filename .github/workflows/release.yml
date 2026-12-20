@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release Tag to build (e.g. v2.0.8)'
+        description: 'Release Tag to build (e.g. v2.1.0)'
         required: false
         type: string
 
@@ -131,7 +131,7 @@ jobs:
           bash scripts/sign-binary.sh "target/${{ matrix.target }}/release/${{ matrix.binary_name }}"
           if [ "${{ matrix.os }}" = "ubuntu-latest" ] || [ "${{ matrix.target }}" = "aarch64-apple-darwin" ]; then
             chmod +x "target/${{ matrix.target }}/release/${{ matrix.binary_name }}"
-            ./target/${{ matrix.target }}/release/${{ matrix.binary_name }} --fingerprint || true
+            ./target/${{ matrix.target }}/release/${{ matrix.binary_name }} --fingerprint
           fi
 
       - name: Package artifacts (Unix)
@@ -154,19 +154,81 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path "target\${{ matrix.target }}\release\${{ matrix.binary_name }}" -DestinationPath "${{ matrix.artifact_name }}" -Force
+          $files = @("target\${{ matrix.target }}\release\${{ matrix.binary_name }}")
+          $sig = "target\${{ matrix.target }}\release\${{ matrix.binary_name }}.sig"
+          if (Test-Path $sig) { $files += $sig }
+          Compress-Archive -Path $files -DestinationPath "${{ matrix.artifact_name }}" -Force
           $hash = (Get-FileHash -Path "${{ matrix.artifact_name }}" -Algorithm SHA256).Hash.ToLower()
           "$hash  ${{ matrix.artifact_name }}" | Out-File -FilePath "${{ matrix.artifact_name }}.sha256" -Encoding ascii
 
       - name: Upload artifact to GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '' || inputs.tag_name != ''
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
         with:
-          tag_name: ${{ inputs.release_tag || inputs.tag_name || github.ref_name }}
-          name: ${{ inputs.release_tag || inputs.tag_name || github.ref_name }}
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: ${{ inputs.release_tag || github.ref_name }}
           files: |
             ${{ matrix.artifact_name }}
             ${{ matrix.artifact_name }}.sha256
           generate_release_notes: true
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  update-homebrew:
+    name: Update Homebrew Formula Digests
+    needs: build-release
+    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Populate real SHA256 digests in Homebrew formula
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          mkdir -p /tmp/ag-sha
+          for asset in agent-guidance-macos-aarch64.tar.gz agent-guidance-macos-x86_64.tar.gz agent-guidance-linux-x86_64.tar.gz; do
+            gh release download "$RELEASE_TAG" -p "${asset}.sha256" -D /tmp/ag-sha --clobber
+          done
+          SHA_ARM="$(awk '{print tolower($1)}' /tmp/ag-sha/agent-guidance-macos-aarch64.tar.gz.sha256 | head -n1)"
+          SHA_X64="$(awk '{print tolower($1)}' /tmp/ag-sha/agent-guidance-macos-x86_64.tar.gz.sha256 | head -n1)"
+          SHA_LNX="$(awk '{print tolower($1)}' /tmp/ag-sha/agent-guidance-linux-x86_64.tar.gz.sha256 | head -n1)"
+          python3 - "$VERSION" "$RELEASE_TAG" "$SHA_ARM" "$SHA_X64" "$SHA_LNX" <<'PY'
+          import re, sys
+          from pathlib import Path
+          version, tag, sha_arm, sha_x64, sha_lnx = sys.argv[1:6]
+          for s in (sha_arm, sha_x64, sha_lnx):
+              assert re.fullmatch(r"[0-9a-f]{64}", s), f"invalid sha256: {s!r}"
+          p = Path("packaging/homebrew/agent-guidance.rb")
+          text = p.read_text(encoding="utf-8")
+          text = re.sub(r'version\s+"[^"]+"', f'version "{version}"', text, count=1)
+          text = re.sub(r'releases/download/v[^/]+/', f'releases/download/{tag}/', text)
+          digests = {
+              "agent-guidance-macos-aarch64.tar.gz": sha_arm,
+              "agent-guidance-macos-x86_64.tar.gz": sha_x64,
+              "agent-guidance-linux-x86_64.tar.gz": sha_lnx,
+          }
+          for asset, digest in digests.items():
+              text, n = re.subn(
+                  rf'(url\s+"[^"]*{re.escape(asset)}"\s*\n\s*sha256\s+)(?::no_check|"[0-9a-f]{{64}}"|"PLACEHOLDER_[A-Z0-9_]+")',
+                  rf'\1"{digest}"',
+                  text,
+                  count=1,
+              )
+              assert n == 1, f"failed to update sha256 for {asset}"
+          p.write_text(text, encoding="utf-8", newline="\n")
+          PY
+          echo "Updated packaging/homebrew/agent-guidance.rb:"
+          cat packaging/homebrew/agent-guidance.rb
+
+      - name: Upload updated Homebrew formula to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: packaging/homebrew/agent-guidance.rb
+          token: ${{ secrets.GITHUB_TOKEN }}

@@ -142,7 +142,7 @@ function buildRulesHtml(container, data, project) {
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:4px;">
           <button class="btn btn-xs btn-outline btn-reset-default" data-tool="${safeName}" data-default="${escapeHtml(tool.default_rule)}" style="font-size:11px;padding:3px 8px;">${escapeHtml(t('rules.reset_default') || 'Reset Default')}</button>
-          <span style="font-size:11px;color:var(--text-muted);">${tool.name === 'task_pipeline' ? 'Turn 1 Init' : (tool.name === 'project_context' ? 'Code Reader' : 'Workflow Guard')}</span>
+          <span style="font-size:11px;color:var(--text-muted);">${escapeHtml(toolRoleLabel(tool.name))}</span>
         </div>
       </div>
     `;
@@ -151,6 +151,19 @@ function buildRulesHtml(container, data, project) {
   html += `</div>`;
   container.innerHTML = html;
   bindRulesEvents(container, project);
+}
+
+const TOOL_ROLE_LABELS = {
+  task_pipeline: 'Turn 1 Init',
+  select_skills: 'Skill Routing',
+  guidance: 'Workflow Guidance',
+  project_context: 'Code Reader',
+  workflow_gate: 'Workflow Guard',
+  session_continuity: 'Session State',
+};
+
+function toolRoleLabel(name) {
+  return TOOL_ROLE_LABELS[name] || 'Workflow Guard';
 }
 
 function bindRevertEvent(revertBtn, project) {

@@ -2,7 +2,7 @@
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
-export const ZOOM_BOUNDS = {
+const ZOOM_BOUNDS = {
   '3d': { min: 0.35, max: 3.2 },
   '2d': { min: 0.15, max: 3.5 }
 };
@@ -46,7 +46,7 @@ export function clampZoom(mode, value) {
   return Math.min(b.max, Math.max(b.min, value));
 }
 
-export function normalizeAngle(angle) {
+function normalizeAngle(angle) {
   let a = angle;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;

@@ -22,150 +22,44 @@ fn call_context(args: serde_json::Value, state: &mut ServerState) -> String {
 }
 
 #[test]
-fn test_single_file_read_and_authorize_in_build_stage() {
+fn test_single_file_read_authorize_build_plan_aliases_mod_and_new() {
     let temp = create_temp_dir();
-    let file = temp.join("src/main.rs");
-    fs::write(&file, "fn main() { println!(\"hello\"); }").unwrap();
+    let proj = temp.to_string_lossy().to_string();
+    fs::write(temp.join("src/main.rs"), "fn main() { println!(\"hello\"); }").unwrap();
+    fs::write(temp.join("src/model.rs"), "pub struct Model;").unwrap();
+    fs::write(temp.join("src/handler.rs"), "pub fn handle() {}").unwrap();
 
-    let mut state = ServerState::new();
-    state.workspace_roots = vec![temp.to_string_lossy().to_string()];
-    state.plan_approved = true;
-    state.workflow_stage = "Build".to_string();
+    // Build stage: read + authorize + aliases
+    let mut s_build = ServerState::new();
+    s_build.workspace_roots = vec![proj.clone()];
+    s_build.plan_approved = true;
+    s_build.workflow_stage = "Build".to_string();
 
-    let res = call_context(
-        json!({
-            "operation": "read",
-            "project_path": temp.to_string_lossy(),
-            "relative_path": "src/main.rs",
-            "authorize": true,
-            "justification": "Refactor entrypoint for modularity"
-        }),
-        &mut state,
-    );
+    let r_build = call_context(json!({ "operation": "read", "project_path": &proj, "relative_path": "src/main.rs", "authorize": true, "justification": "Refactor entrypoint for modularity" }), &mut s_build);
+    assert!(r_build.contains("# Bounded File Content: src/main.rs") && r_build.contains("## Direct Edit Authorization Report") && r_build.contains("PASSED") && s_build.edit_authorized);
 
-    assert!(res.contains("# Bounded File Content: src/main.rs"));
-    assert!(res.contains("## Direct Edit Authorization Report"));
-    assert!(res.contains("PASSED"));
-    assert!(state.edit_authorized);
+    for op in ["read_and_authorize", "read_auth"] {
+        let r_alias = call_context(json!({ "operation": op, "project_path": &proj, "relative_path": "src/handler.rs" }), &mut s_build);
+        assert!(r_alias.contains("## Direct Edit Authorization Report") && r_alias.contains("src/handler.rs"), "op={op}");
+    }
 
-    let _ = fs::remove_dir_all(&temp);
-}
+    // Plan stage: deferred queue, modularity guard, and pending new file
+    let mut s_plan = ServerState::new();
+    s_plan.workspace_roots = vec![proj.clone()];
+    s_plan.plan_approved = false;
+    s_plan.workflow_stage = "Plan".to_string();
 
-#[test]
-fn test_single_file_read_and_authorize_in_plan_stage() {
-    let temp = create_temp_dir();
-    let file = temp.join("src/model.rs");
-    fs::write(&file, "pub struct Model;").unwrap();
+    let r_plan = call_context(json!({ "operation": "read", "project_path": &proj, "relative_path": "src/model.rs", "authorize": true, "justification": "Add fields to domain model" }), &mut s_plan);
+    assert!(r_plan.contains("# Bounded File Content: src/model.rs") && r_plan.contains("Deferred Pre-Authorization Queued"));
+    assert_eq!(s_plan.drain_deferred_authorized_paths(), vec!["src/model.rs"]);
 
-    let mut state = ServerState::new();
-    state.workspace_roots = vec![temp.to_string_lossy().to_string()];
-    state.plan_approved = false;
-    state.workflow_stage = "Plan".to_string();
+    let r_mod = call_context(json!({ "operation": "read_and_authorize", "project_path": &proj, "relative_path": "src/shared_services.rs", "justification": "Add plural service container" }), &mut s_plan);
+    assert!(r_mod.contains("Deferred Pre-Authorization Queued") && r_mod.contains("DOMAIN_COHESION_ADVISORY"));
+    assert_eq!(s_plan.drain_deferred_authorized_paths(), vec!["src/shared_services.rs"]);
 
-    let res = call_context(
-        json!({
-            "operation": "read",
-            "project_path": temp.to_string_lossy(),
-            "relative_path": "src/model.rs",
-            "authorize": true,
-            "justification": "Add fields to domain model"
-        }),
-        &mut state,
-    );
-
-    assert!(res.contains("# Bounded File Content: src/model.rs"));
-    assert!(res.contains("Deferred Pre-Authorization Queued"));
-    assert_eq!(state.drain_deferred_authorized_paths(), vec!["src/model.rs"]);
-
-    let _ = fs::remove_dir_all(&temp);
-}
-
-#[test]
-fn test_operation_alias_read_and_authorize() {
-    let temp = create_temp_dir();
-    let file = temp.join("src/handler.rs");
-    fs::write(&file, "pub fn handle() {}").unwrap();
-
-    let mut state = ServerState::new();
-    state.workspace_roots = vec![temp.to_string_lossy().to_string()];
-    state.plan_approved = true;
-    state.workflow_stage = "Build".to_string();
-
-    // 1. Test alias 'read_and_authorize'
-    let res1 = call_context(
-        json!({
-            "operation": "read_and_authorize",
-            "project_path": temp.to_string_lossy(),
-            "relative_path": "src/handler.rs"
-        }),
-        &mut state,
-    );
-    assert!(res1.contains("## Direct Edit Authorization Report"));
-    assert!(res1.contains("src/handler.rs"));
-
-    // 2. Test alias 'read_auth'
-    let res2 = call_context(
-        json!({
-            "operation": "read_auth",
-            "project_path": temp.to_string_lossy(),
-            "relative_path": "src/handler.rs"
-        }),
-        &mut state,
-    );
-    assert!(res2.contains("## Direct Edit Authorization Report"));
-
-    let _ = fs::remove_dir_all(&temp);
-}
-
-#[test]
-fn test_single_file_read_auth_modularity_guard() {
-    let temp = create_temp_dir();
-
-    let mut state = ServerState::new();
-    state.workspace_roots = vec![temp.to_string_lossy().to_string()];
-    state.plan_approved = false;
-    state.workflow_stage = "Plan".to_string();
-
-    let res = call_context(
-        json!({
-            "operation": "read_and_authorize",
-            "project_path": temp.to_string_lossy(),
-            "relative_path": "src/shared_services.rs",
-            "justification": "Add plural service container"
-        }),
-        &mut state,
-    );
-
-    assert!(res.contains("Deferred Pre-Authorization Queued"));
-    assert!(res.contains("DOMAIN_COHESION_ADVISORY"));
-    assert_eq!(state.drain_deferred_authorized_paths(), vec!["src/shared_services.rs"]);
-
-    let _ = fs::remove_dir_all(&temp);
-}
-
-#[test]
-fn test_single_file_read_pending_new_file() {
-    let temp = create_temp_dir();
-
-    let mut state = ServerState::new();
-    state.workspace_roots = vec![temp.to_string_lossy().to_string()];
-    state.plan_approved = false;
-    state.workflow_stage = "Plan".to_string();
-
-    let res = call_context(
-        json!({
-            "operation": "read",
-            "project_path": temp.to_string_lossy(),
-            "relative_path": "src/domain/user.rs",
-            "authorize": true
-        }),
-        &mut state,
-    );
-
-    assert!(res.contains("# Pending New File: src/domain/user.rs"));
-    assert!(res.contains("// [NEW FILE - Pending Creation]"));
-    assert!(res.contains("Deferred Pre-Authorization Queued"));
-    assert_eq!(state.drain_deferred_authorized_paths(), vec!["src/domain/user.rs"]);
+    let r_new = call_context(json!({ "operation": "read", "project_path": &proj, "relative_path": "src/domain/user.rs", "authorize": true }), &mut s_plan);
+    assert!(r_new.contains("# Pending New File: src/domain/user.rs") && r_new.contains("// [NEW FILE - Pending Creation]") && r_new.contains("Deferred Pre-Authorization Queued"));
+    assert_eq!(s_plan.drain_deferred_authorized_paths(), vec!["src/domain/user.rs"]);
 
     let _ = fs::remove_dir_all(&temp);
 }

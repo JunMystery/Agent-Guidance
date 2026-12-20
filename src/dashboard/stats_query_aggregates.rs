@@ -1,11 +1,6 @@
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
-#[allow(dead_code)]
-pub fn query_hourly_savings(conn: &Connection, now: i64, is_proj: bool, p1: &str, p2: &str) -> Vec<Value> {
-    super::stats_chart_query::query_adaptive_savings(conn, now, "past_24h", is_proj, p1, p2)
-}
-
 pub fn query_phase_and_gov(conn: &Connection, cutoff: i64, is_proj: bool, p1: &str, p2: &str) -> (Value, Value) {
     let sql = if is_proj {
         "SELECT tool_name, LOWER(COALESCE(operation, '')), LOWER(COALESCE(target, '')), COUNT(*) FROM tool_calls WHERE started_at >= ?1 AND (tool_name = 'task_pipeline' OR tool_name = 'workflow_gate' OR (tool_name = 'guidance' AND operation = 'verify')) AND (project_path = ?2 COLLATE NOCASE OR project_path = ?3 COLLATE NOCASE OR rtrim(project_path, '/\\') = ?2 COLLATE NOCASE OR rtrim(project_path, '/\\') = ?3 COLLATE NOCASE) GROUP BY tool_name, LOWER(COALESCE(operation, '')), LOWER(COALESCE(target, ''))"

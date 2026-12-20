@@ -111,8 +111,6 @@ fn generate_zoom_slice_heuristic(content: &str, file_path: &str, target_symbol: 
 
     Some(ZoomSliceResult {
         sliced_content,
-        original_lines: total_lines,
-        sliced_lines,
         folded_functions_count: folded_count,
         savings_percent,
         target_found: true,

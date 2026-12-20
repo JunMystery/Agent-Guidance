@@ -6,7 +6,6 @@ import { renderSkillsView } from './render/skillsView.js';
 import { initSettingsView } from './render/settingsView.js';
 import { renderRulesView } from './render/rulesView.js';
 import { startPoll, stopPoll } from './poll.js';
-import { changeProjectPath, closeDirBrowser, selectDirPath } from './dirBrowser.js';
 import { initI18n, getLanguage, setLanguage, onLanguageChange } from './i18n/index.js';
 import { initSidebar, toggleSidebar, toggleSidebarCollapse } from './sidebar.js';
 import { initProjectSelector } from './projectSelect.js';
@@ -20,7 +19,7 @@ export async function loadAndRenderGraph() {
   renderGraphView(data);
 }
 
-export async function loadAndRenderLogs() {
+async function loadAndRenderLogs() {
   await renderLogsView();
 }
 
@@ -143,6 +142,3 @@ document.addEventListener('DOMContentLoaded', () => {
 window.toggleSidebar = toggleSidebar;
 window.toggleSidebarCollapse = toggleSidebarCollapse;
 window.refreshEmbedStatus = refreshEmbedStatus;
-window.changeProjectPath = changeProjectPath;
-window.closeDirBrowser = closeDirBrowser;
-window.selectDirPath = selectDirPath;

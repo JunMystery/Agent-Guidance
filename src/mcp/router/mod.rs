@@ -1,3 +1,4 @@
+pub mod prompts;
 pub mod resources;
 pub mod tools;
 
@@ -7,7 +8,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
+const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
 fn is_known_tool(name: &str) -> bool {
     matches!(
@@ -43,6 +44,7 @@ fn switch_session_state(state: &mut ServerState, clean_id: &str, proj_hint: Opti
         }
     }
 
+    crate::mcp::state::locks::release_session_leases(&state.session_id);
     state.reset_for_context_switch();
     state.priority_gate_passed = false;
     state.last_session_start = None;
@@ -126,7 +128,8 @@ pub fn handle_request(
                 "protocolVersion": protocol_version,
                 "capabilities": {
                     "tools": {},
-                    "resources": {}
+                    "resources": {},
+                    "prompts": {}
                 },
                 "serverInfo": {
                     "name": "Agent Guidance MCP Rust",
@@ -149,6 +152,8 @@ pub fn handle_request(
             Ok(json!({}))
         }
         "ping" => Ok(json!({})),
+        "prompts/list" => Ok(prompts::handle_list()),
+        "prompts/get" => prompts::handle_get(params),
         "resources/list" => Ok(resources::handle_list()),
         "resources/templates/list" => Ok(resources::handle_templates_list()),
         "resources/read" => resources::handle_read(params, state),
@@ -202,6 +207,12 @@ pub fn handle_request(
             }
 
             if let Err(err_msg) = state.can_call_tool(name, &arguments) {
+                let op = arguments
+                    .get("operation")
+                    .or_else(|| arguments.get("action"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let structured = crate::mcp::tools::build_structured_content(name, op, &err_msg, state);
                 return Ok(json!({
                     "content": [
                         {
@@ -209,6 +220,7 @@ pub fn handle_request(
                             "text": err_msg
                         }
                     ],
+                    "structuredContent": structured,
                     "isError": true
                 }));
             }
@@ -219,11 +231,12 @@ pub fn handle_request(
     }
 }
 
-#[allow(dead_code)]
 pub fn is_read_only_request(method: &str, params: &Option<Value>) -> bool {
     match method {
         "notifications/initialized"
         | "ping"
+        | "prompts/list"
+        | "prompts/get"
         | "resources/list"
         | "resources/templates/list"
         | "resources/read"

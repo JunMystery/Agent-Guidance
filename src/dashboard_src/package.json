@@ -1,15 +1,13 @@
 {
   "name": "agent-guidance-dashboard",
-  "version": "2.0.8",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "test:watch": "vitest",
-    "test:e2e": "playwright test || echo 'Playwright not installed — skipping e2e'"
+    "test:watch": "vitest"
   },
   "devDependencies": {
-    "vitest": "^2.1.0",
-    "@playwright/test": "^1.48.0"
+    "vitest": "^2.1.0"
   }
 }

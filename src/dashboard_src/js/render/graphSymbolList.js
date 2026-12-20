@@ -1,4 +1,5 @@
 import { t } from '../i18n/index.js';
+import { escapeHtml } from '../dom.js';
 
 // Hierarchical File -> Function Symbol List Component (Parallel Graph Navigator)
 
@@ -196,10 +197,4 @@ export function initGraphSymbolList(container, nodes, onSelectNode) {
       });
     }
   };
-}
-
-function escapeHtml(str) {
-  return String(str || '').replace(/[&<>"']/g, m => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[m]));
 }

@@ -21,131 +21,57 @@ fn create_manual_skill_project(tag: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn test_select_skills_flow() {
-    let manual_proj = create_manual_skill_project("flow");
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
+fn test_select_skills_manual_mode_flows() {
+    let manual_proj = create_manual_skill_project("manual");
+    let proj = manual_proj.to_str().unwrap();
 
-    state.pending_skill_proposals = vec![
-        (
-            "agent-guidance".to_string(),
-            "skills/agent-guidance/SKILL.md".to_string(),
-            0.95,
-        ),
-        (
-            "test-skill".to_string(),
-            "skills/test-skill/SKILL.md".to_string(),
-            0.80,
-        ),
+    // 1. Flow with pending proposals
+    let mut s = ServerState::new();
+    s.plan_approved = true;
+    s.set_stage("Build").unwrap();
+    s.pending_skill_proposals = vec![
+        ("agent-guidance".to_string(), "skills/agent-guidance/SKILL.md".to_string(), 0.95),
+        ("test-skill".to_string(), "skills/test-skill/SKILL.md".to_string(), 0.80),
     ];
+    let blocked = handle_tool_call("select_skills", json!({ "skills": ["agent-guidance"], "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(blocked.contains("USER_CONFIRMATION_REQUIRED"));
 
-    // 1. Unconfirmed selection while auto_select_skills=false and proposals exist is BLOCKED
-    let blocked_res = handle_tool_call(
-        "select_skills",
-        json!({ "skills": ["agent-guidance"], "project_path": manual_proj.to_str().unwrap() }),
-        &mut state,
-    );
-    assert!(blocked_res.is_ok());
-    let blocked_text = blocked_res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(blocked_text.contains("USER_CONFIRMATION_REQUIRED"));
+    let skip_blocked = handle_tool_call("select_skills", json!({ "skills": [], "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(skip_blocked.contains("USER_CONFIRMATION_REQUIRED") && !s.pending_skill_proposals.is_empty());
 
-    // 2. Confirmed selection succeeds
-    let res = handle_tool_call(
-        "select_skills",
-        json!({ "skills": ["agent-guidance"], "user_confirmed": true, "project_path": manual_proj.to_str().unwrap() }),
-        &mut state,
-    );
-    assert!(res.is_ok());
-    let text = res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(text.contains("# Skill Selection Confirmed"));
-    assert!(text.contains("agent-guidance"));
+    let ok_text = handle_tool_call("select_skills", json!({ "skills": ["agent-guidance"], "user_confirmed": true, "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(ok_text.contains("# Skill Selection Confirmed") && ok_text.contains("agent-guidance") && s.pending_skill_proposals.is_empty());
 
-    // 3. State cleared after selection
-    assert!(state.pending_skill_proposals.is_empty());
-
-    // 4. Select with empty array when no proposals remain
-    let empty_res = handle_tool_call("select_skills", json!({ "skills": [], "project_path": manual_proj.to_str().unwrap() }), &mut state);
-    assert!(empty_res.is_ok());
-    let empty_text = empty_res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let empty_text = handle_tool_call("select_skills", json!({ "skills": [], "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(empty_text.contains("No skills selected"));
 
-    let _ = std::fs::remove_dir_all(&manual_proj);
-}
+    // 2. Confirming skill via user_message must NOT approve code plan
+    let mut s_msg = ServerState::new();
+    s_msg.workflow_stage = "Plan".to_string();
+    s_msg.pending_skill_proposals = vec![("agent-guidance".to_string(), "skills/agent-guidance/SKILL.md".to_string(), 1.1)];
+    let msg_text = handle_tool_call("select_skills", json!({ "skills": ["agent-guidance"], "user_message": "ok", "project_path": proj }), &mut s_msg)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(msg_text.contains("Skill Selection Confirmed") && !s_msg.plan_approved);
 
-#[test]
-fn test_select_skills_direct_fallback_when_proposals_empty() {
-    let manual_proj = create_manual_skill_project("fallback");
-    let mut state = ServerState::new();
-    // proposals is empty
-    assert!(state.pending_skill_proposals.is_empty());
+    // 3. Direct fallback when proposals are empty
+    let mut s_fb = ServerState::new();
+    let fb_blk = handle_tool_call("select_skills", json!({ "skills": ["android-clean-architecture"], "project_path": proj }), &mut s_fb)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(fb_blk.contains("USER_CONFIRMATION_REQUIRED") && fb_blk.contains("ask_question"));
 
-    // 1. Unconfirmed selection when auto_select_skills=false is strictly BLOCKED
-    let blocked_res = handle_tool_call(
-        "select_skills",
-        json!({
-            "skills": ["android-clean-architecture"],
-            "project_path": manual_proj.to_str().unwrap()
-        }),
-        &mut state,
-    );
-    assert!(blocked_res.is_ok());
-    let blocked_text = blocked_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(blocked_text.contains("USER_CONFIRMATION_REQUIRED"));
-    assert!(blocked_text.contains("ask_question"));
-
-    // 2. Confirmed selection succeeds
-    let res = handle_tool_call(
-        "select_skills",
-        json!({
-            "skills": ["android-clean-architecture"],
-            "user_confirmed": true,
-            "project_path": manual_proj.to_str().unwrap()
-        }),
-        &mut state,
-    );
-    assert!(res.is_ok());
-    let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("Skill Selection Confirmed"));
-    assert!(text.contains("android-clean-architecture [Embedded Catalog]"));
-
-    // 3. Autonomous subagent execution succeeds
-    let auto_res = handle_tool_call(
-        "select_skills",
-        json!({
-            "skills": ["android-clean-architecture"],
-            "autonomous": true,
-            "project_path": manual_proj.to_str().unwrap()
-        }),
-        &mut state,
-    );
-    assert!(auto_res.is_ok());
-    let auto_text = auto_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(auto_text.contains("Skill Selection Confirmed"));
-
-    // 4. Formatted proposal string with description and score succeeds
-    let fmt_res = handle_tool_call(
-        "select_skills",
-        json!({
-            "skills": ["android-clean-architecture: Modern Clean Architecture (Score: 0.95)"],
-            "user_confirmed": true,
-            "project_path": manual_proj.to_str().unwrap()
-        }),
-        &mut state,
-    );
-    assert!(fmt_res.is_ok());
-    let fmt_text = fmt_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(fmt_text.contains("Skill Selection Confirmed"));
-    assert!(fmt_text.contains("android-clean-architecture [Embedded Catalog]"));
+    for extra in [
+        json!({ "skills": ["android-clean-architecture"], "user_confirmed": true, "project_path": proj }),
+        json!({ "skills": ["android-clean-architecture"], "autonomous": true, "project_path": proj }),
+        json!({ "skills": ["android-clean-architecture: Modern Clean Architecture (Score: 0.95)"], "user_confirmed": true, "project_path": proj }),
+    ] {
+        let t = handle_tool_call("select_skills", extra.clone(), &mut s_fb)
+            .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(t.contains("Skill Selection Confirmed") && t.contains("android-clean-architecture [Embedded Catalog]"), "args={extra}");
+    }
 
     let _ = std::fs::remove_dir_all(&manual_proj);
 }
@@ -176,40 +102,4 @@ fn test_select_skills_auto_select_enabled_by_default() {
     assert!(state.pending_skill_proposals.is_empty());
 
     let _ = std::fs::remove_dir_all(&tmp);
-}
-
-#[test]
-fn test_select_skills_user_message_does_not_approve_plan_and_blocks_skip_with_proposals() {
-    let manual_proj = create_manual_skill_project("usermsg");
-    let mut state = ServerState::new();
-    state.workflow_stage = "Plan".to_string();
-    state.plan_approved = false;
-    state.pending_skill_proposals = vec![(
-        "agent-guidance".to_string(),
-        "skills/agent-guidance/SKILL.md".to_string(),
-        1.1,
-    )];
-
-    // Passing empty skills without user_confirmed while auto_select_skills=false and proposals exist must be blocked
-    let skip_blocked = handle_tool_call(
-        "select_skills",
-        json!({ "skills": [], "project_path": manual_proj.to_str().unwrap() }),
-        &mut state,
-    )
-    .unwrap();
-    let skip_text = skip_blocked["content"][0]["text"].as_str().unwrap();
-    assert!(skip_text.contains("USER_CONFIRMATION_REQUIRED"));
-    assert!(!state.pending_skill_proposals.is_empty());
-
-    // Confirming skill via user_message must NOT auto-approve the code implementation plan
-    let ok_res = handle_tool_call(
-        "select_skills",
-        json!({ "skills": ["agent-guidance"], "user_message": "ok", "project_path": manual_proj.to_str().unwrap() }),
-        &mut state,
-    )
-    .unwrap();
-    assert!(ok_res["content"][0]["text"].as_str().unwrap().contains("Skill Selection Confirmed"));
-    assert!(!state.plan_approved);
-
-    let _ = std::fs::remove_dir_all(&manual_proj);
 }

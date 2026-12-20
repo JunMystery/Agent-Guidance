@@ -6,13 +6,11 @@ use super::types::{AstLanguage, AstSymbol};
 use super::engine::AstEngine;
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct ZoomSliceResult {
     pub sliced_content: String,
-    pub original_lines: usize,
-    pub sliced_lines: usize,
     pub folded_functions_count: usize,
     pub savings_percent: usize,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub target_found: bool,
 }
 
@@ -133,8 +131,6 @@ pub(crate) fn generate_zoom_slice_from_symbols(
 
     Some(ZoomSliceResult {
         sliced_content,
-        original_lines: total_lines,
-        sliced_lines,
         folded_functions_count: folded_count,
         savings_percent,
         target_found: true,

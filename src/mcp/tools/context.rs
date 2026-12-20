@@ -142,14 +142,7 @@ pub(crate) fn handle(
                             .active_architecture_pattern
                             .clone()
                             .unwrap_or_else(|| super::helpers::detect_project_architecture(&proj_path));
-                        std::thread::spawn(move || {
-                            if let Ok(idx) = IncrementalIndexer::new(&path) {
-                                let _ = idx.embed_symbols();
-                                let _ = idx.embed_chunks();
-                            }
-                            let engine = crate::context::graph_rag::GraphRagEngine::new(&path);
-                            let _ = engine.build_or_update(&arch);
-                        });
+                        spawn_background_reindex(path, arch);
                         state.emit_progress(
                             100,
                             Some(100),
@@ -219,4 +212,53 @@ pub(crate) fn handle(
     };
 
     Ok(format!("{}{}", sync_notice, resp))
+}
+
+fn spawn_background_reindex(path: std::path::PathBuf, arch: String) {
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+    use std::sync::{Mutex, OnceLock};
+
+    static IN_FLIGHT: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    let key = crate::mcp::state::workspace::canonicalize_or_normalize(&path);
+    let set = IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()));
+    if let Ok(mut guard) = set.lock()
+        && !guard.insert(key.clone())
+    {
+        tracing::debug!("Skipping duplicate background reindex for {:?}", key);
+        return;
+    }
+    std::thread::spawn(move || {
+        struct Guard(PathBuf);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                if let Some(m) = IN_FLIGHT.get()
+                    && let Ok(mut g) = m.lock()
+                {
+                    g.remove(&self.0);
+                }
+            }
+        }
+        let _guard = Guard(key);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            match IncrementalIndexer::new(&path) {
+                Ok(idx) => {
+                    if let Err(e) = idx.embed_symbols() {
+                        tracing::warn!("Background embed_symbols failed for {:?}: {}", path, e);
+                    }
+                    if let Err(e) = idx.embed_chunks() {
+                        tracing::warn!("Background embed_chunks failed for {:?}: {}", path, e);
+                    }
+                }
+                Err(e) => tracing::warn!("Background IncrementalIndexer init failed for {:?}: {}", path, e),
+            }
+            let engine = crate::context::graph_rag::GraphRagEngine::new(&path);
+            if let Err(e) = engine.build_or_update(&arch) {
+                tracing::warn!("Background GraphRAG refresh failed for {:?}: {}", path, e);
+            }
+        }));
+        if res.is_err() {
+            tracing::error!("Background reindex thread panicked for {:?}", path);
+        }
+    });
 }

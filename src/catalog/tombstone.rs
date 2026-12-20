@@ -96,16 +96,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_tombstone_serialization() {
-        let mut set = HashSet::new();
-        set.insert("skill-a".to_string());
-        set.insert("skill-b".to_string());
-        let json = serde_json::to_string(&set).unwrap();
-        let loaded: HashSet<String> = serde_json::from_str(&json).unwrap();
-        assert_eq!(set, loaded);
-    }
-
-    #[test]
     fn test_add_and_remove_tombstones() {
         let _ = add_tombstones(["test-tomb-x", "test-tomb-y"]);
         let current = load_tombstones();

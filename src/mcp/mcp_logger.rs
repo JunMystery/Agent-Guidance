@@ -151,15 +151,18 @@ where
         let conn = open_and_init_log_conn(db_path)?;
         *guard = Some((db_path.to_path_buf(), conn));
     }
-    let conn = &guard.as_ref().expect("cached conn").1;
-    match f(conn) {
+    let first_res = match guard.as_ref() {
+        Some((_, conn)) => f(conn),
+        None => return Err(anyhow::anyhow!("MCP log connection cache unexpectedly empty")),
+    };
+    match first_res {
         Ok(res) => Ok(res),
         Err(_) => {
             // Re-open once in case the underlying file was recreated or invalidated.
             let conn = open_and_init_log_conn(db_path)?;
+            let res = f(&conn);
             *guard = Some((db_path.to_path_buf(), conn));
-            let conn = &guard.as_ref().expect("reopened conn").1;
-            f(conn)
+            res
         }
     }
 }
@@ -304,11 +307,13 @@ mod tests {
     #[test]
     fn test_emergency_crash_file_write() {
         let dir = get_crash_log_dir();
-        write_emergency_crash_file(123456789, "CRASH", "test_src", "test crash message", Some("test stacktrace"));
         let crash_file = dir.join("crash.log");
+        let _ = fs::remove_file(&crash_file);
+        write_emergency_crash_file(123456789, "CRASH", "test_src", "test crash message", Some("test stacktrace"));
         assert!(crash_file.exists());
         let content = fs::read_to_string(&crash_file).unwrap_or_default();
         assert!(content.contains("test crash message"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

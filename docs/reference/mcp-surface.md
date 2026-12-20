@@ -83,11 +83,11 @@ select_skills(
 
 ### 3. `guidance` -- Standards & Skill Catalog
 
-Standards catalog, 2-stage vector search, 629 embedded skills, pre-code architecture blueprints, and empirical verification contracts. Supports 9 operations.
+Standards catalog, 2-stage vector search, 629 embedded skills, pre-code architecture blueprints, empirical verification contracts, and skill usage analytics. Supports 10 operations.
 
 ```python
 guidance(
-    operation: str,                    # required — search|get|list|precode|verify|workflow|ui_ux|docs|reindex_skills
+    operation: str,                    # required — search|get|list|precode|verify|workflow|ui_ux|docs|reindex_skills|analytics
     query: str | None = None,          # search query / keyword for search, docs, ui_ux, precode
     identifier: str | None = None,     # skill name/path for get / docs, or workflow stage for workflow (alias: topic)
     topic: str | None = None,          # alias for identifier on get / docs / workflow
@@ -110,6 +110,7 @@ guidance(
 | `verify` | `verification_command`, `expected_output_keyword` | Register empirical verification contract to satisfy anti-hallucination mandate. |
 | `ui_ux` | `query` | Retrieve UI/UX guidelines and modern design standards. |
 | `reindex_skills` | -- | Force refresh semantic vector index for skills and rebuild local passage cache (`~/.agent-guidance/passage_vectors.bin`). (Alias: `reindex`). |
+| `analytics` | -- | Return skill usage analytics from `usage.db` (Alias: `skill_analytics`). |
 
 **Examples:**
 ```python
@@ -213,6 +214,7 @@ workflow_gate(
     user_message: str | None = None,   # evaluate message for approval keywords
     allow_cross_workspace: bool = False, # explicitly permit editing outside primary workspace root
     verification_output: str | None = None, # command output matched against expected_output_keyword in pass_verification
+    exit_code: int | None = None,      # optional shell exit code for pass_verification (non-zero blocks verification)
 ) -> str
 ```
 
@@ -224,12 +226,12 @@ workflow_gate(
 | `status` | Display full workflow state: active stage, plan approval flag, fix attempt count, edit authorization status. |
 | `set_stage` | Manually transition workflow stage (`Context`, `Plan`, `Ask_Revise`, `Build`, `Test_Recheck`, `Fix`, `Proposal`, `Review`). |
 | `set_architecture` | Detect, lock, and persist architectural pattern in `.agent-context/architecture.json`. |
-| `authorize_edit` | Authorize editing a file. Attaches non-blocking project-adaptive AST quality advisories (calibrated P80/P85 + file role + `.agent-guidance.toml` overrides with repo-native split targets), `DOMAIN_COHESION_ADVISORY`, and cross-directory co-change hints, triggers zero-turn transition (`Plan -> Build` if approved), creates rollback snapshot, and unlocks write permission. |
+| `authorize_edit` | Authorize editing a file (recorded in `authorized_files`). Attaches non-blocking project-adaptive AST quality advisories (calibrated P80/P85 + file role + `.agent-guidance.toml` overrides with repo-native split targets), `DOMAIN_COHESION_ADVISORY`, and cross-directory co-change hints, triggers zero-turn transition (`Plan -> Build` if approved), creates rollback snapshot, and unlocks write permission. |
 | `advance` | Composite check, approval, and stage transition in a single call. Emits non-blocking post-edit quality and AST complexity advisories with static linter hints when advancing to `Proposal`/`Review`. (Alias: `advance_stage`). |
 | `approve_plan` | Record explicit plan approval (requires `user_confirmed=True` or approval keyword), clear Fast-Path flags, and transition to `Build`. Supports **Server-Side Auto-Auth**: automatically extracts target files from `implementation_plan.md` (or custom `artifact_path`), combines them with `relative_paths` and queued `deferred_authorized_paths`, and batch pre-authorizes them in 1 turn with soft domain cohesion and AST quality advisories. (Alias: `approve`). |
-| `pass_verification` | Validate `verification_output` against registered `expected_output_keyword` (when set), record empirical verification pass, and reset fix attempt counter. |
+| `pass_verification` | Validate optional `exit_code == 0` and `verification_output` against registered `expected_output_keyword` (when set; rejects `0 passed; 0 failed` zero-test output), record empirical verification pass, and reset fix attempt counter. |
 | `invalidate` | Write-through AST re-index for a specific `relative_path` after modification (rejecting `..` or NUL paths). (Alias: `sync_file`). |
-| `rollback` | Restore pre-edit file snapshots from `.agent-context/snapshots/{session_id}/<rel_path>` (preserving relative directory structure, no `.snapshot` suffix) and reset `verification_passed` and `modified_files`. |
+| `rollback` | Restore pre-edit file snapshots from `.agent-context/snapshots/{session_id}/<rel_path>` (preserving relative directory structure, no `.snapshot` suffix) and reset `verification_passed`, `authorized_files`, and `modified_files`. |
 
 #### Stage Lifecycle
 $$\text{Context} \longrightarrow \text{Plan} \longrightarrow \text{Ask\_Revise} \longrightarrow \text{Build} \longrightarrow \text{Test\_Recheck} \longrightarrow \text{Fix} \longrightarrow \text{Proposal / Review}$$
@@ -307,6 +309,7 @@ The MCP server returns standardized domain error codes in response text when exe
 | `PATH_TRAVERSAL_PROHIBITED` | `workflow_gate` | Path escapes workspace root via `..` or invalid symlink | Specify relative path inside project boundaries. |
 | `HIGH_RISK_JUSTIFICATION_REQUIRED` | `workflow_gate` | Modifying a critical hub file (>8 dependents) with justification < 10 chars | Provide detailed rationale and test verification plan in `justification`. |
 | `TEST_SAFETY_VIOLATION` | `guidance(verify)`, `workflow_gate(advance)` | Modified test has mock namespace/path mismatch (`TEST_MOCK_NAMESPACE_MISMATCH`) or `verification_command` targets prod/destructive state (`VERIFY_COMMAND_PROD_TARGET`) | Switch to `patch.object`/DI or exact imported module path, target temp/in-memory sandbox, or add `test-safety-allow: <rule>` when explicitly verified. |
+| `CONCURRENT_EDIT_CONFLICT` | `workflow_gate(authorize_edit)` | Another active session holds a TTL edit lease on the requested file | Wait for lease expiration or coordinate with the other session; leases auto-release on `Plan`/`Context`/`Ask_Revise`/`Proposal`, `rollback`, session switch, and disconnect. |
 
 > **Non-Blocking Quality & Test-Safety Advisories (v2.0.2+)**: Replaced the former hard-block error codes (`300_LOC_CAP_EXCEEDED`, `COMPOUND_FILE_NAME_PROHIBITED`, `MULTI_COMPONENT_NEW_FILE_PROHIBITED`) with non-blocking `DOMAIN_COHESION_ADVISORY`, `Post-Edit Quality & Complexity Advisory (Soft Limit)`, and data-boundary advisories (`TEST_UNSANDBOXED_REAL_STATE`, `TEST_UNSANDBOXED_APP_INIT`, `TEST_UNVERIFIED_SIDE_EFFECT_MOCK`, `PERSISTENCE_OVERWRITE_SAFETY`) surfaced by `workflow_gate` and `guidance(operation="verify")`.
 
@@ -316,9 +319,29 @@ The MCP server returns standardized domain error codes in response text when exe
 
 Resources provide direct read-only access to system status, embedded reference guides, and skill content:
 
-1. `agent-guidance://system/edit-allowed` — Read-only JSON resource returning whether file editing is authorized (`stage == "Build" && plan_approved && edit_authorized`).
+1. `agent-guidance://system/edit-allowed` — Read-only JSON resource returning whether file editing is authorized (`matches!(stage, "Build" | "Fix") && plan_approved && edit_authorized`).
 2. `standards://version` — JSON object containing server version and engine metadata.
 3. `standards://manifest` — JSON index of embedded standards and skill catalog metadata.
 4. `agent-guidance://system/priority` — Priority gate instructions returned when `PRIORITY_REQUIRED` occurs (also supports legacy alias `agent-guidance-mcp://system/priority`).
 5. `agent-guidance://system/gate` — JSON status of the priority gate and sentinel file presence (also supports legacy alias `agent-guidance-mcp://system/gate`).
-6. `standards://skill/{name}` (Dynamic) — Direct read access to full uncompressed markdown body of any embedded skill (e.g. `standards://skill/rust-patterns`).
+6. `standards://skill/{name}` (Dynamic) — Direct read access to full uncompressed markdown body of any embedded skill (e.g. `standards://skill/rust-patterns`; rejects embedded `/`).
+
+---
+
+## Prompts (8 Embedded Workflows)
+
+Exposed via standard MCP `prompts/list` and `prompts/get` backed by cached embedded `commands/*.toml` templates (`build`, `code-simplify`, `planning`, `review`, `ship`, `spec`, `test`, `webperf`). Pass optional `arguments.task` to append target task context (non-object or unknown `arguments` keys return `-32602`).
+
+---
+
+## Structured Output & Protocol Support (v2.0.9 / v2.1.0)
+
+- Negotiates MCP protocol revisions `2024-11-05`, `2025-03-26`, `2025-06-18`, and `2025-11-25`.
+- Advertises `tools`, `resources`, and `prompts` (8 embedded `commands/*.toml` workflows).
+- Tool call responses include `structuredContent` alongside compact markdown `content` (`tool`, `operation`, `status`, including on `can_call_tool` errors and blocked codes `CONCURRENT_EDIT_CONFLICT`, `PATH_TRAVERSAL_PROHIBITED`, `HIGH_RISK_JUSTIFICATION_REQUIRED`; workflow metadata fields `stage`, `plan_approved`, `edit_allowed`, `fix_attempts`, `verification_passed` are included on `workflow_gate` and `task_pipeline`).
+- Mid-request `notifications/cancelled` frames require a matching `params.requestId` (untargeted cancels are ignored). The daemon caps queued `pending_lines` at 64, returning `-32000` on overload.
+- Multi-agent edit safety: in-process per-file TTL edit leases (`CONCURRENT_EDIT_CONFLICT`, Windows case-insensitive + `\\?\`-normalized keys) in `src/mcp/state/locks.rs`, automatically released on `Plan`/`Context`/`Ask_Revise`/`Proposal`, circuit-breaker reset, `rollback`, session switch, and client disconnect.
+- Async usage telemetry: bounded non-blocking background writer thread (`ag-usage-logger`) with drop tracking and shutdown `flush_usage_logs()` drain on daemon shutdown and CLI exit for `usage.db`.
+- Modular vector engine (`src/context/db/vectors/{mod,simd,cache,queries}.rs`) with runtime AVX2+FMA SIMD dot products (x86_64) and contiguous flat SQ8 shortlist quantization with exact `f32` rerank (non-finite coords filtered safely; `PRAGMA auto_vacuum = INCREMENTAL` on new DBs).
+- Standalone CLIs: `agent-guidance --check [--strict]` (read-only unless DB already exists), `agent-guidance --benchmark` (p50/p95/p99 FTS5 latency + SQLite fragmentation), `agent-guidance --sync-rules [--check]` (atomic `AGENTS.md` → `GEMINI.md`/`CLAUDE.md` sync replacing the full header line), and `agent-guidance --delete-skill`. Strict flag parsing errors on missing values or adjacent flags.
+- `.agent-guidance.toml` supports `[exclusions] ignore_dirs` (default: `["skills"]` for GraphRAG architecture noise filtering) and `[workflow] max_fix_attempts` (default: `3`).

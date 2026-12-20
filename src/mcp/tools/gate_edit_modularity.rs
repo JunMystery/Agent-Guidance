@@ -60,7 +60,6 @@ const COMPOUND_SUFFIXES: &[&str] = &[
 
 /// Checks whether a new file name or justification suggests cross-domain bundling,
 /// returning a soft domain/feature cohesion advisory instead of a hard block.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn validate_new_file_modularity(rel_path: &str, justification: &str) -> Option<String> {
     if crate::context::ast::metrics::is_test_file_path(rel_path) {
         return None;
@@ -118,47 +117,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_advises_on_plural_compound_names_across_languages() {
-        assert!(validate_new_file_modularity("src/components/InventoryModals.tsx", "Modals").unwrap().contains("DOMAIN_COHESION_ADVISORY"));
-        assert!(validate_new_file_modularity("src/views/DashboardWidgets.vue", "Widgets").is_some());
-        assert!(validate_new_file_modularity("internal/services/order_services.go", "Order services").is_some());
-        assert!(validate_new_file_modularity("internal/handlers/auth_handlers.go", "Auth handlers").is_some());
-        assert!(validate_new_file_modularity("src/controllers/user_controllers.rs", "User controllers").is_some());
-        assert!(validate_new_file_modularity("src/utils/general_helpers.rs", "Helpers").is_some());
-        assert!(validate_new_file_modularity("app/api/item_endpoints.py", "Endpoints").is_some());
-        assert!(validate_new_file_modularity("app/core/user_validators.py", "Validators").is_some());
-        assert!(validate_new_file_modularity("app/common/data_types.py", "Types").is_some());
-    }
+    fn test_validate_new_file_modularity_cases() {
+        for (path, justification) in [
+            ("src/components/InventoryModals.tsx", "Modals"),
+            ("src/views/DashboardWidgets.vue", "Widgets"),
+            ("internal/services/order_services.go", "Order services"),
+            ("internal/handlers/auth_handlers.go", "Auth handlers"),
+            ("src/controllers/user_controllers.rs", "User controllers"),
+            ("src/utils/general_helpers.rs", "Helpers"),
+            ("app/api/item_endpoints.py", "Endpoints"),
+            ("app/core/user_validators.py", "Validators"),
+            ("app/common/data_types.py", "Types"),
+            ("src/utils.rs", "Shared helpers"),
+            ("src/helpers.rs", "Helpers"),
+            ("src/components/InventoryDialog.tsx", "Add CreateItemModal and AdjustStockModal for inventory"),
+        ] {
+            let adv = validate_new_file_modularity(path, justification);
+            assert!(
+                adv.as_deref().is_some_and(|s| s.contains("DOMAIN_COHESION_ADVISORY")),
+                "expected advisory for {path} ({justification}), got {adv:?}"
+            );
+        }
 
-    #[test]
-    fn test_allows_single_responsibility_names() {
-        assert!(validate_new_file_modularity("src/components/CreateItemModal.tsx", "Create item modal").is_none());
-        assert!(validate_new_file_modularity("internal/service/order_service.go", "Order service").is_none());
-        assert!(validate_new_file_modularity("src/mcp/tools/gate_edit.rs", "Edit gate handler").is_none());
-        assert!(validate_new_file_modularity("app/api/item_router.py", "Item router").is_none());
-    }
-
-    #[test]
-    fn test_advises_on_multi_component_justifications() {
-        let res = validate_new_file_modularity(
-            "src/components/InventoryDialog.tsx",
-            "Add CreateItemModal and AdjustStockModal for inventory",
-        );
-        assert!(res.is_some());
-        assert!(res.unwrap().contains("DOMAIN_COHESION_ADVISORY"));
-    }
-
-    #[test]
-    fn test_advises_on_exact_plural_stem_and_excludes_test_files() {
-        let adv = validate_new_file_modularity("src/utils.rs", "Shared helpers");
-        assert!(adv.is_some());
-        assert!(adv.unwrap().contains("DOMAIN_COHESION_ADVISORY"));
-
-        assert!(validate_new_file_modularity("src/helpers.rs", "Helpers").is_some());
-        assert!(validate_new_file_modularity("tests/test_helpers.rs", "Test helpers").is_none());
-        assert!(
-            validate_new_file_modularity("tests/integration_utils.rs", "Add modal and service helpers")
-                .is_none()
-        );
+        for (path, justification) in [
+            ("src/components/CreateItemModal.tsx", "Create item modal"),
+            ("internal/service/order_service.go", "Order service"),
+            ("src/mcp/tools/gate_edit.rs", "Edit gate handler"),
+            ("app/api/item_router.py", "Item router"),
+            ("tests/test_helpers.rs", "Test helpers"),
+            ("tests/integration_utils.rs", "Add modal and service helpers"),
+        ] {
+            assert!(
+                validate_new_file_modularity(path, justification).is_none(),
+                "expected no advisory for {path} ({justification})"
+            );
+        }
     }
 }

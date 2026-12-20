@@ -59,7 +59,14 @@ impl GraphRagEngine {
             })
         })?;
 
-        let entities: Vec<GraphEntity> = entity_iter.filter_map(|r| r.ok()).collect();
+        let proj_cfg = crate::context::quality::config::load_project_config(&self.project_path);
+        let ignore_dirs = proj_cfg.effective_arch_ignore_dirs();
+        let entities: Vec<GraphEntity> = entity_iter
+            .filter_map(|r| r.ok())
+            .filter(|e| !crate::context::quality::config::is_ignored_arch_path(&e.file_path, &ignore_dirs))
+            .collect();
+        let kept_ids: std::collections::HashSet<&str> =
+            entities.iter().map(|e| e.id.as_str()).collect();
 
         // Extract all edges (calls/imports) from database
         let mut edge_stmt = db.conn.prepare(
@@ -74,7 +81,10 @@ impl GraphRagEngine {
             })
         })?;
 
-        let edges: Vec<GraphEdge> = edge_iter.filter_map(|r| r.ok()).collect();
+        let edges: Vec<GraphEdge> = edge_iter
+            .filter_map(|r| r.ok())
+            .filter(|e| kept_ids.contains(e.source_id.as_str()) && kept_ids.contains(e.target_id.as_str()))
+            .collect();
 
         // Perform hierarchical Leiden clustering
         let hierarchy = leiden::build_community_hierarchy(
@@ -121,10 +131,16 @@ impl GraphRagEngine {
     /// Generates Mermaid architecture DAG for this project
     pub fn architecture_mermaid(&self, detected_architecture: &str) -> String {
         let hierarchy = self.load_or_build(detected_architecture);
+        let kept_ids: std::collections::HashSet<&str> = hierarchy
+            .communities
+            .iter()
+            .flat_map(|c| c.member_entity_ids.iter().map(String::as_str))
+            .collect();
         let edges = if let Ok(db) = CodeGraphDb::open_for_project(&self.project_path) {
-            let edge_stmt = db.conn.prepare(
-                "SELECT source_id, target_id, edge_type, weight FROM symbol_edges",
-            ).ok();
+            let edge_stmt = db
+                .conn
+                .prepare_cached("SELECT source_id, target_id, edge_type, weight FROM symbol_edges")
+                .ok();
             if let Some(mut stmt) = edge_stmt {
                 stmt.query_map([], |row| {
                     Ok(GraphEdge {
@@ -135,7 +151,14 @@ impl GraphRagEngine {
                     })
                 })
                 .ok()
-                .map(|iter| iter.filter_map(|r| r.ok()).collect())
+                .map(|iter| {
+                    iter.filter_map(|r| r.ok())
+                        .filter(|e| {
+                            kept_ids.contains(e.source_id.as_str())
+                                && kept_ids.contains(e.target_id.as_str())
+                        })
+                        .collect()
+                })
                 .unwrap_or_default()
             } else {
                 Vec::new()
@@ -177,94 +200,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_graph_rag_engine_hierarchy() {
+    fn test_graph_rag_hierarchy_and_android_prefix_scoping() {
         let entities = vec![
-            GraphEntity {
-                id: "sym1".into(),
-                name: "UserService".into(),
-                kind: "struct".into(),
-                file_path: "src/service/user.rs".into(),
-                start_line: 1,
-                end_line: 20,
-                signature: Some("pub struct UserService".into()),
-            },
-            GraphEntity {
-                id: "sym2".into(),
-                name: "UserRepository".into(),
-                kind: "trait".into(),
-                file_path: "src/domain/repo.rs".into(),
-                start_line: 1,
-                end_line: 15,
-                signature: Some("pub trait UserRepository".into()),
-            },
+            GraphEntity { id: "sym1".into(), name: "UserService".into(), kind: "struct".into(), file_path: "src/service/user.rs".into(), start_line: 1, end_line: 20, signature: Some("pub struct UserService".into()) },
+            GraphEntity { id: "sym2".into(), name: "UserRepository".into(), kind: "trait".into(), file_path: "src/domain/repo.rs".into(), start_line: 1, end_line: 15, signature: Some("pub trait UserRepository".into()) },
         ];
-
-        let edges = vec![GraphEdge {
-            source_id: "sym1".into(),
-            target_id: "sym2".into(),
-            edge_type: "IMPORTS".into(),
-            weight: 1.0,
-        }];
-
+        let edges = vec![GraphEdge { source_id: "sym1".into(), target_id: "sym2".into(), edge_type: "IMPORTS".into(), weight: 1.0 }];
         let hierarchy = leiden::build_community_hierarchy("test_app", &entities, &edges, "Clean_Architecture");
-        assert_eq!(hierarchy.project_name, "test_app");
-        assert_eq!(hierarchy.detected_architecture, "Clean_Architecture");
+        assert_eq!((hierarchy.project_name.as_str(), hierarchy.detected_architecture.as_str()), ("test_app", "Clean_Architecture"));
         assert!(!hierarchy.communities.is_empty());
+        assert!(!query::execute_global_search("user", &hierarchy).sections.is_empty());
 
-        let global = query::execute_global_search("user", &hierarchy);
-        assert!(!global.sections.is_empty());
-    }
-
-    #[test]
-    fn test_android_package_prefix_stripping_and_community_summary_scoping() {
-        let entities = vec![
-            GraphEntity {
-                id: "e1".into(),
-                name: "MainViewModel".into(),
-                kind: "class".into(),
-                file_path: "app/src/main/java/com/example/feature/MainViewModel.kt".into(),
-                start_line: 1,
-                end_line: 20,
-                signature: None,
-            },
-            GraphEntity {
-                id: "e2".into(),
-                name: "SettingsViewModel".into(),
-                kind: "class".into(),
-                file_path: "app/src/main/java/com/example/settings/SettingsViewModel.kt".into(),
-                start_line: 1,
-                end_line: 20,
-                signature: None,
-            },
-            GraphEntity {
-                id: "e3".into(),
-                name: "AnalyticsService".into(),
-                kind: "class".into(),
-                file_path: "app/src/main/java/com/example/core/AnalyticsService.kt".into(),
-                start_line: 1,
-                end_line: 20,
-                signature: None,
-            },
+        let android_entities = vec![
+            GraphEntity { id: "e1".into(), name: "MainViewModel".into(), kind: "class".into(), file_path: "app/src/main/java/com/example/feature/MainViewModel.kt".into(), start_line: 1, end_line: 20, signature: None },
+            GraphEntity { id: "e2".into(), name: "SettingsViewModel".into(), kind: "class".into(), file_path: "app/src/main/java/com/example/settings/SettingsViewModel.kt".into(), start_line: 1, end_line: 20, signature: None },
+            GraphEntity { id: "e3".into(), name: "AnalyticsService".into(), kind: "class".into(), file_path: "app/src/main/java/com/example/core/AnalyticsService.kt".into(), start_line: 1, end_line: 20, signature: None },
         ];
-
-        let edges = vec![
-            GraphEdge {
-                source_id: "e1".into(),
-                target_id: "e3".into(),
-                edge_type: "calls".into(),
-                weight: 1.0,
-            },
-        ];
-
-        let hierarchy = leiden::build_community_hierarchy("android_app", &entities, &edges, "Clean_Architecture");
-        let macros = hierarchy.get_by_level(CommunityLevel::MacroSubsystem);
-        assert!(macros.iter().all(|c| c.id != "macro_app"));
-        assert!(macros.len() >= 2);
-
-        // Feature module communities: e1 depends on e3, e2 has zero dependencies
-        let comm_e1 = hierarchy.communities.iter().find(|c| c.level == CommunityLevel::FeatureModule && c.member_entity_ids.contains(&"e1".to_string())).unwrap();
-        let comm_e2 = hierarchy.communities.iter().find(|c| c.level == CommunityLevel::FeatureModule && c.member_entity_ids.contains(&"e2".to_string())).unwrap();
-        assert!(comm_e1.summary.dependencies.contains(&"e3".to_string()));
-        assert!(!comm_e2.summary.dependencies.contains(&"e3".to_string()));
+        let ah = leiden::build_community_hierarchy("android_app", &android_entities, &[GraphEdge { source_id: "e1".into(), target_id: "e3".into(), edge_type: "calls".into(), weight: 1.0 }], "Clean_Architecture");
+        let macros = ah.get_by_level(CommunityLevel::MacroSubsystem);
+        assert!(macros.iter().all(|c| c.id != "macro_app") && macros.len() >= 2);
+        let comm_e1 = ah.communities.iter().find(|c| c.level == CommunityLevel::FeatureModule && c.member_entity_ids.contains(&"e1".to_string())).unwrap();
+        let comm_e2 = ah.communities.iter().find(|c| c.level == CommunityLevel::FeatureModule && c.member_entity_ids.contains(&"e2".to_string())).unwrap();
+        assert!(comm_e1.summary.dependencies.contains(&"e3".to_string()) && !comm_e2.summary.dependencies.contains(&"e3".to_string()));
     }
 }

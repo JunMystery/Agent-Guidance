@@ -30,10 +30,9 @@
 
 .lg-wave-saved { background: linear-gradient(135deg, #a78bfa, #3b82f6); width: 14px; height: 10px; border-radius: 2px; }
 .lg-line-opt { background: #38bdf8; height: 3px; border-radius: 2px; }
-.lg-line-saved-accent { background: #10b981; height: 3px; border-radius: 2px; }
 .lg-heat-ribbon { background: linear-gradient(90deg, #3b82f6, #10b981, #f59e0b); width: 16px; height: 6px; border-radius: 2px; }
 
-.combo-chart, .glass-stream-chart {
+.glass-stream-chart {
     width: 100%;
     height: auto;
     overflow: visible;
@@ -85,10 +84,6 @@
     stroke-linejoin: round;
 }
 
-.stream-line-orig {
-    stroke-linecap: round;
-}
-
 .chart-heat-ribbon rect {
     transition: opacity 0.2s ease;
 }
@@ -122,10 +117,6 @@
     fill: #38bdf8;
     stroke: #0f172a;
     stroke-width: 1.5;
-}
-
-.stream-line-saved-accent {
-    filter: drop-shadow(0 0 5px rgba(16, 185, 129, 0.6));
 }
 
 .heat-ribbon-bar {
@@ -312,15 +303,11 @@
     color: #38bdf8;
 }
 
-.chart-col:hover, .chart-col:focus,
-.dot-orig:hover, .dot-orig:focus,
 .dot-opt:hover, .dot-opt:focus {
     filter: brightness(1.25);
     outline: none;
 }
 
-.chart-col:focus-visible,
-.dot-orig:focus-visible,
 .dot-opt:focus-visible {
     stroke: var(--text-primary);
     stroke-width: 1.5;
@@ -337,54 +324,9 @@
 
 @media (max-width: 768px) {
     .savings-kpi { grid-template-columns: repeat(2, 1fr); }
-    .combo-chart { height: 220px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .chart-tip, .chart-col, .dot-orig, .dot-opt { transition: none; }
-}
-
-.guide-cards {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-}
-
-.guide-card {
-    background: var(--bg-primary);
-    border: 1px solid var(--border-color);
-    border-radius: var(--border-radius-md);
-    padding: 20px;
-    transition: var(--transition);
-}
-
-.guide-card:hover {
-    border-color: var(--accent-primary);
-}
-
-.guide-card h3 {
-    font-size: 15px;
-    margin-bottom: 8px;
-    color: var(--text-primary);
-    font-family: var(--font-mono);
-}
-
-.guide-card p {
-    font-size: 12px;
-    color: var(--text-secondary);
-    margin-bottom: 12px;
-    line-height: 1.5;
-}
-
-.guide-card code {
-    display: block;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
-    padding: 10px;
-    border-radius: var(--border-radius-sm);
-    font-size: 11px;
-    overflow-x: auto;
-    font-family: var(--font-mono);
-    color: var(--accent-orange);
+    .chart-tip, .dot-opt { transition: none; }
 }
 

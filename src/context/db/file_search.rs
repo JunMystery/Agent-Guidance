@@ -1,25 +1,11 @@
 use anyhow::Result;
 use rusqlite::params;
-use super::CodeGraphDb;
+use super::{escape_like_literal, CodeGraphDb};
 
 #[derive(Debug, Clone)]
 pub struct FileMatchResult {
     pub path: String,
     pub top_symbols: Vec<String>,
-}
-
-fn escape_like_literal(input: &str) -> String {
-    let mut escaped = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '\\' | '%' | '_' => {
-                escaped.push('\\');
-                escaped.push(ch);
-            }
-            _ => escaped.push(ch),
-        }
-    }
-    escaped
 }
 
 impl CodeGraphDb {
@@ -33,7 +19,7 @@ impl CodeGraphDb {
         let mut found_paths = Vec::new();
 
         // 1. Exact path match
-        let mut stmt = self.conn.prepare("SELECT path FROM files WHERE path = ? LIMIT 1")?;
+        let mut stmt = self.conn.prepare_cached("SELECT path FROM files WHERE path = ? LIMIT 1")?;
         let exact_rows = stmt.query_map(params![clean], |r| r.get::<_, String>(0))?;
         for p in exact_rows.flatten() {
             found_paths.push(p);
@@ -42,7 +28,7 @@ impl CodeGraphDb {
         // 2. Basename match (e.g. %/filename.ext or %/filename)
         if found_paths.len() < limit {
             let basename_pattern = format!("%/{}", escaped);
-            let mut stmt = self.conn.prepare(
+            let mut stmt = self.conn.prepare_cached(
                 "SELECT path FROM files WHERE path LIKE ? ESCAPE '\\' AND path != ? ORDER BY length(path) ASC LIMIT ?"
             )?;
             let rows = stmt.query_map(params![basename_pattern, clean, (limit - found_paths.len()) as i64], |r| {
@@ -58,7 +44,7 @@ impl CodeGraphDb {
         // 3. Substring match if still room and query has >= 3 chars
         if found_paths.len() < limit && clean.len() >= 3 {
             let sub_pattern = format!("%{}%", escaped);
-            let mut stmt = self.conn.prepare(
+            let mut stmt = self.conn.prepare_cached(
                 "SELECT path FROM files WHERE path LIKE ? ESCAPE '\\' ORDER BY length(path) ASC LIMIT ?"
             )?;
             let rows = stmt.query_map(params![sub_pattern, (limit - found_paths.len()) as i64], |r| {
@@ -73,7 +59,7 @@ impl CodeGraphDb {
 
         // Fetch top 3-5 symbols for each matched file
         let mut results = Vec::with_capacity(found_paths.len());
-        let mut sym_stmt = self.conn.prepare(
+        let mut sym_stmt = self.conn.prepare_cached(
             "SELECT name, kind, start_line FROM symbols WHERE file_path = ? ORDER BY start_line ASC LIMIT 5"
         )?;
 

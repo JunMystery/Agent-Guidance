@@ -4,7 +4,7 @@ import { t } from './i18n/index.js';
 
 const paginationStates = {};
 
-export function getPaginationState(tableId, defaultPageSize = 10) {
+function getPaginationState(tableId, defaultPageSize = 10) {
   if (!paginationStates[tableId]) {
     paginationStates[tableId] = { page: 1, pageSize: defaultPageSize };
   }

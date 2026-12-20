@@ -1,4 +1,4 @@
-export const DEFAULT_POLL_INTERVAL = 5000;
+const DEFAULT_POLL_INTERVAL = 5000;
 export let pollBackoff = DEFAULT_POLL_INTERVAL;
 
 export function setBackoff(v) { pollBackoff = v; }

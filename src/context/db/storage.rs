@@ -3,26 +3,12 @@ use rusqlite::params;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::CodeGraphDb;
-use super::sanitize_fts5_query;
-
-fn escape_like_literal(input: &str) -> String {
-    let mut escaped = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '\\' | '%' | '_' => {
-                escaped.push('\\');
-                escaped.push(ch);
-            }
-            _ => escaped.push(ch),
-        }
-    }
-    escaped
-}
+use super::{escape_like_literal, sanitize_fts5_query};
 
 impl CodeGraphDb {
     #[cfg(test)]
     pub fn get_file_content_hash(&self, path: &str) -> Result<Option<String>> {
-        let mut stmt = self.conn.prepare("SELECT content_hash FROM files WHERE path = ?")?;
+        let mut stmt = self.conn.prepare_cached("SELECT content_hash FROM files WHERE path = ?")?;
         let mut rows = stmt.query(params![path])?;
         if let Some(row) = rows.next()? {
             Ok(Some(row.get(0)?))
@@ -32,7 +18,7 @@ impl CodeGraphDb {
     }
 
     pub fn get_file_metadata(&self, path: &str) -> Result<Option<(String, u64, i64)>> {
-        let mut stmt = self.conn.prepare("SELECT content_hash, size, modified_at FROM files WHERE path = ?")?;
+        let mut stmt = self.conn.prepare_cached("SELECT content_hash, size, modified_at FROM files WHERE path = ?")?;
         let mut rows = stmt.query(params![path])?;
         if let Some(row) = rows.next()? {
             Ok(Some((row.get(0)?, row.get::<_, i64>(1)? as u64, row.get(2)?)))
@@ -64,11 +50,21 @@ impl CodeGraphDb {
         // Cascade will automatically clear symbols, symbol_edges, symbol_vectors, content_chunks, chunk_vectors
         self.conn.execute("DELETE FROM symbols WHERE file_path = ?", params![file_path])?;
         self.conn.execute("DELETE FROM content_chunks WHERE file_path = ?", params![file_path])?;
-        let prefix = format!("{}::%", escape_like_literal(file_path));
-        let _ = self.conn.execute(
-            "DELETE FROM data_flow_edges WHERE caller_symbol_id LIKE ?1 ESCAPE '\\' OR callee_symbol_id LIKE ?1 ESCAPE '\\'",
-            params![prefix],
-        );
+        // Indexed half-open BINARY range deletes (`;` == `:` + 1 in ASCII) matching `clear_file_edges`.
+        let lower = format!("{}::", file_path);
+        let upper = format!("{}:;", file_path);
+        let mut df_caller = self.conn.prepare_cached(
+            "DELETE FROM data_flow_edges WHERE caller_symbol_id >= ?1 AND caller_symbol_id < ?2",
+        )?;
+        if let Err(e) = df_caller.execute(params![lower, upper]) {
+            tracing::warn!(file = %file_path, error = %e, "failed to clear caller data_flow_edges");
+        }
+        let mut df_callee = self.conn.prepare_cached(
+            "DELETE FROM data_flow_edges WHERE callee_symbol_id >= ?1 AND callee_symbol_id < ?2",
+        )?;
+        if let Err(e) = df_callee.execute(params![lower, upper]) {
+            tracing::warn!(file = %file_path, error = %e, "failed to clear callee data_flow_edges");
+        }
         super::vectors::invalidate_all_tables_for_conn(&self.conn);
         Ok(())
     }
@@ -94,7 +90,7 @@ impl CodeGraphDb {
         let dir_prefix = format!("{}/%", escape_like_literal(clean));
         let mut stmt = self
             .conn
-            .prepare("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")?;
+            .prepare_cached("SELECT path FROM files WHERE path LIKE ?1 ESCAPE '\\'")?;
         let child_paths: Vec<String> = stmt
             .query_map(params![dir_prefix], |r| r.get(0))?
             .filter_map(|r| r.ok())
@@ -108,7 +104,7 @@ impl CodeGraphDb {
     }
 
     pub fn prune_orphaned_files(&self, project_path: &std::path::Path) -> Result<usize> {
-        let mut stmt = self.conn.prepare("SELECT path FROM files")?;
+        let mut stmt = self.conn.prepare_cached("SELECT path FROM files")?;
         let recorded_paths: Vec<String> = stmt
             .query_map([], |r| r.get(0))?
             .filter_map(|r| r.ok())
@@ -216,7 +212,7 @@ impl CodeGraphDb {
             return Ok(Vec::new());
         }
 
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT c.file_path, c.start_line, c.end_line, snippet(content_fts, 1, '»', '«', '...', 15)
              FROM content_chunks c
              JOIN content_fts f ON c.id = f.rowid
@@ -260,7 +256,7 @@ impl CodeGraphDb {
     }
 
     pub fn search_related_symbols(&self, symbol_name: &str) -> Result<Vec<(String, String, String)>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT s1.name, e.edge_type, s2.name
              FROM symbol_edges e
              JOIN symbols s1 ON e.source_id = s1.id
@@ -287,7 +283,7 @@ impl CodeGraphDb {
 
     /// Count incoming dependencies for a specific file (how many other files import or call symbols in this file)
     pub fn count_incoming_dependencies(&self, file_path: &str) -> Result<usize> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT COUNT(DISTINCT s1.file_path)
              FROM symbol_edges e
              JOIN symbols s1 ON e.source_id = s1.id
@@ -300,7 +296,7 @@ impl CodeGraphDb {
 
     /// Get list of other files that depend on symbols defined in this file
     pub fn get_incoming_dependent_files(&self, file_path: &str, limit: usize) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT DISTINCT s1.file_path
              FROM symbol_edges e
              JOIN symbols s1 ON e.source_id = s1.id
@@ -317,9 +313,9 @@ impl CodeGraphDb {
     }
 
     /// Retrieve precomputed embedding from content-addressable cache
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn get_cached_embedding(&self, passage_hash: &str) -> Result<Option<Vec<f32>>> {
-        let mut stmt = self.conn.prepare("SELECT vector FROM embedding_cache WHERE passage_hash = ?")?;
+        let mut stmt = self.conn.prepare_cached("SELECT vector FROM embedding_cache WHERE passage_hash = ?")?;
         let mut rows = stmt.query(params![passage_hash])?;
         if let Some(row) = rows.next()? {
             let bytes: Vec<u8> = row.get(0)?;
@@ -335,7 +331,7 @@ impl CodeGraphDb {
         passage_hash: &str,
         model_version: &str,
     ) -> Result<Option<Vec<f32>>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT vector FROM embedding_cache WHERE passage_hash = ?1 AND model_version = ?2",
         )?;
         let mut rows = stmt.query(params![passage_hash, model_version])?;
@@ -437,6 +433,19 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM data_flow_edges", [], |r| r.get(0))
             .unwrap();
         assert_eq!(remaining, 1);
+
+        // Escaped LIKE in semantic edges and aliases: '_' must not match arbitrary char.
+        db.upsert_semantic_edge("foo_bar", "sink", "rel", None, 0.9, "test").unwrap();
+        db.upsert_semantic_edge("fooXbar", "sink", "rel", None, 0.9, "test").unwrap();
+        let sem = db.query_semantic_edges_for_symbol("foo_bar").unwrap();
+        assert_eq!(sem.len(), 1);
+        assert_eq!(sem[0].source_symbol, "foo_bar");
+
+        db.upsert_alias("foo_bar", "src/a_b.rs", Some("foo_bar"), Some(1)).unwrap();
+        db.upsert_alias("fooXbar", "src/axb.rs", Some("fooXbar"), Some(1)).unwrap();
+        let aliases = db.lookup_aliases("foo_bar", 10).unwrap();
+        assert_eq!(aliases.len(), 1);
+        assert_eq!(aliases[0].resolved_path, "src/a_b.rs");
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);

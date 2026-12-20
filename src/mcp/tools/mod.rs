@@ -226,6 +226,12 @@ fn handle_tool_call_internal(
     arguments: Value,
     state: &mut ServerState,
 ) -> Result<Value, (i32, String)> {
+    let op_owned = arguments
+        .get("operation")
+        .or_else(|| arguments.get("action"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let raw_result = match name {
         "task_pipeline" => pipeline::handle(arguments, state),
         "select_skills" | "select_skill" => skills::handle(arguments, state),
@@ -242,8 +248,50 @@ fn handle_tool_call_internal(
                 "type": "text",
                 "text": raw_result
             }
-        ]
+        ],
+        "structuredContent": build_structured_content(name, &op_owned, &raw_result, state)
     }))
+}
+
+pub(crate) fn build_structured_content(
+    tool_name: &str,
+    op: &str,
+    raw_text: &str,
+    state: &ServerState,
+) -> Value {
+    // Inspect only the leading response header lines so source code containing
+    // literal "Status: BLOCKED" (e.g. from project_context read) never causes a false block.
+    let is_blocked = raw_text.lines().take(8).any(|line| {
+        let t = line.trim_start();
+        t.starts_with("Status: BLOCKED")
+            || t.starts_with("- Status: BLOCKED")
+            || t.starts_with("PRIORITY_REQUIRED")
+            || t.starts_with("WORKFLOW_STAGE_BLOCKED")
+            || t.starts_with("CONCURRENT_EDIT_CONFLICT")
+            || t.starts_with("PATH_TRAVERSAL_PROHIBITED")
+            || t.starts_with("HIGH_RISK_JUSTIFICATION_REQUIRED")
+            || t.starts_with("Error:")
+            || t.starts_with("Security Error:")
+            || t.starts_with("Failed to ")
+    });
+    if matches!(tool_name, "workflow_gate" | "task_pipeline") {
+        serde_json::json!({
+            "tool": tool_name,
+            "operation": op,
+            "status": if is_blocked { "blocked" } else { "ok" },
+            "stage": state.workflow_stage,
+            "plan_approved": state.plan_approved,
+            "edit_allowed": state.is_edit_allowed(),
+            "fix_attempts": state.fix_attempts,
+            "verification_passed": state.verification_passed
+        })
+    } else {
+        serde_json::json!({
+            "tool": tool_name,
+            "operation": op,
+            "status": if is_blocked { "blocked" } else { "ok" }
+        })
+    }
 }
 
 #[cfg(test)]

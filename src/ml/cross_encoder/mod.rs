@@ -59,5 +59,43 @@ pub fn cached_cross_encoder() -> Result<std::sync::RwLockReadGuard<'static, Cros
     }
 }
 
+pub(crate) const DEFAULT_RERANKER_MAX_SEQ_LEN: usize = 256;
+pub(crate) const MIN_RERANKER_MAX_SEQ_LEN: usize = 32;
+pub(crate) const MAX_RERANKER_MAX_SEQ_LEN: usize = 512;
+
+/// Parses and validates `AGENT_GUIDANCE_RERANKER_MAX_LEN` against `[32, 512]`,
+/// logging a warning and falling back to `DEFAULT_RERANKER_MAX_SEQ_LEN` if invalid.
+pub(crate) fn parse_reranker_max_len(raw: Option<&str>) -> usize {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return DEFAULT_RERANKER_MAX_SEQ_LEN;
+    };
+    match val.parse::<usize>() {
+        Ok(n) if (MIN_RERANKER_MAX_SEQ_LEN..=MAX_RERANKER_MAX_SEQ_LEN).contains(&n) => n,
+        Ok(n) => {
+            tracing::warn!(
+                value = n,
+                min = MIN_RERANKER_MAX_SEQ_LEN,
+                max = MAX_RERANKER_MAX_SEQ_LEN,
+                default = DEFAULT_RERANKER_MAX_SEQ_LEN,
+                "AGENT_GUIDANCE_RERANKER_MAX_LEN out of range; using default"
+            );
+            DEFAULT_RERANKER_MAX_SEQ_LEN
+        }
+        Err(_) => {
+            tracing::warn!(
+                value = %val,
+                default = DEFAULT_RERANKER_MAX_SEQ_LEN,
+                "AGENT_GUIDANCE_RERANKER_MAX_LEN invalid integer; using default"
+            );
+            DEFAULT_RERANKER_MAX_SEQ_LEN
+        }
+    }
+}
+
+pub(crate) fn resolve_reranker_max_len() -> usize {
+    let env_val = std::env::var("AGENT_GUIDANCE_RERANKER_MAX_LEN").ok();
+    parse_reranker_max_len(env_val.as_deref())
+}
+
 #[cfg(test)]
 mod tests;

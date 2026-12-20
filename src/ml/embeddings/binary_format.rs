@@ -199,44 +199,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_vector_binary_roundtrip() {
+    fn test_binary_roundtrips_and_malformed_header_rejection() {
         let v1 = vec![1.0f32, 2.0, 3.0];
         let v2 = vec![4.0f32, 5.0, 6.0];
-        let vb = VectorBinary::new(vec![v1.clone(), v2.clone()]);
-        let bytes = vb.serialize();
-        assert_eq!(&bytes[0..4], AGV1_MAGIC);
-        assert_eq!(bytes.len(), VECTOR_DATA_OFFSET + 2 * 3 * 4);
+        let vbytes = VectorBinary::new(vec![v1.clone(), v2.clone()]).serialize();
+        assert_eq!(&vbytes[0..4], AGV1_MAGIC);
+        assert_eq!(vbytes.len(), VECTOR_DATA_OFFSET + 2 * 3 * 4);
+        let vdec = VectorBinary::deserialize(&vbytes).unwrap();
+        assert_eq!((vdec.count, vdec.dim, vdec.vectors), (2, 3, vec![v1, v2]));
 
-        let decoded = VectorBinary::deserialize(&bytes).unwrap();
-        assert_eq!(decoded.count, 2);
-        assert_eq!(decoded.dim, 3);
-        assert_eq!(decoded.vectors, vec![v1, v2]);
-    }
-
-    #[test]
-    fn test_skills_binary_roundtrip() {
         let skills = vec![
-            SkillRecord {
-                name: "skill-one".to_string(),
-                relative_path: "skills/one/SKILL.md".to_string(),
-                content: "# Skill One\nDo something".to_string(),
-            },
-            SkillRecord {
-                name: "skill-two".to_string(),
-                relative_path: "skills/two/SKILL.md".to_string(),
-                content: "# Skill Two\nDo other".to_string(),
-            },
+            SkillRecord { name: "skill-one".into(), relative_path: "skills/one/SKILL.md".into(), content: "# Skill One\nDo something".into() },
+            SkillRecord { name: "skill-two".into(), relative_path: "skills/two/SKILL.md".into(), content: "# Skill Two\nDo other".into() },
         ];
-        let sb = SkillsBinary::new(skills.clone());
-        let bytes = sb.serialize();
-        assert_eq!(&bytes[0..4], AGS1_MAGIC);
+        let sbytes = SkillsBinary::new(skills.clone()).serialize();
+        assert_eq!(&sbytes[0..4], AGS1_MAGIC);
+        assert_eq!(SkillsBinary::deserialize(&sbytes).unwrap().skills, skills);
 
-        let decoded = SkillsBinary::deserialize(&bytes).unwrap();
-        assert_eq!(decoded.skills, skills);
-    }
-
-    #[test]
-    fn test_binary_rejects_overflow_and_out_of_bounds_headers() {
         let mut huge_vec = Vec::from(*AGV1_MAGIC);
         huge_vec.extend_from_slice(&BINARY_VERSION.to_le_bytes());
         huge_vec.extend_from_slice(&u32::MAX.to_le_bytes());

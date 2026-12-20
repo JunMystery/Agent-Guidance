@@ -1,13 +1,57 @@
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use crate::mcp::state::ServerState;
 
-type CoChangeSessionMap = Mutex<HashMap<String, HashSet<(String, String)>>>;
+const MAX_CO_CHANGE_SESSIONS: usize = 64;
 
-static RECORDED_CO_CHANGES: OnceLock<CoChangeSessionMap> = OnceLock::new();
+struct BoundedCoChangeMap {
+    map: HashMap<String, HashSet<(String, String)>>,
+    order: VecDeque<String>,
+}
+
+impl BoundedCoChangeMap {
+    fn new() -> Self {
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn get_or_insert(&mut self, key: &str) -> &mut HashSet<(String, String)> {
+        if self.map.contains_key(key) {
+            if let Some(pos) = self.order.iter().position(|k| k == key) {
+                self.order.remove(pos);
+            }
+            self.order.push_back(key.to_string());
+        } else {
+            while self.map.len() >= MAX_CO_CHANGE_SESSIONS {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.map.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+            self.order.push_back(key.to_string());
+            self.map.insert(key.to_string(), HashSet::new());
+        }
+        self.map.entry(key.to_string()).or_default()
+    }
+
+    fn retain<F: FnMut(&String, &mut HashSet<(String, String)>) -> bool>(&mut self, mut f: F) {
+        self.map.retain(|k, v| f(k, v));
+        self.order.retain(|k| self.map.contains_key(k));
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.map.remove(key);
+        self.order.retain(|k| k != key);
+    }
+}
+
+static RECORDED_CO_CHANGES: OnceLock<Mutex<BoundedCoChangeMap>> = OnceLock::new();
 
 fn co_change_session_key(proj_path: &Path, session_id: &str) -> String {
     let canon = proj_path
@@ -31,9 +75,9 @@ pub(crate) fn handle_save(state: &ServerState, proj_path: &Path) -> String {
             unique_files.sort();
 
             let key = co_change_session_key(proj_path, &state.session_id);
-            let map = RECORDED_CO_CHANGES.get_or_init(|| Mutex::new(HashMap::new()));
+            let map = RECORDED_CO_CHANGES.get_or_init(|| Mutex::new(BoundedCoChangeMap::new()));
             let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
-            let seen_pairs = guard.entry(key).or_default();
+            let seen_pairs = guard.get_or_insert(&key);
 
             for i in 0..unique_files.len() {
                 for j in (i + 1)..unique_files.len() {

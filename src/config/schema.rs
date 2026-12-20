@@ -150,13 +150,30 @@ pub struct ToolRuleItem {
     pub enabled: bool,
     #[serde(default)]
     pub rule: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl ToolRuleItem {
+    pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+
     pub fn new(enabled: bool, rule: impl Into<String>) -> Self {
         Self {
             enabled,
             rule: rule.into(),
+            schema_version: Some(Self::CURRENT_SCHEMA_VERSION),
+            source: None,
+        }
+    }
+
+    pub fn new_default(enabled: bool, rule: impl Into<String>) -> Self {
+        Self {
+            enabled,
+            rule: rule.into(),
+            schema_version: Some(Self::CURRENT_SCHEMA_VERSION),
+            source: Some("default".to_string()),
         }
     }
 }
@@ -176,42 +193,42 @@ impl ToolRulesConfig {
         let mut m = HashMap::new();
         m.insert(
             "task_pipeline".to_string(),
-            ToolRuleItem::new(
+            ToolRuleItem::new_default(
                 true,
                 "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, plan around reusable assets/components/functions over hardcoded code, and respect project-adaptive soft cohesion thresholds.",
             ),
         );
         m.insert(
             "select_skills".to_string(),
-            ToolRuleItem::new(
+            ToolRuleItem::new_default(
                 true,
                 "Auto Skill Selection is ON by default (toggle in Dashboard #rules): when ON, auto-pick and load only genuinely relevant matched skills without ask_question; when OFF, load only user-confirmed skills.",
             ),
         );
         m.insert(
             "guidance".to_string(),
-            ToolRuleItem::new(
+            ToolRuleItem::new_default(
                 true,
                 "Lookup architecture standards, official docs, isolate tests from live/prod data, add tests for new logic/bug fixes (skip docs/trivial/covered refactors), and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
             ),
         );
         m.insert(
             "project_context".to_string(),
-            ToolRuleItem::new(
+            ToolRuleItem::new_default(
                 true,
                 "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs before creating new code. Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
             ),
         );
         m.insert(
             "workflow_gate".to_string(),
-            ToolRuleItem::new(
+            ToolRuleItem::new_default(
                 true,
                 "Batch-authorize file edits upfront. Prefer reusable UI components, design tokens/assets, parameterized functions, and data-driven configs/constants over hardcoded code across all GUIs and languages (reuse existing first; avoid premature over-abstraction). Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
             ),
         );
         m.insert(
             "session_continuity".to_string(),
-            ToolRuleItem::new(
+            ToolRuleItem::new_default(
                 true,
                 "Save milestones, record high-signal learnings, and summarize state across agent handoffs.",
             ),
@@ -223,8 +240,17 @@ impl ToolRulesConfig {
         self.rules.get(tool_name)
     }
 
-    /// Auto-upgrades unmodified legacy default rule strings saved in older configs.
+    /// Auto-upgrades unmodified default rule entries (via `source == "default"` or legacy exact match).
     pub fn upgrade_legacy_rule(tool_name: &str, item: &ToolRuleItem) -> ToolRuleItem {
+        if item.source.as_deref() == Some("default")
+            && item.schema_version.unwrap_or(0) < ToolRuleItem::CURRENT_SCHEMA_VERSION
+            && let Some(new_default) = Self::default_rules().get(tool_name)
+        {
+            return ToolRuleItem::new_default(item.enabled, new_default.rule.clone());
+        }
+        if item.source.as_deref() == Some("custom") {
+            return item.clone();
+        }
         let legacy: &[&str] = match tool_name {
             "task_pipeline" => &[
                 "CALL FIRST before coding. Reset phase state, detect architecture, and verify modularity blueprint (<300 LOC cap across all phases).",

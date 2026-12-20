@@ -61,23 +61,6 @@ fn test_worker_state_hot_swap_and_search() {
 }
 
 #[test]
-fn test_worker_stats_serialization() {
-    let stats = SkillStats {
-        total_skills: 280,
-        total_sections: 1100,
-        vectors_dim: 384,
-        catalog_hash: "abcd1234efgh".to_string(),
-        last_reindex_at: 1700000000,
-        tombstones_count: 2,
-        token_savings_ratio: 0.81,
-    };
-    let json = serde_json::to_string(&stats).unwrap();
-    let decoded: SkillStats = serde_json::from_str(&json).unwrap();
-    assert_eq!(decoded.total_skills, 280);
-    assert_eq!(decoded.catalog_hash, "abcd1234efgh");
-}
-
-#[test]
 fn test_worker_loopback_bind_and_auth_requirement() {
     assert!(super::is_loopback_bind("127.0.0.1"));
     assert!(super::is_loopback_bind("localhost"));

@@ -2,7 +2,6 @@
 export const telemetryEn = {
   // Actions Telemetry
   'actions.title': 'Actions & Recent Calls',
-  'actions.hero_title': 'LIVE TELEMETRY',
   'actions.display_mode_aria': 'Actions display mode',
   'actions.breakdown_title': 'Aggregated tool breakdown',
   'actions.stream_title': 'Chronological execution stream',
@@ -18,7 +17,6 @@ export const telemetryEn = {
   'actions.kpi_compressed': 'Compressed payload',
   'actions.kpi_net_savings': 'NET TOKEN SAVINGS',
   'actions.kpi_rate': '{rate}% saved',
-  'actions.efficiency_title': 'Actions Invocations & Optimization Efficiency',
   'actions.filter_placeholder': 'Filter tools, operations, status…',
   'actions.filter_aria': 'Filter actions',
   'actions.domain_label': 'Tool Domain:',
@@ -40,14 +38,11 @@ export const telemetryEn = {
   'actions.th_opt': 'Opt Tokens',
   'actions.th_efficiency': 'Efficiency / Savings',
   'actions.th_time': 'Time',
-  'actions.th_latency': 'Latency',
   'actions.th_status': 'Status',
   'actions.compression_title': '{pct}% token compression',
   'actions.inspect_traces_title': 'Inspect call traces',
-  'actions.tok_stat': 'orig: {orig} → opt: {opt}',
   'actions.drilldown_empty': 'No recent individual traces in cache.',
   'actions.drilldown_inspector': 'Telemetry Inspector: {tool} ({op})',
-  'actions.drilldown_avg_saved': 'Avg Saved / Call: {saved}',
   'actions.chart_title': 'Agent Invocations & Latency Wave',
   'actions.chart_subtitle': 'Tool Call Volume & Execution Latency (ms) · Last 24h',
   'actions.empty_breakdown': 'No matching actions recorded for this filter.',
@@ -68,17 +63,9 @@ export const telemetryEn = {
   'governance.phase_review': 'Review',
 
   // Recent Calls
-  'recent.title': 'Recent Calls',
-  'recent.filter_placeholder': 'Filter by tool, operation, status…',
-  'recent.filter_aria': 'Filter recent calls',
-  'recent.th_time': 'Time',
   'recent.th_tool': 'Tool',
-  'recent.th_operation': 'Operation',
   'recent.th_target': 'Target / Context',
-  'recent.th_orig': 'Orig Tokens',
-  'recent.th_opt': 'Opt Tokens',
   'recent.th_savings': 'Savings',
-  'recent.th_status': 'Status',
   'recent.empty': 'No matching calls.',
 
   // Chart & Visualizer
@@ -129,8 +116,6 @@ export const telemetryEn = {
   'top_skills.rank': 'Rank',
   'top_skills.skill_name': 'Skill ID / Name',
   'top_skills.load_count': 'Load Count',
-  'top_skills.last_logs_title': 'Last 10 Skill Call Logs',
-  'top_skills.time': 'Time',
   'top_skills.empty': 'No matching skills loaded.',
   'top_skills.empty_recent': 'No skill activations recorded yet.',
 };

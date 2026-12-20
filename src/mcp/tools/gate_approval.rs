@@ -2,7 +2,8 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::mcp::state::ServerState;
-use super::helpers::{is_valid_architecture_pattern, resolve_architecture_pattern};
+use crate::mcp::state::permissions::is_valid_architecture_pattern;
+use super::helpers::resolve_architecture_pattern;
 
 pub(crate) fn validate_approval_not_question_response(
     user_msg: Option<&str>,
@@ -267,7 +268,9 @@ pub(crate) fn output_indicates_failure(output: &str) -> bool {
         }
 
         let lower = trimmed.to_lowercase();
-        // `0 passed` / `0 tests passed` (not `10 passed`)
+        // `0 passed` / `0 tests passed` (not `10 passed`).
+        // Note: `test_fix_stage_edit_auth_unknown_action_arch_validation_and_cache_invalidation`
+        // intentionally rejects `"test result: ok. 0 passed; 0 failed"` as zero-test verification.
         for needle in ["0 passed", "0 tests passed"] {
             let mut pos = 0;
             while let Some(idx) = lower[pos..].find(needle) {
@@ -327,6 +330,22 @@ pub(crate) fn handle_pass_verification(
         .get("verification_output")
         .or_else(|| arguments.get("command_output"))
         .and_then(|v| v.as_str());
+
+    if let Some(exit_val) = arguments.get("exit_code").filter(|v| !v.is_null()) {
+        let Some(code) = exit_val.as_i64() else {
+            state.verification_passed = false;
+            let _ = state.auto_checkpoint(proj_path);
+            return "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_EXIT_CODE_INVALID)\n\n`exit_code` must be an integer.".to_string();
+        };
+        if code != 0 {
+            state.verification_passed = false;
+            let _ = state.auto_checkpoint(proj_path);
+            return format!(
+                "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_EXIT_CODE_NONZERO) | Exit Code: {}\n\nVerification command exited with non-zero status. Fix failing checks and re-run verification before calling `pass_verification`.",
+                code
+            );
+        }
+    }
 
     if let Some(expected_kw) = state
         .expected_output_keyword
@@ -414,6 +433,8 @@ pub(crate) fn handle_rollback(
                 let _ = state.drain_dirty_files();
                 state.verification_passed = false;
                 state.modified_files.clear();
+                state.authorized_files.clear();
+                crate::mcp::state::locks::release_session_leases(&state.session_id);
                 let _ = state.auto_checkpoint(proj_path);
                 format!(
                     "# Rollback Guard: [rollback] SUCCESS\n\nSuccessfully restored {} file(s) to their pre-edit state for session '{}':\n\n{}",
@@ -424,5 +445,53 @@ pub(crate) fn handle_rollback(
             }
         }
         Err(e) => format!("# Rollback Guard: [rollback] ERROR\n\nFailed to restore session snapshots: {}", e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pass_verification_blocks_nonzero_exit_code() {
+        let dir = std::env::temp_dir().join(format!(
+            "ag_verify_exit_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut state = ServerState::new();
+        let out = handle_pass_verification(
+            &serde_json::json!({ "exit_code": 1, "verification_output": "test result: ok" }),
+            &mut state,
+            &dir,
+        );
+        assert!(out.contains("VERIFICATION_EXIT_CODE_NONZERO"));
+        assert!(!state.verification_passed);
+
+        let bad = handle_pass_verification(
+            &serde_json::json!({ "exit_code": "1", "verification_output": "test result: ok" }),
+            &mut state,
+            &dir,
+        );
+        assert!(bad.contains("VERIFICATION_EXIT_CODE_INVALID"));
+        assert!(!state.verification_passed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_output_indicates_failure_rejects_zero_passed_variants() {
+        assert!(output_indicates_failure(
+            "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+        ));
+        assert!(output_indicates_failure(
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored"
+        ));
+        assert!(output_indicates_failure(
+            "0 passed; 0 ignored; 0 filtered out"
+        ));
+        assert!(!output_indicates_failure(
+            "test result: ok. 1 passed; 0 failed; 0 ignored"
+        ));
     }
 }

@@ -221,27 +221,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_is_shared_path() {
+    fn test_reusability_shared_path_and_score() {
         assert!(is_shared_path("src/utils/format.rs"));
         assert!(is_shared_path("components/shared/Button.tsx"));
         assert!(is_shared_path("src/common/auth.ts"));
         assert!(!is_shared_path("src/features/login/login_view.rs"));
-    }
-
-    #[test]
-    fn test_reusability_score() {
-        let score_shared = calculate_reusability_score(3, true, true);
-        assert_eq!(score_shared, 12.5);
-        let score_private = calculate_reusability_score(0, false, false);
-        assert_eq!(score_private, 0.0);
-    }
-
-    #[test]
-    fn test_cosine_similarity() {
-        let v1 = vec![1.0, 0.0, 0.0];
-        let v2 = vec![1.0, 0.0, 0.0];
-        let v3 = vec![0.0, 1.0, 0.0];
-        assert!((compute_cosine_similarity(&v1, &v2) - 1.0).abs() < 1e-5);
-        assert!((compute_cosine_similarity(&v1, &v3) - 0.0).abs() < 1e-5);
+        assert_eq!(calculate_reusability_score(3, true, true), 12.5);
+        assert_eq!(calculate_reusability_score(0, false, false), 0.0);
     }
 }

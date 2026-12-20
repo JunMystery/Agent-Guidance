@@ -137,7 +137,8 @@ pub fn handle_api_skills_delete_bulk(mut request: Request) {
             }));
         }
         Err(e) => {
-            super::router::json_response(request, 500, &json!({ "error": e.to_string() }));
+            tracing::warn!("skills delete_bulk failed: {}", e);
+            super::router::json_response(request, 500, &json!({ "error": "Failed to delete skills" }));
         }
     }
 }
@@ -165,7 +166,8 @@ pub fn handle_api_skills_compile(mut request: Request) {
             }));
         }
         Err(e) => {
-            super::router::json_response(request, 500, &json!({ "error": e.to_string() }));
+            tracing::warn!("skills compile failed: {}", e);
+            super::router::json_response(request, 500, &json!({ "error": "Failed to compile skills" }));
         }
     }
 }

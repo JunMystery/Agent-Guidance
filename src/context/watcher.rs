@@ -9,10 +9,10 @@ use crate::context::indexer::IncrementalIndexer;
 
 /// Registry of active watchers — 1 per project
 static WATCHERS: OnceLock<Mutex<HashMap<PathBuf, WatcherHandle>>> = OnceLock::new();
+/// Tracks per-project background refreshes: `false` = running, `true` = rerun requested.
+static BG_REFRESH_IN_FLIGHT: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
 
-#[allow(dead_code)]
 struct WatcherHandle {
-    started_at: Instant,
     active: Arc<AtomicBool>,
 }
 
@@ -51,13 +51,7 @@ pub fn start_watching(project_path: &Path) {
         })
         .is_ok()
     {
-        guard.insert(
-            canonical,
-            WatcherHandle {
-                started_at: Instant::now(),
-                active,
-            },
-        );
+        guard.insert(canonical, WatcherHandle { active });
     }
 }
 
@@ -136,22 +130,99 @@ pub(crate) fn is_relevant_path(project_root: &Path, path: &Path) -> bool {
     matches!(classify_watch_path(project_root, path), Some(WatchTarget::File(_)))
 }
 
-fn flush_debounced_batch(project_path: &Path, batch: &[String], force_incremental: bool) {
+pub(crate) fn spawn_background_graph_refresh(project_path: &Path, active: Option<Arc<AtomicBool>>) {
+    let proj = project_path.to_path_buf();
+    let inflight = BG_REFRESH_IN_FLIGHT.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = inflight.lock() {
+        if let Some(pending) = guard.get_mut(&proj) {
+            // Coalesce concurrent requests into a single trailing refresh.
+            *pending = true;
+            return;
+        }
+        guard.insert(proj.clone(), false);
+    }
+    let spawned = std::thread::Builder::new()
+        .name("ag-watcher-embed".to_string())
+        .spawn(move || {
+            loop {
+                if active.as_ref().is_some_and(|a| !a.load(Ordering::Relaxed)) {
+                    break;
+                }
+                if let Ok(indexer) = IncrementalIndexer::new(&proj) {
+                    let _ = indexer.embed_symbols();
+                    let _ = indexer.embed_chunks();
+                    if active.as_ref().is_none_or(|a| a.load(Ordering::Relaxed)) {
+                        let _ = indexer.update_graph_rag("Auto");
+                    }
+                }
+                let Some(map) = BG_REFRESH_IN_FLIGHT.get() else {
+                    break;
+                };
+                let Ok(mut guard) = map.lock() else {
+                    break;
+                };
+                if guard.get(&proj).copied().unwrap_or(false)
+                    && active.as_ref().is_none_or(|a| a.load(Ordering::Relaxed))
+                {
+                    guard.insert(proj.clone(), false);
+                    continue;
+                }
+                guard.remove(&proj);
+                return;
+            }
+            if let Some(map) = BG_REFRESH_IN_FLIGHT.get()
+                && let Ok(mut guard) = map.lock()
+            {
+                guard.remove(&proj);
+            }
+        });
+    if spawned.is_err()
+        && let Ok(mut guard) = inflight.lock()
+    {
+        guard.remove(project_path);
+    }
+}
+
+#[cfg(test)]
+fn wait_for_bg_refresh_idle(project_path: &Path, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        let busy = BG_REFRESH_IN_FLIGHT
+            .get()
+            .and_then(|m| m.lock().ok())
+            .is_some_and(|g| g.contains_key(project_path));
+        if !busy {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn flush_debounced_batch(
+    project_path: &Path,
+    batch: &[String],
+    force_incremental: bool,
+    active: &Arc<AtomicBool>,
+) {
     if batch.is_empty() && !force_incremental {
         return;
     }
     if !force_incremental && batch.len() <= TARGETED_SYNC_THRESHOLD {
-        let _ = crate::context::indexer::invalidator::sync_dirty_files(project_path, batch);
+        let reports = crate::context::indexer::invalidator::sync_dirty_files_no_refresh(project_path, batch);
+        crate::context::cache::invalidate_snapshot(project_path);
+        if reports.is_ok_and(|r| !r.is_empty()) {
+            spawn_background_graph_refresh(project_path, Some(Arc::clone(active)));
+        }
         return;
     }
     if let Ok(mut indexer) = IncrementalIndexer::new(project_path)
         && let Ok(report) = indexer.incremental_index()
     {
+        crate::context::cache::invalidate_snapshot(project_path);
         crate::context::lsp::pool::sync_all_open_docs_for_project(project_path);
         if report.files_indexed > 0 {
-            let _ = indexer.embed_symbols();
-            let _ = indexer.embed_chunks();
-            let _ = indexer.update_graph_rag("Auto");
+            // Decouple heavy embedding & Leiden community refresh from watcher event loop.
+            spawn_background_graph_refresh(project_path, Some(Arc::clone(active)));
         }
     }
 }
@@ -164,11 +235,10 @@ fn polling_fallback_loop(project_path: &Path, active: &Arc<AtomicBool>) {
             if let Ok(mut indexer) = IncrementalIndexer::new(project_path)
                 && let Ok(report) = indexer.incremental_index()
             {
+                crate::context::cache::invalidate_snapshot(project_path);
                 crate::context::lsp::pool::sync_all_open_docs_for_project(project_path);
                 if report.files_indexed > 0 {
-                    let _ = indexer.embed_symbols();
-                    let _ = indexer.embed_chunks();
-                    let _ = indexer.update_graph_rag("Auto");
+                    spawn_background_graph_refresh(project_path, Some(Arc::clone(active)));
                 }
             }
             last_snapshot_time = Instant::now();
@@ -261,7 +331,7 @@ fn watcher_loop(project_path: PathBuf, active: Arc<AtomicBool>) {
             let batch: Vec<String> = pending.drain().collect();
             let force_incremental = std::mem::take(&mut pending_dir_scan);
             last_event_at = None;
-            flush_debounced_batch(&project_path, &batch, force_incremental);
+            flush_debounced_batch(&project_path, &batch, force_incremental, &active);
         }
     }
     unregister_if_same(&project_path, &active);
@@ -315,13 +385,13 @@ mod tests {
         drop(indexer);
 
         start_watching(&temp_dir);
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(50));
 
         // Update file on disk and verify OS watcher updates code_graph.db via debounced sync.
         std::fs::write(&file_path, "pub fn beta_updated_by_watcher() {}\n").unwrap();
 
         let mut found = false;
-        for _ in 0..40 {
+        for _ in 0..160 {
             if let Ok(db) = CodeGraphDb::open_for_project(&temp_dir)
                 && let Ok(syms) = db.search_symbols("beta_updated_by_watcher", 5)
                 && syms.iter().any(|(_, name, _)| name == "beta_updated_by_watcher")
@@ -329,10 +399,11 @@ mod tests {
                 found = true;
                 break;
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(25));
         }
 
         stop_watching(&temp_dir);
+        wait_for_bg_refresh_idle(&temp_dir, Duration::from_secs(5));
         let _ = std::fs::remove_dir_all(&temp_dir);
         assert!(found, "OS watcher should reindex modified file within 4 seconds");
     }

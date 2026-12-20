@@ -11,7 +11,9 @@ param(
     [int]$DashboardPort = 11997,
     [string]$ApiKey = "",
     [switch]$Uninstall,
-    [switch]$NonInteractive
+    [switch]$NonInteractive,
+    # Allow installing a prebuilt archive when its .sha256 file is unavailable (NOT recommended).
+    [switch]$SkipChecksum
 )
 
 $ErrorActionPreference = "Stop"
@@ -24,6 +26,7 @@ Write-Host "+--------------------------------------------------------------+`n" 
 function Perform-Uninstall {
     Write-Host "Uninstalling Agent Guidance..." -ForegroundColor Red
     try { schtasks /delete /tn "AgentGuidanceServer" /f 2>$null | Out-Null } catch {}
+    try { [Environment]::SetEnvironmentVariable("AGENT_GUIDANCE_API_KEY", $null, [EnvironmentVariableTarget]::User) } catch {}
     Get-Process -Name "agent-guidance" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 400
     if (Test-Path "$HOME\.agent-guidance") {
@@ -88,7 +91,7 @@ function Try-DownloadPrebuilt {
     try {
         $meta = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing -ErrorAction Stop
         $version = $meta.tag_name
-    } catch { $version = "v2.0.8" }
+    } catch { $version = "v2.1.0" }
 
     $tag = switch ($Prof) { { $_ -in "Client", "2" } { "client" }; { $_ -in "Server", "3" } { "server" }; default { "standalone" } }
     $candidates = @("agent-guidance-$tag-windows-x86_64.zip")
@@ -107,18 +110,28 @@ function Try-DownloadPrebuilt {
             if ((Test-Path $zipPath) -and ((Get-Item $zipPath).Length -gt 0)) {
                 $shaUrl = "$url.sha256"
                 $shaPath = "$zipPath.sha256"
-                $shaOk = $true
+                # Fail closed: a missing/empty/malformed .sha256 rejects the asset unless -SkipChecksum is given.
+                $shaOk = $false
+                $expectedHash = ""
                 try {
                     Invoke-WebRequest -Uri $shaUrl -OutFile $shaPath -UseBasicParsing -ErrorAction Stop
                     if ((Test-Path $shaPath) -and ((Get-Item $shaPath).Length -gt 0)) {
                         $expectedHash = ((Get-Content $shaPath -Raw).Trim() -split '\s+')[0].ToLower()
-                        $actualHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
-                        if ($expectedHash -and ($expectedHash -ne $actualHash)) {
-                            Write-Host "  WARN SHA256 mismatch for $asset ($actualHash != $expectedHash)" -ForegroundColor Yellow
-                            $shaOk = $false
-                        }
                     }
                 } catch {}
+                if ($expectedHash -match '^[0-9a-f]{64}$') {
+                    $actualHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+                    if ($expectedHash -eq $actualHash) {
+                        $shaOk = $true
+                    } else {
+                        Write-Host "  WARN SHA256 mismatch for $asset ($actualHash != $expectedHash), skipping" -ForegroundColor Yellow
+                    }
+                } elseif ($SkipChecksum) {
+                    Write-Host "  WARN No valid SHA256 checksum for $asset; installing unverified because -SkipChecksum was given" -ForegroundColor Yellow
+                    $shaOk = $true
+                } else {
+                    Write-Host "  WARN No valid SHA256 checksum for $asset, skipping (re-run with -SkipChecksum to override)" -ForegroundColor Yellow
+                }
                 if (-not $shaOk) {
                     Remove-Item -Force $zipPath, $shaPath -ErrorAction SilentlyContinue
                     continue
@@ -185,7 +198,8 @@ function Merge-JsonMCPConfig {
             if (-not $j.PSObject.Properties[$Key]) { $j | Add-Member -NotePropertyName $Key -NotePropertyValue ([PSCustomObject]@{}) }
             $def = if ($WithStdio) { [PSCustomObject]@{ type = "stdio"; command = $Bin; args = @() } } else { [PSCustomObject]@{ command = $Bin; args = @() } }
             if ($j.$Key.PSObject.Properties["agent-guidance"]) { $j.$Key."agent-guidance" = $def } else { $j.$Key | Add-Member -NotePropertyName "agent-guidance" -NotePropertyValue $def }
-            $j | ConvertTo-Json -Depth 10 | Set-Content $Path -Encoding UTF8
+            # Write UTF-8 without BOM (PS 5.1 'Set-Content -Encoding UTF8' adds a BOM that breaks strict JSON parsers).
+            [System.IO.File]::WriteAllText($Path, ($j | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
         } catch {}
     }
 }
@@ -230,10 +244,18 @@ switch ($InstallProfile) {
         }
         if ($Bind -notmatch '^[A-Za-z0-9.:-]+$') { throw "Invalid Bind address format: $Bind" }
         if ($ApiKey -and ($ApiKey -notmatch '^[A-Za-z0-9._-]+$')) { throw "Invalid API key characters" }
-        $keyArg = if ($ApiKey) { " --api-key $ApiKey" } else { "" }
-        $taskCmd = "`"$binPath`" --server --bind $Bind --worker-port $WorkerPort --port $DashboardPort$keyArg"
+        if ($ApiKey) {
+            # Never put the secret on the task command line (visible via Task Scheduler / WMI / process lists).
+            # Persist it as a per-user environment variable (HKCU, readable only by this user and admins);
+            # the binary reads AGENT_GUIDANCE_API_KEY when --api-key is absent.
+            [Environment]::SetEnvironmentVariable("AGENT_GUIDANCE_API_KEY", $ApiKey, [EnvironmentVariableTarget]::User)
+            $env:AGENT_GUIDANCE_API_KEY = $ApiKey
+            Write-Host "  OK Stored API key in user environment variable AGENT_GUIDANCE_API_KEY" -ForegroundColor Green
+        }
+        $taskCmd = "`"$binPath`" --server --bind $Bind --worker-port $WorkerPort --port $DashboardPort"
         try {
-            schtasks /create /tn "AgentGuidanceServer" /tr $taskCmd /sc onlogon /rl highest /f | Out-Null
+            # /rl limited: the worker is a user-level process and must not request elevation.
+            schtasks /create /tn "AgentGuidanceServer" /tr $taskCmd /sc onlogon /rl limited /f | Out-Null
             schtasks /run /tn "AgentGuidanceServer" 2>$null | Out-Null
             Write-Host "  OK Windows Task 'AgentGuidanceServer' created and started!" -ForegroundColor Green
         } catch { Write-Host "  Warning: Failed creating scheduled task: $_" -ForegroundColor Yellow }

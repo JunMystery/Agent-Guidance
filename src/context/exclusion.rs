@@ -102,43 +102,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_excluded_dirs() {
-        assert!(is_excluded_dir_name("__pycache__"));
-        assert!(is_excluded_dir_name(".pytest_cache"));
-        assert!(is_excluded_dir_name("temp"));
-        assert!(is_excluded_dir_name("TEMP"));
-        assert!(is_excluded_dir_name(".cache"));
+    fn test_excluded_dirs_and_paths() {
+        for dir in ["__pycache__", ".pytest_cache", "temp", "TEMP", ".cache"] {
+            assert!(is_excluded_dir_name(dir), "dir should be excluded: {dir}");
+        }
         assert!(!is_excluded_dir_name("src"));
-    }
 
-    #[test]
-    fn test_excluded_paths() {
-        assert!(is_excluded_path("src/__pycache__/module.cpython-312.pyc"));
-        assert!(is_excluded_path("./__pycache__/foo.pyc"));
-        assert!(is_excluded_path(".\\temp\\foo.tmp"));
-        assert!(is_excluded_path("nested/dir/.venv/bin/activate"));
-        assert!(is_excluded_path("temp/test.tmp"));
-        assert!(is_excluded_path(".cache/data.bin"));
-        assert!(is_excluded_path("package-lock.json"));
-        assert!(is_excluded_path("Cargo.lock"));
-        assert!(is_excluded_path("bundle.min.js"));
-        // Docs & Markdown
-        assert!(is_excluded_path("README.md"));
-        assert!(is_excluded_path("docs/ARCHITECTURE.md"));
-        assert!(is_excluded_path("notes.txt"));
-        assert!(is_excluded_path("LICENSE"));
-        // Data dumps & notebooks
-        assert!(is_excluded_path("dataset.csv"));
-        assert!(is_excluded_path("metrics.tsv"));
-        assert!(is_excluded_path("experiments/notebook.ipynb"));
-        assert!(is_excluded_path("dumps/data.parquet"));
-        // Source & Structured config files MUST NOT be excluded
-        assert!(!is_excluded_path("src/context/scanner.rs"));
-        assert!(!is_excluded_path("./src/main.rs"));
-        assert!(!is_excluded_path("tests/common.rs"));
-        assert!(!is_excluded_path("Cargo.toml"));
-        assert!(!is_excluded_path("package.json"));
-        assert!(!is_excluded_path("config.yaml"));
-        assert!(!is_excluded_path("settings.json"));
+        for path in [
+            "src/__pycache__/module.cpython-312.pyc",
+            "./__pycache__/foo.pyc",
+            ".\\temp\\foo.tmp",
+            "nested/dir/.venv/bin/activate",
+            "temp/test.tmp",
+            ".cache/data.bin",
+            "package-lock.json",
+            "Cargo.lock",
+            "bundle.min.js",
+            "README.md",
+            "docs/ARCHITECTURE.md",
+            "notes.txt",
+            "LICENSE",
+            "dataset.csv",
+            "metrics.tsv",
+            "experiments/notebook.ipynb",
+            "dumps/data.parquet",
+        ] {
+            assert!(is_excluded_path(path), "path should be excluded: {path}");
+        }
+        for kept in [
+            "src/context/scanner.rs",
+            "./src/main.rs",
+            "tests/common.rs",
+            "Cargo.toml",
+            "package.json",
+            "config.yaml",
+            "settings.json",
+        ] {
+            assert!(!is_excluded_path(kept), "path must not be excluded: {kept}");
+        }
     }
 }

@@ -4,14 +4,11 @@ use crate::context::scanner::scan_project;
 use crate::context::watcher::{is_watching, start_watching};
 use crate::mcp::state::ServerState;
 
-#[allow(unused_imports)]
 pub use super::helpers_path::{
-    detect_parent_process_cwd, detect_project_path, detect_project_path_with_targets,
-    is_generic_home_dir, validate_path, validate_path_scoped, validate_path_scoped_normalized,
+    detect_project_path, detect_project_path_with_targets, validate_path, validate_path_scoped,
+    validate_path_scoped_normalized,
 };
 pub use super::helpers_spec::TargetPathSpec;
-#[allow(unused_imports)]
-pub use crate::mcp::state::permissions::is_valid_architecture_pattern;
 
 pub fn ensure_not_cancelled(state: &ServerState) -> Result<(), (i32, String)> {
     if state.is_cancelled() {

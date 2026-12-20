@@ -14,11 +14,10 @@ const GENERIC_VERBS: &[&str] = &[
 ];
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct SymbolMeta {
     pub id: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub name: String,
-    pub kind: String,
     pub file_path: String,
     pub parent: Option<String>,
 }
@@ -67,7 +66,6 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
             name_to_syms.entry(name.clone()).or_default().push(SymbolMeta {
                 id,
                 name,
-                kind,
                 file_path,
                 parent,
             });

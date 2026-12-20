@@ -31,12 +31,12 @@ fn main() {
         res.set("LegalCopyright", "Copyright © 2026 Jun Mystery. All rights reserved.");
         res.set("OriginalFilename", "agent-guidance.exe");
         res.set("InternalName", "agent-guidance");
-        res.set("FileVersion", "2.0.8.0");
-        res.set("ProductVersion", "2.0.8.0");
+        res.set("FileVersion", "2.1.0.0");
+        res.set("ProductVersion", "2.1.0.0");
 
         const WINDOWS_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="JunMystery.AgentGuidance" version="2.0.8.0" processorArchitecture="*"/>
+  <assemblyIdentity type="win32" name="JunMystery.AgentGuidance" version="2.1.0.0" processorArchitecture="*"/>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
@@ -64,11 +64,9 @@ fn main() {
 
         if std::process::Command::new("rc.exe").arg("/?").output().is_err() {
             let kit_dirs = [
-                r"E:\Windows Kits\10\bin\10.0.28000.0\x64",
-                r"E:\Windows Kits\10\bin\10.0.26100.0\x64",
-                r"E:\Windows Kits\10\bin\10.0.22621.0\x64",
-                r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64",
+                r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.28000.0\x64",
                 r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64",
+                r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64",
             ];
             for dir in kit_dirs {
                 if std::path::Path::new(dir).join("rc.exe").exists() {

@@ -32,6 +32,7 @@ impl ServerState {
         self.user_intent_summary = None;
         self.recent_tasks.clear();
         self.modified_files.clear();
+        self.authorized_files.clear();
         self.dirty_files.clear();
         self.clear_deferred_authorized_paths();
         self.clear_fast_path();
@@ -122,6 +123,13 @@ impl ServerState {
                             self.last_session_start = Some(ts);
                             return Ok(());
                         }
+                        if fresh && same_session && !same_project {
+                            return Err(format!(
+                                "PRIORITY_REQUIRED: Priority gate sentinel project_path mismatch (sentinel: '{}', active: '{}'). Call task_pipeline for the active project.",
+                                sentinel_proj.unwrap_or("<missing>"),
+                                active_proj.unwrap_or("<missing>")
+                            ));
+                        }
                     }
 
         Err("PRIORITY_REQUIRED: Priority gate locked. Call task_pipeline first to unlock gated tools.".to_string())
@@ -182,51 +190,96 @@ impl ServerState {
         Ok(())
     }
 
-    pub fn set_stage(&mut self, target: &str) -> Result<String, String> {
-        let normalized = match target.trim().to_lowercase().as_str() {
-            "context" => "Context",
-            "plan" => "Plan",
-            "ask_revise" | "ask" | "revise" | "ask/revise" => "Ask_Revise",
-            "build" => "Build",
-            "test_recheck" | "test" | "recheck" | "test/recheck" => "Test_Recheck",
-            "fix" => "Fix",
-            "proposal" | "document" | "review" | "proposal/review" => "Proposal",
-            _ => {
-                return Err(format!(
-                    "Invalid workflow stage '{}'. Allowed stages: Context, Plan, Ask_Revise, Build, Test_Recheck, Fix, Proposal (or Review).",
-                    target
-                ));
-            }
-        };
+    pub fn effective_max_fix_attempts(&self) -> u32 {
+        use std::collections::HashMap;
+        use std::path::PathBuf;
+        use std::sync::{Mutex, OnceLock};
+        use std::time::SystemTime;
 
-        if normalized == "Plan" || normalized == "Context" {
-            self.plan_approved = false;
-            self.edit_authorized = false;
-            self.clear_deferred_authorized_paths();
-            self.clear_fast_path();
+        type CacheEntry = (Option<(SystemTime, u64)>, u32);
+        static MAX_FIX_CACHE: OnceLock<Mutex<HashMap<PathBuf, CacheEntry>>> = OnceLock::new();
+
+        let Some(p) = self.project_path.as_deref() else {
+            return 3;
+        };
+        let proj = Path::new(p);
+        let cfg_path = proj.join(".agent-guidance.toml");
+        let stamp = fs::metadata(&cfg_path)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
+        let key = super::workspace::canonicalize_or_normalize(proj);
+
+        let cache = MAX_FIX_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock()
+            && let Some((cached_stamp, val)) = guard.get(&key)
+            && *cached_stamp == stamp
+        {
+            return *val;
+        }
+        let val = crate::context::quality::config::load_project_config(proj)
+            .effective_max_fix_attempts();
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() >= 64
+                && let Some(evict_key) = guard.keys().next().cloned()
+            {
+                guard.remove(&evict_key);
+            }
+            guard.insert(key, (stamp, val));
+        }
+        val
+    }
+
+    pub fn set_stage(&mut self, target: &str) -> Result<String, String> {
+        use super::types::WorkflowStage;
+
+        let Some(stage) = WorkflowStage::parse(target) else {
+            return Err(format!(
+                "Invalid workflow stage '{}'. Allowed stages: Context, Plan, Ask_Revise, Build, Test_Recheck, Fix, Proposal (or Review).",
+                target
+            ));
+        };
+        let normalized = stage.as_str();
+
+        if matches!(stage, WorkflowStage::Plan | WorkflowStage::Context | WorkflowStage::AskRevise) {
+            if matches!(stage, WorkflowStage::Plan | WorkflowStage::Context) {
+                self.plan_approved = false;
+                self.edit_authorized = false;
+                self.clear_deferred_authorized_paths();
+                self.clear_fast_path();
+            }
+            super::locks::release_session_leases(&self.session_id);
             // Note: active_architecture_pattern is preserved across stages for session consistency
         }
 
-        if (normalized == "Build" || normalized == "Fix") && !self.plan_approved {
+        if stage.is_edit_stage() && !self.plan_approved {
             return Err(format!(
                 "WORKFLOW_STAGE_BLOCKED: Cannot enter '{}' stage because plan_approved is false. Obtain explicit user approval first.",
                 normalized
             ));
         }
 
-        if normalized == "Fix" {
+        if stage == WorkflowStage::Fix {
+            let max_attempts = self.effective_max_fix_attempts();
             self.fix_attempts += 1;
-            if self.fix_attempts > 3 {
-                self.workflow_stage = "Ask_Revise".to_string();
+            if self.fix_attempts > max_attempts {
+                self.workflow_stage = WorkflowStage::AskRevise.as_str().to_string();
                 self.plan_approved = false;
                 self.edit_authorized = false;
                 self.clear_deferred_authorized_paths();
                 self.clear_fast_path();
                 self.fix_attempts = 0;
-                return Err("WORKFLOW_STAGE_BLOCKED: Circuit breaker triggered after 3 consecutive failed fix attempts. Workflow stage automatically reset to 'Ask_Revise' with plan_approved=false. Please request user guidance.".to_string());
+                super::locks::release_session_leases(&self.session_id);
+                return Err(format!(
+                    "WORKFLOW_STAGE_BLOCKED: Circuit breaker triggered after {} consecutive failed fix attempts. Workflow stage automatically reset to 'Ask_Revise' with plan_approved=false. Please request user guidance.",
+                    max_attempts
+                ));
             }
-        } else if normalized == "Proposal" || normalized == "Context" {
+        } else if matches!(stage, WorkflowStage::Proposal | WorkflowStage::Context) {
             self.fix_attempts = 0;
+            if stage == WorkflowStage::Proposal {
+                super::locks::release_session_leases(&self.session_id);
+            }
         }
 
         self.workflow_stage = normalized.to_string();

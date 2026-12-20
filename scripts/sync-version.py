@@ -14,7 +14,7 @@ Reads version from Cargo.toml and synchronizes all files across the repository:
 
 Usage:
     python scripts/sync-version.py [OPTIONAL_NEW_VERSION]
-    (e.g., python scripts/sync-version.py 2.0.2)
+    (e.g., python scripts/sync-version.py 2.1.0)
 """
 
 import re
@@ -62,11 +62,18 @@ def main():
     if len(sys.argv) > 1:
         candidate = sys.argv[1].strip().lstrip("v")
         if not SEMVER_RE.match(candidate):
-            print(f"Error: invalid semantic version '{sys.argv[1]}'. Expected e.g. 2.0.2", file=sys.stderr)
+            print(f"Error: invalid semantic version '{sys.argv[1]}'. Expected e.g. 2.1.0", file=sys.stderr)
             sys.exit(1)
         set_cargo_version(cargo_path, candidate)
+        version_changed = True
+    else:
+        version_changed = False
 
     version = read_cargo_version(cargo_path)
+    # Windows FileVersion/ProductVersion/manifest version require 4 numeric components (X.Y.Z.W);
+    # strip any semver prerelease/build suffix so e.g. "2.1.0-rc.1" becomes "2.1.0.0".
+    core_version = version.split("-", 1)[0].split("+", 1)[0]
+    win_version = f"{core_version}.0"
     v_version = f"v{version}"
     print(f"Synchronizing codebase version to {version} ({v_version})...")
 
@@ -96,21 +103,21 @@ def main():
         f'"version": "{version}"'
     )
 
-    # 4. build.rs Windows resource version
+    # 4. build.rs Windows resource version (numeric X.Y.Z.0 only)
     replace_in_file(
         root / "build.rs",
         r'version="\d+\.\d+\.\d+\.\d+"',
-        f'version="{version}.0"'
+        f'version="{win_version}"'
     )
     replace_in_file(
         root / "build.rs",
         r'res\.set\("FileVersion",\s*"[^"]+"\);',
-        f'res.set("FileVersion", "{version}.0");'
+        f'res.set("FileVersion", "{win_version}");'
     )
     replace_in_file(
         root / "build.rs",
         r'res\.set\("ProductVersion",\s*"[^"]+"\);',
-        f'res.set("ProductVersion", "{version}.0");'
+        f'res.set("ProductVersion", "{win_version}");'
     )
 
     # 5. package.json manifests (Root & NPM Runner)
@@ -138,58 +145,61 @@ def main():
         f'releases/download/{v_version}/'
     )
 
-    # 7. README.md badge, release tag link, and comparison table header
+    # 7. README.md badge, release tag link, and comparison table header (supports prerelease semver)
     replace_in_file(
         root / "README.md",
-        r'badge/Version-v[0-9\.]+-blue\.svg',
+        r'badge/Version-v[0-9A-Za-z.\-]+-blue\.svg',
         f'badge/Version-{v_version}-blue.svg'
     )
     replace_in_file(
         root / "README.md",
-        r'releases/tag/v[0-9\.]+',
+        r'releases/tag/v[0-9A-Za-z.\-]+',
         f'releases/tag/{v_version}'
     )
     replace_in_file(
         root / "README.md",
-        r'With Agent Guidance \(v[0-9\.]+\)',
+        r'With Agent Guidance \(v[0-9A-Za-z.\-]+\)',
         f'With Agent Guidance ({v_version})'
     )
 
     # 7b. Release workflow example & agent docs metadata
     replace_in_file(
         root / ".github" / "workflows" / "release.yml",
-        r'\(e\.g\. v[0-9\.]+\)',
+        r'\(e\.g\. v[0-9A-Za-z.\-]+\)',
         f'(e.g. {v_version})'
     )
     replace_in_file(
         root / "docs" / "development.md",
-        r'Rust package metadata \(v[0-9\.]+\)',
+        r'Rust package metadata \(v[0-9A-Za-z.\-]+\)',
         f'Rust package metadata ({v_version})'
     )
     replace_in_file(
         root / "docs" / "reference" / "repo-map-for-agents.md",
-        r'for the MCP server \(v[0-9\.]+\)',
+        r'for the MCP server \(v[0-9A-Za-z.\-]+\)',
         f'for the MCP server ({v_version})'
     )
     replace_in_file(
         root / "docs" / "reference" / "repo-map-for-agents.md",
-        r'Rust package metadata \(v[0-9\.]+;',
+        r'Rust package metadata \(v[0-9A-Za-z.\-]+;',
         f'Rust package metadata ({v_version};'
     )
 
-    # 8. Cargo.lock
-    try:
-        subprocess.run(["cargo", "check"], cwd=root, check=True, capture_output=True)
-        print("  [OK] Updated Cargo.lock via cargo check")
-    except Exception:
-        lock_path = root / "Cargo.lock"
-        if lock_path.exists():
-            replace_in_file(
-                lock_path,
-                r'(\[\[package\]\]\nname = "agent-guidance"\nversion = ")[^"]+(")',
-                rf'\g<1>{version}\g<2>'
-            )
-            print("  [OK] Updated Cargo.lock via direct manifest replacement")
+    # 8. Cargo.lock (only run cargo check when version actually changed)
+    if version_changed:
+        try:
+            subprocess.run(["cargo", "check"], cwd=root, check=True, capture_output=True)
+            print("  [OK] Updated Cargo.lock via cargo check")
+        except Exception:
+            lock_path = root / "Cargo.lock"
+            if lock_path.exists():
+                replace_in_file(
+                    lock_path,
+                    r'(\[\[package\]\]\nname = "agent-guidance"\nversion = ")[^"]+(")',
+                    rf'\g<1>{version}\g<2>'
+                )
+                print("  [OK] Updated Cargo.lock via direct manifest replacement")
+    else:
+        print("  [INFO] No version argument given; skipping cargo check")
 
     print(f"\nVersion synchronization to v{version} complete across all files!")
 

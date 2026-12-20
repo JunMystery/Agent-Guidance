@@ -2,7 +2,7 @@
 import { computeHubThreshold } from './graphLabels.js';
 import { buildAdjacencyMap } from './graph3dEngine.js';
 
-export const COMM_COLORS = [
+const COMM_COLORS = [
   '#00e5ff', '#ec4899', '#10b981', '#a78bfa',
   '#f59e0b', '#38bdf8', '#fb7185', '#34d399',
   '#22d3ee', '#c084fc', '#f97316', '#4ade80'

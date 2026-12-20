@@ -15,58 +15,22 @@ fn temp_monorepo_dir(name: &str) -> PathBuf {
 }
 
 #[test]
-fn test_auto_discover_cargo_workspaces() {
-    let root = temp_monorepo_dir("cargo_ws");
-    let cargo_toml = root.join("Cargo.toml");
-    fs::write(
-        &cargo_toml,
-        r#"[workspace]
-members = [
-    "crates/core",
-    "crates/cli",
-]
-"#,
-    ).unwrap();
-
-    let core_dir = root.join("crates/core");
-    let cli_dir = root.join("crates/cli");
-    fs::create_dir_all(&core_dir).unwrap();
-    fs::create_dir_all(&cli_dir).unwrap();
-
-    let discovered = auto_discover_workspaces(&root);
-    assert_eq!(discovered.len(), 2);
-    let names: Vec<String> = discovered.into_iter().map(|p| p.name).collect();
-    assert!(names.contains(&"core".to_string()));
-    assert!(names.contains(&"cli".to_string()));
-
+fn test_auto_discover_cargo_and_package_json_workspaces() {
+    let root = temp_monorepo_dir("ws_both");
+    fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = [\n    \"crates/core\",\n    \"crates/cli\",\n]\n").unwrap();
+    fs::create_dir_all(root.join("crates/core")).unwrap();
+    fs::create_dir_all(root.join("crates/cli")).unwrap();
+    let cargo_names: Vec<String> = auto_discover_workspaces(&root).into_iter().map(|p| p.name).collect();
+    assert_eq!(cargo_names.len(), 2);
+    assert!(cargo_names.contains(&"core".to_string()) && cargo_names.contains(&"cli".to_string()));
     let _ = fs::remove_dir_all(&root);
-}
 
-#[test]
-fn test_auto_discover_package_json_workspaces() {
-    let root = temp_monorepo_dir("npm_ws");
-    let pkg_json = root.join("package.json");
-    fs::write(
-        &pkg_json,
-        r#"{
-  "name": "root",
-  "workspaces": [
-    "packages/ui",
-    "packages/api"
-  ]
-}"#,
-    ).unwrap();
-
-    let ui_dir = root.join("packages/ui");
-    let api_dir = root.join("packages/api");
-    fs::create_dir_all(&ui_dir).unwrap();
-    fs::create_dir_all(&api_dir).unwrap();
-
-    let discovered = auto_discover_workspaces(&root);
-    assert_eq!(discovered.len(), 2);
-    let names: Vec<String> = discovered.into_iter().map(|p| p.name).collect();
-    assert!(names.contains(&"ui".to_string()));
-    assert!(names.contains(&"api".to_string()));
-
-    let _ = fs::remove_dir_all(&root);
+    let npm_root = temp_monorepo_dir("npm_ws");
+    fs::write(npm_root.join("package.json"), "{\n  \"name\": \"root\",\n  \"workspaces\": [\"packages/ui\", \"packages/api\"]\n}").unwrap();
+    fs::create_dir_all(npm_root.join("packages/ui")).unwrap();
+    fs::create_dir_all(npm_root.join("packages/api")).unwrap();
+    let npm_names: Vec<String> = auto_discover_workspaces(&npm_root).into_iter().map(|p| p.name).collect();
+    assert_eq!(npm_names.len(), 2);
+    assert!(npm_names.contains(&"ui".to_string()) && npm_names.contains(&"api".to_string()));
+    let _ = fs::remove_dir_all(&npm_root);
 }

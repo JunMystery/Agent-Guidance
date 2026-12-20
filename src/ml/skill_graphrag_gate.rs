@@ -71,7 +71,7 @@ fn resolve_candidate_skill_vectors(
 
 /// Stage 1.5 Context Gating: Refines Stage 1 skill candidates by Max-Pooling against
 /// Top-K symbol & chunk vectors from GraphRAG context.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn apply_graphrag_context_gating(
     proj_path: &Path,
     query: &str,
@@ -206,66 +206,37 @@ mod tests {
     }
 
     #[test]
-    fn test_bypass_on_universal_query() {
-        let skills = vec![
+    fn test_graphrag_gate_bypasses_and_precomputed_vector_resolution() {
+        let universal = vec![
             (1.0, make_test_skill("git-commit", "Git commit helper")),
             (0.8, make_test_skill("rust-helper", "Rust coding")),
         ];
-        let res = apply_graphrag_context_gating(
-            Path::new("/nonexistent"),
-            "please git commit my changes",
-            skills.clone(),
-            5,
-        );
-        assert_eq!(res.len(), 2);
-        assert_eq!(res[0].1.name, "git-commit");
-    }
+        let res_univ = apply_graphrag_context_gating(Path::new("/nonexistent"), "please git commit my changes", universal, 5);
+        assert_eq!(res_univ.len(), 2);
+        assert_eq!(res_univ[0].1.name, "git-commit");
 
-    #[test]
-    fn test_bypass_on_missing_db() {
-        let skills = vec![(0.9, make_test_skill("react-ui", "React components"))];
-        let res = apply_graphrag_context_gating(
-            Path::new("/path/that/does/not/exist"),
-            "create react button",
-            skills.clone(),
-            5,
-        );
-        assert_eq!(res.len(), 1);
-        assert_eq!(res[0].0, 0.9);
-    }
+        let missing_db = vec![(0.9, make_test_skill("react-ui", "React components"))];
+        let res_missing = apply_graphrag_context_gating(Path::new("/path/that/does/not/exist"), "create react button", missing_db, 5);
+        assert_eq!((res_missing.len(), res_missing[0].0), (1, 0.9));
 
-    #[test]
-    fn test_resolve_candidate_skill_vectors_uses_precomputed_map_without_cache_mutation() {
-        let s1 = make_test_skill("alpha-skill", "Alpha content");
-        let s2 = make_test_skill("beta-skill", "Beta content");
-        let candidates = vec![(0.9, s1), (0.7, s2)];
-
+        let candidates = vec![
+            (0.9, make_test_skill("alpha-skill", "Alpha content")),
+            (0.7, make_test_skill("beta-skill", "Beta content")),
+        ];
         let mut precomputed = HashMap::new();
         precomputed.insert("alpha-skill".to_string(), vec![1.0, 0.0, 0.0]);
         precomputed.insert("beta-skill".to_string(), vec![0.0, 1.0, 0.0]);
-
         let resolved = resolve_candidate_skill_vectors(&candidates, Some(&precomputed));
-        assert_eq!(resolved.len(), 2);
         assert_eq!(resolved[0].as_deref(), Some(&[1.0, 0.0, 0.0][..]));
         assert_eq!(resolved[1].as_deref(), Some(&[0.0, 1.0, 0.0][..]));
 
         let temp_missing = std::env::temp_dir().join(format!(
             "ag_gate_missing_{}_{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()
         ));
         let qv = vec![1.0, 0.0, 0.0];
-        let gated = apply_graphrag_context_gating_with_vectors(
-            &temp_missing,
-            "implement alpha feature",
-            candidates,
-            5,
-            Some(&qv),
-            Some(&precomputed),
-        );
+        let gated = apply_graphrag_context_gating_with_vectors(&temp_missing, "implement alpha feature", candidates, 5, Some(&qv), Some(&precomputed));
         assert_eq!(gated.len(), 2);
         assert_eq!(gated[0].1.name, "alpha-skill");
     }

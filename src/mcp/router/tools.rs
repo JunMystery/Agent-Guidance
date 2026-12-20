@@ -217,7 +217,8 @@ fn tool_workflow_gate() -> Value {
                         "architecture_pattern": { "type": "string", "enum": ["Auto", "Clean_Architecture", "Layered_Architecture", "Package_By_Feature", "Orchestrator", "CLI_Pipeline", "Flat_Library"], "description": "Declared architecture pattern (for authorize_edit / advance). Default is 'Auto' (auto-detects project architecture)." },
                         "allow_cross_workspace": { "type": "boolean", "description": "Explicitly permit modifying files outside the primary IDE workspace root" },
                         "artifact_path": { "type": "string", "description": "Optional path to implementation_plan.md for approve_plan auto-discovery" },
-                        "verification_output": { "type": "string", "description": "Optional command output text validated against expected_output_keyword during pass_verification" }
+                        "verification_output": { "type": "string", "description": "Optional command output text validated against expected_output_keyword during pass_verification" },
+                        "exit_code": { "type": "integer", "description": "Optional shell exit code for pass_verification (non-zero blocks verification)" }
                     },
                     "required": ["action"]
                 }

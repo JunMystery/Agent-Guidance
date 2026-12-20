@@ -1,4 +1,5 @@
 import { t } from '../i18n/index.js';
+import { escapeHtml } from '../dom.js';
 
 // Rich Symbol Inspector: Functional Roles, Architectural Tiers, Blast Radius & AST Relations
 
@@ -94,7 +95,7 @@ export function renderSymbolInspector(container, node, edges, allNodes, onSelect
     <div style="margin-bottom: 12px; font-size: 11px; color: var(--text-secondary);">
       <span style="font-weight: 600; color: #cbd5e1;">${t('inspector.file_size')}</span>
       <div style="font-family: var(--font-mono); font-size: 10px; color: #94a3b8; word-break: break-all; margin-top: 2px; background: var(--bg-tertiary); padding: 4px 6px; border-radius: 4px;">
-        ${escapeHtml(node.file || '--')} <span style="color: #64748b;">(${node.loc || '--'} LOC)</span>
+        ${escapeHtml(node.file || '--')} <span style="color: #64748b;">(${node.loc ? Number(node.loc) : '--'} LOC)</span>
       </div>
     </div>
 
@@ -114,7 +115,7 @@ export function renderSymbolInspector(container, node, edges, allNodes, onSelect
           ${memberMethods.map(m => `
             <div class="node-jumper" data-node-id="${escapeHtml(m.id)}" style="display: flex; align-items: center; justify-content: space-between; background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 3px; padding: 3px 6px; cursor: pointer;">
               <span style="font-family: var(--font-mono); font-size: 10px; color: #e2e8f0;">${escapeHtml(m.label)}</span>
-              <span style="font-size: 9px; color: #64748b;">L${m.loc || 1}</span>
+              <span style="font-size: 9px; color: #64748b;">L${Number(m.loc) || 1}</span>
             </div>
           `).join('')}
         </div>
@@ -228,10 +229,4 @@ function getBlastRadiusRisk(node, incomingLen, outgoingLen) {
   if (total >= 4) return { label: t('inspector.blast_moderate'), color: '#f59e0b' };
   if (total >= 1 || (node.kind === 'module' && node.loc > 20)) return { label: t('inspector.blast_low'), color: '#10b981' };
   return { label: t('inspector.blast_isolated'), color: '#94a3b8' };
-}
-
-function escapeHtml(str) {
-  return String(str || '').replace(/[&<>"']/g, m => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[m]));
 }

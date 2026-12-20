@@ -135,127 +135,67 @@ mod tests {
     use std::io::Write;
 
     #[test]
-    fn test_extract_frontmatter_name() {
-        let content = "---\nname: my-skill\ndescription: test\n---";
-        assert_eq!(extract_frontmatter_name(content), Some("my-skill".to_string()));
+    fn test_frontmatter_skill_name_and_semantic_doc_cache() {
+        assert_eq!(extract_frontmatter_name("---\nname: my-skill\ndescription: test\n---"), Some("my-skill".to_string()));
+        assert_eq!(extract_frontmatter_name("# Guide\n\n```yaml\nname: docker-app\n```\n"), None);
+        assert_eq!(extract_frontmatter_name("\u{feff}---\nauthor:\n  name: Alice\nname: real-skill\n---\n"), Some("real-skill".to_string()));
+        assert_eq!(extract_frontmatter_name("---\n# Rule\nname: not-frontmatter\n"), None);
+        assert_eq!(scanner::extract_skill_name("```bash\n# Fake Comment Title\necho hi\n```\n# Real Skill Title\n", "fallback"), "real-skill-title");
 
-        let body_yaml = "# Guide\n\n```yaml\nname: docker-app\n```\n";
-        assert_eq!(extract_frontmatter_name(body_yaml), None);
-
-        let nested = "\u{feff}---\nauthor:\n  name: Alice\nname: real-skill\n---\n";
-        assert_eq!(extract_frontmatter_name(nested), Some("real-skill".to_string()));
-
-        let unclosed = "---\n# Rule\nname: not-frontmatter\n";
-        assert_eq!(extract_frontmatter_name(unclosed), None);
-    }
-
-    #[test]
-    fn test_extract_skill_name_ignores_code_fence_comments() {
-        let md = "```bash\n# Fake Comment Title\necho hi\n```\n# Real Skill Title\n";
-        assert_eq!(scanner::extract_skill_name(md, "fallback"), "real-skill-title");
-    }
-
-    #[test]
-    fn test_semantic_doc_cache_invalidates_on_content_change() {
-        let item_v1 = SkillItem {
+        let mk = |desc: &str, v: &str| SkillItem {
             name: "cache-test-skill".to_string(),
             relative_path: "skills/cache-test-skill/SKILL.md".to_string(),
             source: SkillSource::Embedded,
-            content: "---\nname: cache-test-skill\ndescription: First version.\n---\n# V1".to_string(),
+            content: format!("---\nname: cache-test-skill\ndescription: {desc}\n---\n# {v}"),
         };
-        let item_v2 = SkillItem {
-            name: "cache-test-skill".to_string(),
-            relative_path: "skills/cache-test-skill/SKILL.md".to_string(),
-            source: SkillSource::Embedded,
-            content: "---\nname: cache-test-skill\ndescription: Second version.\n---\n# V2".to_string(),
-        };
-        assert_eq!(item_v1.get_semantic_doc().description, "First version.");
-        assert_eq!(item_v2.get_semantic_doc().description, "Second version.");
+        assert_eq!(mk("First version.", "V1").get_semantic_doc().description, "First version.");
+        assert_eq!(mk("Second version.", "V2").get_semantic_doc().description, "Second version.");
     }
 
     #[test]
-    fn test_scan_workspace_skills() {
+    fn test_scan_workspace_skills_filtering_and_owasp_cheatsheets() {
         let tmp_dir = std::env::temp_dir().join(format!(
-            "test_agent_skills_{}_{:?}",
+            "test_store_scan_{}_{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
-        let skill_dir = tmp_dir.join(".agents").join("skills").join("test-skill");
-        let _ = fs::create_dir_all(&skill_dir);
-        let skill_file = skill_dir.join("SKILL.md");
-        let mut file = File::create(&skill_file).unwrap();
-        writeln!(file, "---\nname: test-skill\n---").unwrap();
+        let _ = fs::remove_dir_all(&tmp_dir);
 
-        let scanned = scan_workspace_skills(&tmp_dir);
-        assert!(!scanned.is_empty());
-        assert_eq!(scanned[0].name, "test-skill");
+        // Workspace skill scan
+        let ws_skill = tmp_dir.join("ws").join(".agents").join("skills").join("test-skill");
+        fs::create_dir_all(&ws_skill).unwrap();
+        writeln!(File::create(ws_skill.join("SKILL.md")).unwrap(), "---\nname: test-skill\n---").unwrap();
+        let scanned = scan_workspace_skills(&tmp_dir.join("ws"));
+        assert!(!scanned.is_empty() && scanned[0].name == "test-skill");
 
-        let _ = fs::remove_dir_all(tmp_dir);
-    }
-
-    #[test]
-    fn test_scan_ignores_non_skill_md_files() {
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "test_skill_filter_{}_{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        // Ignores non-SKILL.md files
         let skills_root = tmp_dir.join("skills");
-
         let repo_dir = skills_root.join("cloned-repo");
-        let _ = fs::create_dir_all(&repo_dir);
+        fs::create_dir_all(repo_dir.join("docs")).unwrap();
         File::create(repo_dir.join("README.md")).unwrap().write_all(b"# Repo readme").unwrap();
         File::create(repo_dir.join("CHANGELOG.md")).unwrap().write_all(b"# Changes").unwrap();
-
-        let docs_dir = repo_dir.join("docs");
-        let _ = fs::create_dir_all(&docs_dir);
-        File::create(docs_dir.join("guide.md")).unwrap().write_all(b"# Guide").unwrap();
-
+        File::create(repo_dir.join("docs").join("guide.md")).unwrap().write_all(b"# Guide").unwrap();
         let real_skill = repo_dir.join("sub").join("real-skill");
-        let _ = fs::create_dir_all(&real_skill);
-        File::create(real_skill.join("SKILL.md")).unwrap()
-            .write_all(b"---\nname: real-skill\n---\nActual skill content").unwrap();
-
-        let refs_dir = real_skill.join("references");
-        let _ = fs::create_dir_all(&refs_dir);
-        File::create(refs_dir.join("api-docs.md")).unwrap().write_all(b"# API reference").unwrap();
-
+        fs::create_dir_all(real_skill.join("references")).unwrap();
+        File::create(real_skill.join("SKILL.md")).unwrap().write_all(b"---\nname: real-skill\n---\nActual skill content").unwrap();
+        File::create(real_skill.join("references").join("api-docs.md")).unwrap().write_all(b"# API reference").unwrap();
         let mut results = Vec::new();
         scan_skill_dir_recursive(&skills_root, &skills_root, &mut results);
-
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].name, "real-skill");
 
-        let _ = fs::remove_dir_all(tmp_dir);
-    }
-
-    #[test]
-    fn test_scan_owasp_cheatsheets_plain_mds() {
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "test_owasp_cheatsheets_{}_{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        // OWASP plain cheatsheets
         let owasp_root = tmp_dir.join("owasp");
-        let cheatsheets_dir = owasp_root.join("cheatsheets");
-        let _ = fs::create_dir_all(&cheatsheets_dir);
-
-        File::create(cheatsheets_dir.join("SQL_Injection_Prevention_Cheat_Sheet.md"))
-            .unwrap()
-            .write_all(b"# SQL Injection Prevention Cheat Sheet\n\nDefense in depth against SQLi.")
-            .unwrap();
-
-        File::create(cheatsheets_dir.join("README.md"))
-            .unwrap()
-            .write_all(b"# Cheatsheets Index")
-            .unwrap();
-
-        let mut results = Vec::new();
-        scan_skill_dir_recursive(&owasp_root, &owasp_root, &mut results);
-
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].name, "sql-injection-prevention-cheat-sheet");
-        assert!(results[0].content.contains("Defense in depth against SQLi"));
+        let cs_dir = owasp_root.join("cheatsheets");
+        fs::create_dir_all(&cs_dir).unwrap();
+        File::create(cs_dir.join("SQL_Injection_Prevention_Cheat_Sheet.md")).unwrap()
+            .write_all(b"# SQL Injection Prevention Cheat Sheet\n\nDefense in depth against SQLi.").unwrap();
+        File::create(cs_dir.join("README.md")).unwrap().write_all(b"# Cheatsheets Index").unwrap();
+        let mut owasp = Vec::new();
+        scan_skill_dir_recursive(&owasp_root, &owasp_root, &mut owasp);
+        assert_eq!(owasp.len(), 1);
+        assert_eq!(owasp[0].name, "sql-injection-prevention-cheat-sheet");
+        assert!(owasp[0].content.contains("Defense in depth against SQLi"));
 
         let _ = fs::remove_dir_all(tmp_dir);
     }

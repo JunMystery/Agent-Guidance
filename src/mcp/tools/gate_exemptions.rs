@@ -1,6 +1,6 @@
 use std::path::Path;
 
-/// Determines if a file is exempt from code quality & 300 LOC soft limit checks
+/// Determines if a file is exempt from code quality & project-adaptive file-size checks
 /// (documentation, configs, datasets, assets, etc.).
 pub fn is_exempt_from_loc_limit(rel_path: &str) -> bool {
     let clean = rel_path.trim().replace('\\', "/");

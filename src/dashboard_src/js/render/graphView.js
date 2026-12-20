@@ -1,4 +1,4 @@
-import { el } from '../dom.js';
+import { el, escapeHtml } from '../dom.js';
 import { fetchGraphData } from '../api.js';
 import { t } from '../i18n/index.js';
 import { renderGraphToolbar } from './graphToolbar.js';
@@ -16,13 +16,7 @@ let activeCanvas = null;
 let cachedFiles = [];
 let currentSelectedFile = '';
 
-function escapeHtml(str) {
-  return String(str || '').replace(/[&<>"']/g, m => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[m]));
-}
-
-export async function switchGraphMode(mode, targetFile = null) {
+async function switchGraphMode(mode, targetFile = null) {
   let file = targetFile;
   if (mode === 'file_functions') {
     if (!file && cachedFiles.length === 0) {

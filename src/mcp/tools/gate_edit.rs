@@ -1,11 +1,12 @@
 use serde_json::Value;
 
 use crate::mcp::state::ServerState;
+use crate::mcp::state::permissions::is_valid_architecture_pattern;
 use super::gate_edit_batch::handle_batch_authorize;
 use super::gate_edit_single::evaluate_single_file_auth;
 pub use super::gate_exemptions::is_exempt_from_loc_limit;
 use super::helpers::{
-    detect_project_path_with_targets, is_valid_architecture_pattern, resolve_architecture_pattern,
+    detect_project_path_with_targets, resolve_architecture_pattern,
     validate_path_scoped_normalized,
 };
 

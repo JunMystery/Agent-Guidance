@@ -4,9 +4,7 @@ export const coreVi = {
   'nav.skip_link': 'Chuyển đến nội dung',
   'nav.title': 'Thống Kê MCP',
   'nav.dashboard': 'Bảng Điều Khiển',
-  'nav.top_skills': 'Kỹ Năng Hàng Đầu',
   'nav.actions': 'Đo Đạc & Nhật Ký Lệnh',
-  'nav.recent_calls': 'Cuộc Gọi Gần Đây',
   'nav.graph': 'Đồ Thị Kiến Trúc',
   'nav.logs': 'Nhật Ký & Chẩn Đoán',
   'nav.skills': 'Quản Lý Skill',
@@ -35,7 +33,6 @@ export const coreVi = {
   'sidebar.language': 'Ngôn ngữ:',
   'sidebar.prune_missing_title': 'Dọn các dự án không tồn tại hoặc đã xoá khỏi danh mục',
   'sidebar.vacuum_db_title': 'Dọn dẹp nhật ký hết hạn, giới hạn bản ghi và thu dọn cơ sở dữ liệu',
-  'sidebar.status_missing': '[Thiếu]',
   'sidebar.missing': 'Thiếu',
   'sidebar.missing_msg': 'Không tìm thấy trên ổ đĩa (Đang hiện bản ghi lịch sử)',
   'sidebar.all_tracked': 'Tất cả dự án theo dõi',
@@ -57,13 +54,11 @@ export const coreVi = {
   'status.error': 'lỗi',
   'status.failed': 'thất bại',
   'status.success': 'thành công',
-  'common.unknown': 'không rõ',
   'common.loading': 'Đang tải...',
 
   // Dashboard Scope & KPIs
   'kpi.active_scope': 'PHẠM VI ĐANG CHỌN:',
   'kpi.filter_project_aria': 'Lọc bảng điều khiển theo dự án',
-  'kpi.token_savings': 'Tiết Kiệm Token',
   'kpi.orig': 'Gốc:',
   'kpi.opt': 'Tối ưu:',
   'kpi.tool_invocations': 'Lượt Gọi Công Cụ',
@@ -72,14 +67,11 @@ export const coreVi = {
   'kpi.neural_embeddings': 'Vector Neural Nhúng',
   'kpi.engine': 'Bộ máy:',
   'kpi.queries': 'Truy vấn:',
-  'kpi.skill_activations': 'Kích Hoạt Kỹ Năng',
   'kpi.targeting': 'Mục tiêu:',
   'kpi.top_active': 'Hoạt động nhất:',
   'kpi.per_call_tracking': 'theo dõi từng lệnh gọi',
   'kpi.context_shielded': 'Tokens Tránh Nạp',
   'kpi.graph_precision': 'Lọc Nhiễu Ngữ Cảnh',
-  'kpi.noise_filtered': '{pct} Đã Lọc Nhiễu',
-  'kpi.shielded_badge': 'Bảo Vệ {pct}',
   'kpi.shielded_sub': 'Tránh nạp: {avoided} • Gốc: {orig}',
   'kpi.precision_sub': 'Đã lọc: {filtered} • Nạp: {target} LOC',
 
@@ -90,15 +82,13 @@ export const coreVi = {
   'deck.storage_telemetry': 'LƯU TRỮ & ĐO ĐẠC',
   'deck.workflow_guard': 'BẢO VỆ QUY TRÌNH',
   'deck.engine_control': 'ĐIỀU KHIỂN ENGINE',
-  'deck.engine_desc': 'Làm mới bộ nhớ đệm vector nhúng neural candle-bert và nạp lại checkpoint suy luận.',
+  'deck.engine_desc': 'Làm mới bộ nhớ đệm vector nhúng neural và nạp lại checkpoint suy luận.',
   'deck.refresh_model': 'Làm Mới Trạng Thái Mô Hình',
   'deck.refreshing': 'Đang làm mới…',
 
   // Dialogs & Modals
   'dialog.cancel': 'Huỷ',
   'dialog.confirm': 'Xác Nhận',
-  'dialog.select_folder': 'Chọn thư mục',
-  'dialog.dir_browser': 'Trình Duyệt Thư Mục',
   'dialog.confirm_title': 'Xác Nhận',
   'dialog.confirm_default_msg': 'Bạn có chắc chắn?',
   'dialog.notify_title': 'Thông Báo',
@@ -121,20 +111,9 @@ export const coreVi = {
   'combobox.search_placeholder': 'Tìm hoặc chọn dự án…',
   'combobox.no_matches': 'Không tìm thấy dự án phù hợp',
 
-  // Directory Browser
-  'dir_browser.up_one_dir': '.. (Lên một thư mục)',
-  'dir_browser.empty': 'Không tìm thấy thư mục nào hoặc quyền truy cập bị từ chối.',
-  'dir_browser.error': 'Lỗi khi tải thư mục.',
-  'dir_browser.select_failed': 'Chọn Thư Mục Thất Bại',
-  'dir_browser.failed_msg': 'Không thể chọn thư mục này.',
-  'dir_browser.select_error': 'Lỗi Chọn Thư Mục',
-  'dir_browser.error_msg': 'Đã xảy ra lỗi khi chọn thư mục.',
-
   // API & Polling
   'api.connect_failed': 'Không thể kết nối đến máy chủ thống kê: {error}',
   'api.retry_in': '(thử lại sau {sec}s)',
-  'api.fetch_logs_failed': 'Không thể tải nhật ký: {error}',
-  'api.clear_logs_failed': 'Không thể xoá nhật ký: {error}',
   'poll.polling': '(đang cập nhật {sec}s)',
 
   // Pagination
@@ -153,12 +132,6 @@ export const coreVi = {
   'time.m_ago': '{min} phút trước',
   'time.h_ago': '{hr} giờ trước',
   'time.d_ago': '{day} ngày trước',
-
-  // Skill Editor
-  'skills.new_skill': 'Tạo Skill Mới',
-  'skills.edit_skill': 'Chỉnh Sửa Skill',
-  'skills.save_skill': 'Lưu Skill',
-  'skills.revert_default': 'Khôi phục Mặc định',
 
   // Tool Micro-Rules & Skill Selection Policy
   'rules.title': 'Quy Tắc Công Cụ',

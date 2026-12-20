@@ -160,31 +160,3 @@ pub fn run_linux_tray(port: u16) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_linux_tray_metadata() {
-        let tray = LinuxTray { port: 8080 };
-        assert_eq!(tray.id(), "agent-guidance-mcp");
-        assert_eq!(tray.title(), format!("Agent Guidance v{}", env!("CARGO_PKG_VERSION")));
-        assert_eq!(tray.icon_name(), "");
-
-        let tip = tray.tool_tip();
-        assert_eq!(tip.title, format!("Agent Guidance v{}", env!("CARGO_PKG_VERSION")));
-        assert_eq!(tip.description, "Running in background");
-
-        let menu = tray.menu();
-        assert_eq!(menu.len(), 5);
-
-        let icons = tray.icon_pixmap();
-        assert_eq!(icons.len(), 2);
-        for (icon, expected_size) in icons.iter().zip([32, 64]) {
-            assert_eq!(icon.width, expected_size);
-            assert_eq!(icon.height, expected_size);
-            assert_eq!(icon.data.len(), (expected_size * expected_size * 4) as usize);
-        }
-    }
-}

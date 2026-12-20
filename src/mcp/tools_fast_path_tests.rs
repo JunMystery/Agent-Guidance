@@ -6,132 +6,51 @@ mod tests {
     use crate::mcp::tools::handle_tool_call;
 
     #[test]
-    fn test_task_pipeline_fast_path_keyword_detection() {
-        let temp_dir = std::env::temp_dir().join(format!("ag_fast_kw_{}", std::process::id()));
-        let _ = fs::create_dir_all(&temp_dir);
-
-        let mut state = ServerState::new();
-        state.workspace_roots = vec![temp_dir.to_string_lossy().to_string()];
-
-        let res = handle_tool_call(
-            "task_pipeline",
-            json!({
-                "task": "Fix typo in README.md",
-                "project_path": temp_dir.to_string_lossy().to_string()
-            }),
-            &mut state,
-        );
-
-        assert!(res.is_ok());
-        let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-        assert!(text.contains("Minor Task Fast-Path Exemption"), "Output should activate fast-path: {}", text);
-        assert_eq!(state.workflow_stage, "Build");
-        assert!(state.plan_approved);
-        assert!(state.is_fast_path);
-        assert!(!state.edit_authorized, "Fast-path without target file must not grant global edit_authorized");
-
-        let _ = fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn test_fast_path_avoids_false_positives_and_skips_gen_ui() {
+    fn test_task_pipeline_fast_path_activation_and_skips() {
         use crate::mcp::tools::pipeline_fast_path::is_minor_task;
         assert!(!is_minor_task("Fix docker container networking", &json!({})));
         assert!(!is_minor_task("Build automated API documentation generator", &json!({})));
         assert!(!is_minor_task("/generative_ui fix typo in README.md", &json!({"is_minor": true})));
 
-        let temp_dir = std::env::temp_dir().join(format!("ag_fast_genui_{}", std::process::id()));
+        let temp_dir = std::env::temp_dir().join(format!("ag_fast_act_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
-        let _ = fs::create_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
         fs::write(temp_dir.join("README.md"), "# Readme\n").unwrap();
+        let proj = temp_dir.to_string_lossy().to_string();
 
-        let mut state = ServerState::new();
-        state.workspace_roots = vec![temp_dir.to_string_lossy().to_string()];
+        // Keyword activation without target file does NOT grant global edit_authorized
+        let mut s_kw = ServerState::new();
+        s_kw.workspace_roots = vec![proj.clone()];
+        let t_kw = handle_tool_call("task_pipeline", json!({ "task": "Fix typo in README.md", "project_path": &proj }), &mut s_kw)
+            .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(t_kw.contains("Minor Task Fast-Path Exemption"));
+        assert!(s_kw.workflow_stage == "Build" && s_kw.plan_approved && s_kw.is_fast_path && !s_kw.edit_authorized);
 
-        // /generative_ui must NOT fast-path even with typo keyword
-        let res = handle_tool_call(
-            "task_pipeline",
-            json!({
-                "task": "/generative_ui fix typo in widget",
-                "project_path": temp_dir.to_string_lossy().to_string()
-            }),
-            &mut state,
-        )
-        .unwrap();
-        let text = res["content"][0]["text"].as_str().unwrap();
-        assert!(!text.contains("Minor Task Fast-Path Exemption"));
-        assert!(!state.is_fast_path);
+        // Explicit is_minor flag activates fast-path
+        let mut s_flag = ServerState::new();
+        s_flag.workspace_roots = vec![proj.clone()];
+        let t_flag = handle_tool_call("task_pipeline", json!({ "task": "Update token header key", "is_minor": true, "project_path": &proj }), &mut s_flag)
+            .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(t_flag.contains("Minor Task Fast-Path Exemption") && s_flag.workflow_stage == "Build" && s_flag.plan_approved && s_flag.is_fast_path);
+
+        // /generative_ui bypasses fast-path even with typo keyword
+        let mut s_ui = ServerState::new();
+        s_ui.workspace_roots = vec![proj.clone()];
+        let t_ui = handle_tool_call("task_pipeline", json!({ "task": "/generative_ui fix typo in widget", "project_path": &proj }), &mut s_ui)
+            .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(!t_ui.contains("Minor Task Fast-Path Exemption") && !s_ui.is_fast_path);
 
         // Targeted file on fast-path authorizes only that file
-        let res_targeted = handle_tool_call(
-            "task_pipeline",
-            json!({
-                "task": "Fix typo in README.md",
-                "relative_path": "README.md",
-                "project_path": temp_dir.to_string_lossy().to_string()
-            }),
-            &mut state,
-        )
-        .unwrap();
-        assert!(res_targeted["content"][0]["text"].as_str().unwrap().contains("Minor Task Fast-Path Exemption"));
-        assert!(state.edit_authorized);
-        assert_eq!(state.fast_path_files, vec!["README.md"]);
+        let t_tgt = handle_tool_call("task_pipeline", json!({ "task": "Fix typo in README.md", "relative_path": "README.md", "project_path": &proj }), &mut s_ui)
+            .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(t_tgt.contains("Minor Task Fast-Path Exemption") && s_ui.edit_authorized && s_ui.fast_path_files == vec!["README.md"]);
 
-        let _ = fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn test_task_pipeline_fast_path_explicit_flag() {
-        let temp_dir = std::env::temp_dir().join(format!("ag_fast_flag_{}", std::process::id()));
-        let _ = fs::create_dir_all(&temp_dir);
-
-        let mut state = ServerState::new();
-        state.workspace_roots = vec![temp_dir.to_string_lossy().to_string()];
-
-        let res = handle_tool_call(
-            "task_pipeline",
-            json!({
-                "task": "Update token header key",
-                "is_minor": true,
-                "project_path": temp_dir.to_string_lossy().to_string()
-            }),
-            &mut state,
-        );
-
-        assert!(res.is_ok());
-        let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-        assert!(text.contains("Minor Task Fast-Path Exemption"));
-        assert_eq!(state.workflow_stage, "Build");
-        assert!(state.plan_approved);
-        assert!(state.is_fast_path);
-
-        let _ = fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn test_task_pipeline_regular_task_not_fast_path() {
-        let temp_dir = std::env::temp_dir().join(format!("ag_regular_task_{}", std::process::id()));
-        let _ = fs::create_dir_all(&temp_dir);
-
-        let mut state = ServerState::new();
-        state.workspace_roots = vec![temp_dir.to_string_lossy().to_string()];
-
-        let res = handle_tool_call(
-            "task_pipeline",
-            json!({
-                "task": "Plan architecture for new payment gateway",
-                "phase": "plan",
-                "project_path": temp_dir.to_string_lossy().to_string()
-            }),
-            &mut state,
-        );
-
-        assert!(res.is_ok());
-        let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-        assert!(!text.contains("Fast-Path Exemption"), "Complex task must not be fast-path: {}", text);
-        assert_eq!(state.workflow_stage, "Plan");
-        assert!(!state.plan_approved);
-        assert!(!state.is_fast_path);
+        // Regular complex task stays in Plan
+        let mut s_reg = ServerState::new();
+        s_reg.workspace_roots = vec![proj.clone()];
+        let t_reg = handle_tool_call("task_pipeline", json!({ "task": "Plan architecture for new payment gateway", "phase": "plan", "project_path": &proj }), &mut s_reg)
+            .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(!t_reg.contains("Fast-Path Exemption") && s_reg.workflow_stage == "Plan" && !s_reg.plan_approved && !s_reg.is_fast_path);
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

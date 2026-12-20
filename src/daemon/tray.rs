@@ -47,6 +47,7 @@ pub fn spawn_system_tray(port: u16) {
 #[cfg(test)]
 mod tests {
     #[test]
+    #[ignore = "touches live Windows desktop tray shell (Shell_NotifyIconW)"]
     fn test_tray_thread_creation() {
         #[cfg(target_os = "windows")]
         {

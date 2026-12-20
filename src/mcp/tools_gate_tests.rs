@@ -1,279 +1,112 @@
 use super::*;
 
 #[test]
-fn test_auto_architecture_gate_authorization() {
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
-
-    // 1. Authorize edit with 'Auto' pattern should succeed and resolve pattern
-    let res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "relative_path": "src/main.rs",
-            "architecture_pattern": "Auto",
-            "risk_level": "LOW",
-            "justification": "Refactoring test"
-        }),
-        &mut state,
-    );
-    assert!(
-        res.is_ok(),
-        "workflow_gate authorize_edit with 'Auto' must succeed: {:?}",
-        res
-    );
-    let text = res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(text.contains("Status: PASSED"));
-    assert!(state.edit_authorized);
-    assert!(state.active_architecture_pattern.is_some());
-
-    // 2. Query precode guidance should contain active architecture
-    let precode_res =
-        handle_tool_call("guidance", json!({ "operation": "precode" }), &mut state);
-    assert!(precode_res.is_ok());
-    let precode_text = precode_res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(precode_text.contains("Architecture Pattern:"));
-}
-
-#[test]
-fn test_workflow_gate_plan_approval_via_user_message() {
-    let mut state = ServerState::new();
-    assert!(!state.plan_approved);
-
-    // 1. Unconfirmed approve_plan without user_message is BLOCKED
-    let blocked_res = handle_tool_call(
-        "workflow_gate",
-        json!({ "action": "approve_plan" }),
-        &mut state,
-    );
-    assert!(blocked_res.is_ok());
-    assert!(!state.plan_approved);
-
-    // 2. Calling workflow_gate approve_plan with user_confirmed=true sets plan_approved=true
-    let res = handle_tool_call(
-        "workflow_gate",
-        json!({ "action": "approve_plan", "user_confirmed": true }),
-        &mut state,
-    );
-    assert!(res.is_ok());
-    assert!(state.plan_approved);
-
-    // 3. set_stage to Build now succeeds
-    let stage_res = handle_tool_call(
-        "workflow_gate",
-        json!({ "action": "set_stage", "target_stage": "Build" }),
-        &mut state,
-    );
-    assert!(stage_res.is_ok());
-    let text = stage_res.unwrap()["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(text.contains("Status: PASSED"));
-    assert_eq!(state.workflow_stage, "Build");
-}
-
-#[test]
-fn test_workflow_gate_zero_turn_advance_and_impact_guard() {
-    let temp_dir = std::env::temp_dir().join(format!("ag_impact_test_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(temp_dir.join("src"));
+fn test_workflow_gate_auth_approval_zero_turn_and_new_file() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_gate_core_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
     let core_file = temp_dir.join("src/core.rs");
     std::fs::write(&core_file, "pub struct CoreConfig;\n").unwrap();
+    let proj = temp_dir.to_str().unwrap();
 
-    let mut state = ServerState::new();
-    state.workflow_stage = "Plan".to_string();
-    state.plan_approved = true;
+    // 1. Unconfirmed approve_plan blocked; confirmed approve_plan + set_stage Build succeeds
+    let mut s = ServerState::new();
+    assert!(!s.plan_approved);
+    handle_tool_call("workflow_gate", json!({ "action": "approve_plan" }), &mut s).unwrap();
+    assert!(!s.plan_approved);
+    handle_tool_call("workflow_gate", json!({ "action": "approve_plan", "user_confirmed": true }), &mut s).unwrap();
+    assert!(s.plan_approved);
+    let st_text = handle_tool_call("workflow_gate", json!({ "action": "set_stage", "target_stage": "Build" }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(st_text.contains("Status: PASSED") && s.workflow_stage == "Build");
 
-    // 1. Zero-Turn Predictive Transition (Plan -> Build on authorize_edit)
-    let auth_res = handle_tool_call(
+    // 2. Missing relative_path blocked
+    let miss_text = handle_tool_call("workflow_gate", json!({ "action": "authorize_edit", "architecture_pattern": "Clean_Architecture", "justification": "General feature build" }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(miss_text.contains("BLOCKED (RELATIVE_PATH_REQUIRED)") && miss_text.contains("cohesion check"));
+
+    // 3. Auto architecture auth + precode guidance
+    let auto_text = handle_tool_call("workflow_gate", json!({ "action": "authorize_edit", "relative_path": "src/main.rs", "architecture_pattern": "Auto", "risk_level": "LOW", "justification": "Refactoring test" }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(auto_text.contains("Status: PASSED") && s.edit_authorized && s.active_architecture_pattern.is_some());
+    let precode_text = handle_tool_call("guidance", json!({ "operation": "precode" }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(precode_text.contains("Architecture Pattern:"));
+
+    // 4. New file modular mandate (fresh state so prior session's active architecture doesn't override)
+    let mut s_nf = ServerState::new();
+    s_nf.plan_approved = true;
+    s_nf.set_stage("Build").unwrap();
+    let nf_text = handle_tool_call(
         "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "project_path": temp_dir.to_str().unwrap(),
-            "relative_path": "src/core.rs",
-            "architecture_pattern": "CLI_Pipeline",
-            "justification": "Modifying core config with unit tests"
-        }),
-        &mut state,
-    );
-    assert!(auth_res.is_ok());
-    let text = auth_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("Status: PASSED"));
-    assert_eq!(state.workflow_stage, "Build");
-    assert!(state.edit_authorized);
+        json!({ "action": "authorize_edit", "project_path": proj, "relative_path": "frontend/src/views/ProcurementView.tsx", "architecture_pattern": "Layered_Architecture", "justification": "Build new procurement view and modals" }),
+        &mut s_nf,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(nf_text.contains("Status: PASSED") && nf_text.contains("[NEW FILE]") && nf_text.contains("Quality Target (") && nf_text.contains("LOC soft") && nf_text.contains("Layered_Architecture Architecture"), "got: {nf_text}");
 
-    // 2. Modify file content
+    // 5. Zero-turn Plan -> Build on authorize_edit + snapshot rollback
+    let mut s_zt = ServerState::new();
+    s_zt.workflow_stage = "Plan".to_string();
+    s_zt.plan_approved = true;
+    let auth_text = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "authorize_edit", "project_path": proj, "relative_path": "src/core.rs", "architecture_pattern": "CLI_Pipeline", "justification": "Modifying core config with unit tests" }),
+        &mut s_zt,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(auth_text.contains("Status: PASSED") && s_zt.workflow_stage == "Build" && s_zt.edit_authorized);
     std::fs::write(&core_file, "pub struct CoreConfig;\npub fn new_modified_code() {}\n").unwrap();
-
-    // 3. Rollback Guard restores file
-    let rollback_res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "rollback",
-            "project_path": temp_dir.to_str().unwrap()
-        }),
-        &mut state,
-    );
-    assert!(rollback_res.is_ok());
-    let rollback_text = rollback_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(rollback_text.contains("Successfully restored 1 file(s)"));
-
-    // Verify original content was restored
-    let restored_content = std::fs::read_to_string(&core_file).unwrap();
-    assert_eq!(restored_content, "pub struct CoreConfig;\n");
+    let rb_text = handle_tool_call("workflow_gate", json!({ "action": "rollback", "project_path": proj }), &mut s_zt)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(rb_text.contains("Successfully restored 1 file(s)"));
+    assert_eq!(std::fs::read_to_string(&core_file).unwrap(), "pub struct CoreConfig;\n");
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[test]
-fn test_workflow_gate_soft_warns_300_loc_and_complex_functions() {
-    let temp_dir = std::env::temp_dir().join(format!("loc300_soft_test_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&temp_dir);
-
-    let target_file = temp_dir.join("LargeService.kt");
-    let lines: Vec<String> = (1..=560).map(|i| format!("// Line {}", i)).collect();
-    std::fs::write(&target_file, lines.join("\n")).unwrap();
-
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
-
-    let res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "relative_path": "LargeService.kt",
-            "justification": "Add new user authentication logic",
-            "architecture_pattern": "Clean_Architecture",
-            "project_path": temp_dir.to_str().unwrap()
-        }),
-        &mut state,
-    );
-    assert!(res.is_ok());
-    let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("Status: PASSED"));
-    assert!(!text.contains("BLOCKED"));
-    assert!(text.contains("Soft File LOC Notice"), "Got: {}", text);
-    assert!(text.contains("adaptive soft limit"), "Got: {}", text);
-
+fn test_workflow_gate_soft_loc_and_ast_function_complexity() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_gate_complex_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
-}
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let proj = temp_dir.to_str().unwrap();
 
-#[test]
-fn test_workflow_gate_and_verify_surface_ast_function_complexity() {
-    let temp_dir = std::env::temp_dir().join(format!("ast_complex_test_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&temp_dir);
+    let lines: Vec<String> = (1..=560).map(|i| format!("// Line {i}")).collect();
+    std::fs::write(temp_dir.join("LargeService.kt"), lines.join("\n")).unwrap();
 
-    let target_file = temp_dir.join("ComplexHandler.rs");
-    let mut lines = vec![
+    let mut c_lines = vec![
         "pub fn deeply_nested(a: i32, b: i32, c: i32, d: i32, e: i32) -> i32 {".to_string(),
         "    if a > 0 { for i in 0..b { if i > c { while d > 0 { if e > 1 { return 1; } } } } }".to_string(),
     ];
     for i in 1..=62 {
-        lines.push(format!("    let step_{} = {};", i, i));
+        c_lines.push(format!("    let step_{i} = {i};"));
     }
-    lines.push("    0\n}".to_string());
-    std::fs::write(&target_file, lines.join("\n")).unwrap();
+    c_lines.push("    0\n}".to_string());
+    std::fs::write(temp_dir.join("ComplexHandler.rs"), c_lines.join("\n")).unwrap();
 
     let mut state = ServerState::new();
     state.plan_approved = true;
     state.set_stage("Build").unwrap();
 
-    let auth_res = handle_tool_call(
+    let loc_text = handle_tool_call(
         "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "relative_path": "ComplexHandler.rs",
-            "justification": "Inspect complexity advisory on existing handler",
-            "architecture_pattern": "CLI_Pipeline",
-            "project_path": temp_dir.to_str().unwrap()
-        }),
+        json!({ "action": "authorize_edit", "relative_path": "LargeService.kt", "justification": "Add new user authentication logic", "architecture_pattern": "Clean_Architecture", "project_path": proj }),
         &mut state,
-    );
-    assert!(auth_res.is_ok());
-    let auth_text = auth_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(auth_text.contains("Status: PASSED"));
-    assert!(auth_text.contains("Function `deeply_nested`"));
-    assert!(auth_text.contains("cyclomatic="));
-    assert!(auth_text.contains("nesting="));
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(loc_text.contains("Status: PASSED") && !loc_text.contains("BLOCKED") && loc_text.contains("Soft File LOC Notice") && loc_text.contains("adaptive soft limit"));
 
-    let verify_res = handle_tool_call(
+    let auth_text = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "authorize_edit", "relative_path": "ComplexHandler.rs", "justification": "Inspect complexity advisory on existing handler", "architecture_pattern": "CLI_Pipeline", "project_path": proj }),
+        &mut state,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(auth_text.contains("Status: PASSED") && auth_text.contains("Function `deeply_nested`") && auth_text.contains("cyclomatic=") && auth_text.contains("nesting="));
+
+    let verify_text = handle_tool_call(
         "guidance",
-        json!({
-            "operation": "verify",
-            "verification_command": "cargo test",
-            "expected_output_keyword": "ok",
-            "project_path": temp_dir.to_str().unwrap()
-        }),
+        json!({ "operation": "verify", "verification_command": "cargo test", "expected_output_keyword": "ok", "project_path": proj }),
         &mut state,
-    );
-    assert!(verify_res.is_ok());
-    let verify_text = verify_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(verify_text.contains("Empirical Verification Contract Registered"));
-    assert!(verify_text.contains("Post-Edit Quality & Complexity Advisory"));
-    assert!(verify_text.contains("deeply_nested"));
-
-    let _ = std::fs::remove_dir_all(&temp_dir);
-}
-
-#[test]
-fn test_workflow_gate_blocks_missing_relative_path() {
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
-
-    // Calling authorize_edit without relative_path must be strictly BLOCKED
-    let res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "architecture_pattern": "Clean_Architecture",
-            "justification": "General feature build"
-        }),
-        &mut state,
-    );
-    assert!(res.is_ok());
-    let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("BLOCKED (RELATIVE_PATH_REQUIRED)"));
-    assert!(text.contains("RELATIVE_PATH_REQUIRED"));
-    assert!(text.contains("cohesion check"));
-}
-
-#[test]
-fn test_workflow_gate_new_file_modular_architecture_mandate() {
-    let temp_dir = std::env::temp_dir().join(format!("ag_newfile_test_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&temp_dir);
-
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
-
-    // Authorize a non-existent (new) file
-    let res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "project_path": temp_dir.to_str().unwrap(),
-            "relative_path": "frontend/src/views/ProcurementView.tsx",
-            "architecture_pattern": "Layered_Architecture",
-            "justification": "Build new procurement view and modals"
-        }),
-        &mut state,
-    );
-    assert!(res.is_ok());
-    let text = res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(text.contains("Status: PASSED"));
-    assert!(text.contains("[NEW FILE]"));
-    assert!(text.contains("Quality Target ("), "Got: {}", text);
-    assert!(text.contains("LOC soft"), "Got: {}", text);
-    assert!(text.contains("Layered_Architecture Architecture"));
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(verify_text.contains("Empirical Verification Contract Registered") && verify_text.contains("Post-Edit Quality & Complexity Advisory") && verify_text.contains("deeply_nested"));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

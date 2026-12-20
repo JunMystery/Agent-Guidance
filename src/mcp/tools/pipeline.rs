@@ -327,120 +327,55 @@ mod tests {
     }
 
     #[test]
-    fn test_pipeline_project_switch_does_not_leak_had_prior_plan_turn() {
-        let base = std::env::temp_dir().join(format!("ag_pipe_leak_{}", std::process::id()));
-        let repo_a = base.join("repo_a");
-        let repo_b = base.join("repo_b");
+    fn test_pipeline_project_switch_reset_and_approval_flow() {
+        let base = std::env::temp_dir().join(format!("ag_pipe_flows_{}", std::process::id()));
+        let (repo_a, repo_b) = (base.join("repo_a"), base.join("repo_b"));
         let _ = std::fs::remove_dir_all(&base);
-        let _ = std::fs::create_dir_all(&repo_a);
-        let _ = std::fs::create_dir_all(&repo_b);
+        std::fs::create_dir_all(&repo_a).unwrap();
+        std::fs::create_dir_all(&repo_b).unwrap();
 
-        let mut state = ServerState::new();
-        handle(
-            serde_json::json!({
-                "task": "Plan feature A",
-                "project_path": repo_a.to_str().unwrap(),
-                "phase": "plan"
-            }),
-            &mut state,
-        )
-        .unwrap();
-        assert_eq!(state.workflow_stage, "Plan");
+        // 1. Project switch does not leak had_prior_plan_turn
+        let mut s_sw = ServerState::new();
+        handle(serde_json::json!({ "task": "Plan feature A", "project_path": repo_a.to_str().unwrap(), "phase": "plan" }), &mut s_sw).unwrap();
+        assert_eq!(s_sw.workflow_stage, "Plan");
+        handle(serde_json::json!({ "task": "ok", "project_path": repo_b.to_str().unwrap(), "phase": "plan" }), &mut s_sw).unwrap();
+        assert!(!s_sw.plan_approved && s_sw.workflow_stage == "Plan");
 
-        // Switching to repo_b with short phrase "ok" must NOT treat repo_a's Plan turn as approval
-        handle(
-            serde_json::json!({
-                "task": "ok",
-                "project_path": repo_b.to_str().unwrap(),
-                "phase": "plan"
-            }),
-            &mut state,
-        )
-        .unwrap();
-        assert!(!state.plan_approved);
-        assert_eq!(state.workflow_stage, "Plan");
+        // 2. New task with build/implement phase resets prior state
+        let mut s_rst = ServerState::new();
+        s_rst.update_project_path(&repo_a);
+        s_rst.workflow_stage = "Build".to_string();
+        s_rst.plan_approved = true;
+        s_rst.edit_authorized = true;
+        s_rst.is_fast_path = true;
+        s_rst.verification_passed = true;
+        s_rst.user_intent_summary = Some("Old task".to_string());
+        s_rst.queue_deferred_authorization(&["src/old.rs".to_string()]);
+        s_rst.pending_skill_proposals = vec![("old-skill".to_string(), "old-skill/SKILL.md".to_string(), 0.9)];
+        handle(serde_json::json!({ "task": "Implement brand new billing service", "project_path": repo_a.to_str().unwrap(), "phase": "implement" }), &mut s_rst).unwrap();
+        assert_eq!(s_rst.workflow_stage, "Plan");
+        assert!(!s_rst.plan_approved && !s_rst.edit_authorized && !s_rst.is_fast_path && !s_rst.verification_passed);
+        assert!(s_rst.deferred_authorized_paths.is_empty() && s_rst.pending_skill_proposals.is_empty());
 
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn test_pipeline_new_task_with_build_phase_resets_prior_state() {
-        let temp_dir = std::env::temp_dir().join(format!("ag_pipe_reset_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let _ = std::fs::create_dir_all(&temp_dir);
-
-        let mut state = ServerState::new();
-        state.update_project_path(&temp_dir);
-        state.workflow_stage = "Build".to_string();
-        state.plan_approved = true;
-        state.edit_authorized = true;
-        state.is_fast_path = true;
-        state.verification_passed = true;
-        state.user_intent_summary = Some("Old task".to_string());
-        state.queue_deferred_authorization(&["src/old.rs".to_string()]);
-        state.pending_skill_proposals = vec![("old-skill".to_string(), "old-skill/SKILL.md".to_string(), 0.9)];
-
-        handle(
-            serde_json::json!({
-                "task": "Implement brand new billing service",
-                "project_path": temp_dir.to_str().unwrap(),
-                "phase": "implement"
-            }),
-            &mut state,
-        )
-        .unwrap();
-
-        assert_eq!(state.workflow_stage, "Plan");
-        assert!(!state.plan_approved);
-        assert!(!state.edit_authorized);
-        assert!(!state.is_fast_path);
-        assert!(!state.verification_passed);
-        assert!(state.deferred_authorized_paths.is_empty());
-        assert!(state.pending_skill_proposals.is_empty());
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn test_pipeline_approval_msg_forces_build_preserves_task_and_clears_proposals() {
-        let temp_dir = std::env::temp_dir().join(format!("ag_pipe_appr_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let _ = std::fs::create_dir_all(&temp_dir);
-
-        let mut state = ServerState::new();
-        state.update_project_path(&temp_dir);
-        state.workflow_stage = "Plan".to_string();
-        state.user_intent_summary = Some("Build payment webhook".to_string());
-        state.active_task = Some("Build payment webhook".to_string());
-        state.pending_skill_proposals = vec![("stripe".to_string(), "stripe/SKILL.md".to_string(), 0.9)];
-
-        let out = handle(
-            serde_json::json!({
-                "task": "Proceed",
-                "project_path": temp_dir.to_str().unwrap(),
-                "phase": "plan"
-            }),
-            &mut state,
-        )
-        .unwrap();
-
-        assert_eq!(state.workflow_stage, "Build");
-        assert!(state.plan_approved);
-        assert!(!state.edit_authorized);
-        assert!(state.pending_skill_proposals.is_empty());
-        assert_eq!(state.active_task.as_deref(), Some("Build payment webhook"));
-        assert_eq!(state.user_intent_summary.as_deref(), Some("Build payment webhook"));
-        assert!(out.contains("Active Phase: build"));
-        assert!(out.contains("Code Construction Mandates"));
-        assert!(out.contains("authorize_edit"));
-        assert!(!out.contains("Call `guidance(operation=\"search\""));
-
-        let loaded = ServerState::load_from_dir(&temp_dir).unwrap();
+        // 3. Approval message forces Build, preserves active task, clears proposals, and checkpoints
+        let mut s_app = ServerState::new();
+        s_app.update_project_path(&repo_b);
+        s_app.workflow_stage = "Plan".to_string();
+        s_app.user_intent_summary = Some("Build payment webhook".to_string());
+        s_app.active_task = Some("Build payment webhook".to_string());
+        s_app.pending_skill_proposals = vec![("stripe".to_string(), "stripe/SKILL.md".to_string(), 0.9)];
+        let out = handle(serde_json::json!({ "task": "Proceed", "project_path": repo_b.to_str().unwrap(), "phase": "plan" }), &mut s_app).unwrap();
+        assert_eq!(s_app.workflow_stage, "Build");
+        assert!(s_app.plan_approved && !s_app.edit_authorized && s_app.pending_skill_proposals.is_empty());
+        assert_eq!(s_app.active_task.as_deref(), Some("Build payment webhook"));
+        assert_eq!(s_app.user_intent_summary.as_deref(), Some("Build payment webhook"));
+        assert!(out.contains("Active Phase: build") && out.contains("Code Construction Mandates") && out.contains("authorize_edit") && !out.contains("Call `guidance(operation=\"search\""));
+        let loaded = ServerState::load_from_dir(&repo_b).unwrap();
         assert_eq!(loaded.workflow_stage, "Build");
         assert!(loaded.active_architecture_pattern.is_some());
         assert_eq!(loaded.active_task.as_deref(), Some("Build payment webhook"));
 
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

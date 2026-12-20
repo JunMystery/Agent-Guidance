@@ -54,7 +54,7 @@ export function onLanguageChange(callback) {
   return () => listeners.delete(callback);
 }
 
-export function translateDom(root = document) {
+function translateDom(root = document) {
   if (!root) return;
   root.querySelectorAll('[data-i18n]').forEach(el => {
     const key = el.getAttribute('data-i18n');

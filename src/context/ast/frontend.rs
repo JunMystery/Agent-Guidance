@@ -170,52 +170,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_vue_sfc_extraction() {
-        let code = r#"
-<template>
-  <div class="container">
-    <Button @click="handleClick" />
-    <UserProfile :user="currentUser" />
-  </div>
-</template>
-<script setup>
-import Button from './Button.vue';
-import UserProfile from './UserProfile.vue';
-const count = ref(0);
-function handleClick() {
-  count.value++;
-}
-</script>
-"#;
-        let syms = extract_symbols(code, AstLanguage::Vue);
-        assert!(syms.iter().any(|s| s.name == "handleClick" && s.kind == "function"));
-        assert!(syms.iter().any(|s| s.name == "count" && s.kind == "state"));
+    fn test_vue_svelte_and_css_extraction() {
+        let vue = "<template><div class=\"container\"><Button @click=\"handleClick\" /><UserProfile :user=\"currentUser\" /></div></template>\n\
+                   <script setup>\nimport Button from './Button.vue';\nimport UserProfile from './UserProfile.vue';\nconst count = ref(0);\nfunction handleClick() { count.value++; }\n</script>\n";
+        let vue_syms = extract_symbols(vue, AstLanguage::Vue);
+        assert!(vue_syms.iter().any(|s| s.name == "handleClick" && s.kind == "function") && vue_syms.iter().any(|s| s.name == "count" && s.kind == "state"));
+        let vue_calls = extract_calls(vue, AstLanguage::Vue);
+        assert!(vue_calls.iter().any(|c| c.callee_name == "Button") && vue_calls.iter().any(|c| c.callee_name == "UserProfile"));
 
-        let calls = extract_calls(code, AstLanguage::Vue);
-        assert!(calls.iter().any(|c| c.callee_name == "Button"));
-        assert!(calls.iter().any(|c| c.callee_name == "UserProfile"));
-    }
-
-    #[test]
-    fn test_svelte_and_css_extraction() {
-        let svelte = r#"
-<script>
-  import Header from './Header.svelte';
-  export let title;
-  function update() { console.log(title); }
-</script>
-<Header />
-"#;
+        let svelte = "<script>\nimport Header from './Header.svelte';\nexport let title;\nfunction update() { console.log(title); }\n</script>\n<Header />\n";
         let svelte_syms = extract_symbols(svelte, AstLanguage::Svelte);
-        assert!(svelte_syms.iter().any(|s| s.name == "title" && s.kind == "property"));
-        assert!(svelte_syms.iter().any(|s| s.name == "update" && s.kind == "function"));
+        assert!(svelte_syms.iter().any(|s| s.name == "title" && s.kind == "property") && svelte_syms.iter().any(|s| s.name == "update" && s.kind == "function"));
+        assert!(extract_calls(svelte, AstLanguage::Svelte).iter().any(|c| c.callee_name == "Header"));
 
-        let svelte_calls = extract_calls(svelte, AstLanguage::Svelte);
-        assert!(svelte_calls.iter().any(|c| c.callee_name == "Header"));
-
-        let css = ".card { padding: 10px; } .btn-primary { color: red; }";
-        let css_syms = extract_symbols(css, AstLanguage::Css);
-        assert!(css_syms.iter().any(|s| s.name == ".card" && s.kind == "class"));
-        assert!(css_syms.iter().any(|s| s.name == ".btn-primary" && s.kind == "class"));
+        let css_syms = extract_symbols(".card { padding: 10px; } .btn-primary { color: red; }", AstLanguage::Css);
+        assert!(css_syms.iter().any(|s| s.name == ".card" && s.kind == "class") && css_syms.iter().any(|s| s.name == ".btn-primary" && s.kind == "class"));
     }
 }

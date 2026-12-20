@@ -2,10 +2,9 @@ use anyhow::Result;
 use std::path::Path;
 
 use super::bundle_snippet_extractor::{build_safe_path, extract_call_site, extract_symbol_body, CodeSnippet};
-use crate::context::db::CodeGraphDb;
+use crate::context::db::{escape_like_literal, CodeGraphDb};
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct SubgraphTarget {
     pub id: String,
     pub name: String,
@@ -13,7 +12,6 @@ pub struct SubgraphTarget {
     pub file_path: String,
     pub start_line: usize,
     pub end_line: usize,
-    pub signature: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -27,12 +25,10 @@ pub struct SubgraphCaller {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct SubgraphCallee {
     pub symbol_name: String,
     pub file_path: String,
     pub start_line: usize,
-    pub end_line: usize,
     pub edge_type: String,
     pub weight: f64,
     pub snippet: Option<CodeSnippet>,
@@ -62,20 +58,6 @@ pub fn compute_blast_radius(upstream_callers: usize, downstream_callees: usize) 
         "LOW"
     };
     (score, level)
-}
-
-fn escape_like_literal(input: &str) -> String {
-    let mut escaped = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '\\' | '%' | '_' => {
-                escaped.push('\\');
-                escaped.push(ch);
-            }
-            _ => escaped.push(ch),
-        }
-    }
-    escaped
 }
 
 pub fn build_subgraph_bundle(
@@ -110,7 +92,7 @@ pub fn build_subgraph_bundle(
 
     // 1. Locate target symbol (cross-platform path matching via REPLACE)
     let mut target_stmt = db.conn.prepare(
-        "SELECT id, name, kind, file_path, start_line, end_line, signature
+        "SELECT id, name, kind, file_path, start_line, end_line
          FROM symbols
          WHERE (name = ?1 OR id = ?1)
            AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
@@ -127,7 +109,6 @@ pub fn build_subgraph_bundle(
                 file_path: row.get(3)?,
                 start_line: row.get(4)?,
                 end_line: row.get(5)?,
-                signature: row.get(6)?,
             })
         })
         .ok();
@@ -250,7 +231,6 @@ pub fn build_subgraph_bundle(
             symbol_name: name,
             file_path: file,
             start_line,
-            end_line,
             edge_type,
             weight,
             snippet,

@@ -212,100 +212,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_language_safety_rules() {
-        let mut profile = ProjectLanguageProfile::default();
-        profile.primary_languages.insert("rust".to_string());
-        let rules = get_language_safety_rules(&profile);
-        assert!(rules.contains("Rust Safety"));
-        assert!(rules.contains("unwrap()"));
+    fn test_strip_frontmatter_and_split_sections() {
+        assert_eq!(strip_yaml_frontmatter("---\nname: my-skill\ndescription: A test skill\n---\n# Real Title\nBody content"), "# Real Title\nBody content");
+        let no_fm = "# Just Title\nBody";
+        assert_eq!(strip_yaml_frontmatter(no_fm), no_fm);
+        assert_eq!(strip_yaml_frontmatter("------\n# Heading\nBody"), "------\n# Heading\nBody");
+        assert_eq!(strip_yaml_frontmatter("---not-frontmatter\nfoo\n---\nbar"), "---not-frontmatter\nfoo\n---\nbar");
+        assert_eq!(strip_yaml_frontmatter("\u{feff}---\nname: bom-skill\n---\n# Title\nBody"), "# Title\nBody");
+        assert_eq!(strip_yaml_frontmatter("---\n---\n# Body"), "# Body");
 
-        let mut py_profile = ProjectLanguageProfile::default();
-        py_profile.primary_languages.insert("python".to_string());
-        let py_rules = get_language_safety_rules(&py_profile);
-        assert!(py_rules.contains("Python Safety"));
+        let hollow = split_markdown_into_sections("---\nname: test\n---\n# Parent\n\n## Child\nChild body text");
+        assert_eq!(hollow.len(), 1);
+        assert_eq!(hollow[0].title, "Parent - Child");
+        assert!(hollow[0].content.contains("Child body text"));
+
+        let fenced = split_markdown_into_sections("# Deploy\n```bash\n# Build image\ndocker build .\n## Push image\ndocker push app\n```\nDone.\n\n## Next\nOther");
+        assert_eq!(fenced.len(), 2);
+        assert_eq!(fenced[0].title, "Deploy");
+        assert!(fenced[0].content.contains("# Build image") && fenced[0].content.contains("## Push image"));
+        assert_eq!(fenced[1].title, "Next");
     }
 
     #[test]
-    fn test_slice_skill_markdown_fallback() {
-        let md = "# Overview\nThis is general overview\n\n## Section A\nDetails about domain usecases\n\n## Section B\nDetails about database migrations";
-        let sliced = slice_skill_markdown(md, "domain usecases", 2);
-        assert!(sliced.contains("Section A") || sliced.contains("Overview") || sliced.contains("usecases"));
-    }
+    fn test_language_safety_and_slice_skill_markdown_behaviors() {
+        let mut rust_prof = ProjectLanguageProfile::default();
+        rust_prof.primary_languages.insert("rust".to_string());
+        let rs_rules = get_language_safety_rules(&rust_prof);
+        assert!(rs_rules.contains("Rust Safety") && rs_rules.contains("unwrap()"));
+        let mut py_prof = ProjectLanguageProfile::default();
+        py_prof.primary_languages.insert("python".to_string());
+        assert!(get_language_safety_rules(&py_prof).contains("Python Safety"));
 
-    #[test]
-    fn test_slice_skill_markdown_budget_and_scoring() {
-        let md = "# Overview\nLots of boilerplate overview...\n\n## Core Logic\nSpecific query target here.\n\n## Another Section\nOther text.";
-        let sliced = slice_skill_markdown(md, "target", 1);
-        assert!(sliced.contains("Core Logic"));
-        assert!(!sliced.contains("Relevance:"));
-    }
+        let fallback = slice_skill_markdown("# Overview\nThis is general overview\n\n## Section A\nDetails about domain usecases\n\n## Section B\nDetails about database migrations", "domain usecases", 2);
+        assert!(fallback.contains("Section A") || fallback.contains("Overview") || fallback.contains("usecases"));
 
-    #[test]
-    fn test_strip_yaml_frontmatter() {
-        let raw = "---\nname: my-skill\ndescription: A test skill\n---\n# Real Title\nBody content";
-        let stripped = strip_yaml_frontmatter(raw);
-        assert_eq!(stripped, "# Real Title\nBody content");
+        let scored = slice_skill_markdown("# Overview\nLots of boilerplate overview...\n\n## Core Logic\nSpecific query target here.\n\n## Another Section\nOther text.", "target", 1);
+        assert!(scored.contains("Core Logic") && !scored.contains("Relevance:"));
 
-        let no_frontmatter = "# Just Title\nBody";
-        assert_eq!(strip_yaml_frontmatter(no_frontmatter), no_frontmatter);
-    }
+        let compact = slice_skill_markdown("---\nname: inc\n---\n# Incremental Implementation\n\n## Overview\nBuild slices.\n\n## Rules\nRule 0: Simplicity.", "implement feature", 2);
+        assert!(compact.contains("Build slices.") && compact.contains("Rule 0: Simplicity.") && !compact.contains("name: inc"));
 
-    #[test]
-    fn test_no_hollow_sections() {
-        let md = "---\nname: test\n---\n# Parent\n\n## Child\nChild body text";
-        let sections = split_markdown_into_sections(md);
-        assert_eq!(sections.len(), 1);
-        assert_eq!(sections[0].title, "Parent - Child");
-        assert!(sections[0].content.contains("Child body text"));
-    }
-
-    #[test]
-    fn test_compact_skill_preserves_full_content() {
-        let md = "---\nname: inc\n---\n# Incremental Implementation\n\n## Overview\nBuild slices.\n\n## Rules\nRule 0: Simplicity.";
-        let result = slice_skill_markdown(md, "implement feature", 2);
-        assert!(result.contains("Build slices."));
-        assert!(result.contains("Rule 0: Simplicity."));
-        assert!(!result.contains("name: inc"));
-    }
-
-    #[test]
-    fn test_strip_yaml_frontmatter_rejects_non_frontmatter_dashes_and_handles_bom() {
-        let rule_line = "------\n# Heading\nBody";
-        assert_eq!(strip_yaml_frontmatter(rule_line), rule_line);
-
-        let not_yaml = "---not-frontmatter\nfoo\n---\nbar";
-        assert_eq!(strip_yaml_frontmatter(not_yaml), not_yaml);
-
-        let with_bom = "\u{feff}---\nname: bom-skill\n---\n# Title\nBody";
-        assert_eq!(strip_yaml_frontmatter(with_bom), "# Title\nBody");
-
-        let empty_fm = "---\n---\n# Body";
-        assert_eq!(strip_yaml_frontmatter(empty_fm), "# Body");
-    }
-
-    #[test]
-    fn test_split_markdown_ignores_headings_inside_code_fences() {
-        let md = "# Deploy\n```bash\n# Build image\ndocker build .\n## Push image\ndocker push app\n```\nDone.\n\n## Next\nOther";
-        let sections = split_markdown_into_sections(md);
-        assert_eq!(sections.len(), 2);
-        assert_eq!(sections[0].title, "Deploy");
-        assert!(sections[0].content.contains("# Build image"));
-        assert!(sections[0].content.contains("## Push image"));
-        assert_eq!(sections[1].title, "Next");
-    }
-
-    #[test]
-    fn test_slice_skill_markdown_slices_prose_heavy_under_250_lines() {
         let filler = "This paragraph describes unrelated deployment details and historical background. ".repeat(42);
-        let mut md = String::from("# Skill\n\n## Overview\nCore summary.\n");
+        let mut prose = String::from("# Skill\n\n## Overview\nCore summary.\n");
         for i in 1..=8 {
-            md.push_str(&format!("\n## Unrelated Section {}\n{}\n", i, filler));
+            prose.push_str(&format!("\n## Unrelated Section {}\n{}\n", i, filler));
         }
-        md.push_str("\n## Target Auth Flow\nUse JWT verification here.\n");
-        assert!(md.lines().count() <= 250);
-        assert!(crate::optimizer::compressor::estimate_tokens(&md, false) > 2400);
-
-        let sliced = slice_skill_markdown(&md, "jwt auth flow", 5);
+        prose.push_str("\n## Target Auth Flow\nUse JWT verification here.\n");
+        assert!(prose.lines().count() <= 250 && crate::optimizer::compressor::estimate_tokens(&prose, false) > 2400);
+        let sliced = slice_skill_markdown(&prose, "jwt auth flow", 5);
         assert!(sliced.contains("Target Auth Flow"));
         assert!(crate::optimizer::compressor::estimate_tokens(&sliced, false) <= 850);
     }

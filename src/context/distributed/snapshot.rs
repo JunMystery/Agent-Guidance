@@ -1,5 +1,4 @@
 //! Graph snapshot export and import with integrity verification.
-#![allow(dead_code)]
 
 use anyhow::{bail, Context, Result};
 use rusqlite::Connection;

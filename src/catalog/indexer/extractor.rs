@@ -199,25 +199,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_folded_block_scalar_and_colons_in_description() {
+    fn test_extractor_block_scalar_unclosed_and_code_fences() {
         let md = "---\nname: adaptive-language\ndescription: >-\n  Adapt tone carefully.\n  Note: preserve accuracy.\nlicense: MIT\n---\n\n# Adaptive Language\n";
         let doc = extract_semantic_document("adaptive-language", md);
         assert_eq!(doc.description, "Adapt tone carefully. Note: preserve accuracy.");
         assert_eq!(doc.intent, "Adapt tone carefully");
         assert!(!doc.description.contains("MIT"));
-    }
 
-    #[test]
-    fn test_unclosed_leading_dashes_and_empty_name_and_code_fences() {
-        let unclosed = "---\n# Real Heading\nSome useful guidance.\n";
-        let doc_unclosed = extract_semantic_document("fallback-name", unclosed);
+        let doc_unclosed = extract_semantic_document("fallback-name", "---\n# Real Heading\nSome useful guidance.\n");
         assert_eq!(doc_unclosed.title, "Real Heading");
         assert!(doc_unclosed.description.contains("Some useful guidance."));
 
         let fenced = "\u{feff}---\nname: \n---\n```bash\n# Fake Title\n## When to Activate\n- Fake trigger\n```\n# Actual Title\n\n## Guidelines\n- Real rule\n```yaml\n- fake-code-rule\n```\n";
         let doc_fenced = extract_semantic_document("fallback-name", fenced);
-        assert_eq!(doc_fenced.name, "fallback-name");
-        assert_eq!(doc_fenced.title, "Actual Title");
+        assert_eq!((doc_fenced.name.as_str(), doc_fenced.title.as_str()), ("fallback-name", "Actual Title"));
         assert!(doc_fenced.triggers.is_empty());
         assert_eq!(doc_fenced.micro_rules, vec!["Real rule".to_string()]);
         assert_eq!(doc_fenced.headings, vec!["Guidelines".to_string()]);

@@ -1,13 +1,51 @@
+pub mod benchmark;
+pub mod check;
 pub mod cleanup;
 pub mod setup_runtime;
 pub mod setup_server;
+pub mod sync_rules;
 
 use anyhow::Result;
 use std::env;
 
 use crate::client::default_client;
+use crate::config::store::load_config;
 use crate::config::{ConfigWatcher, current_config};
 use crate::mcp::config::run_setup;
+
+/// Reads the value following any flag in `flags`. Errors if a flag is present with no value
+/// or is immediately followed by another option flag (e.g. `--project --strict`).
+pub(crate) fn flag_value(args: &[String], flags: &[&str]) -> Result<Option<String>> {
+    let Some(pos) = args.iter().position(|a| flags.iter().any(|f| a == f)) else {
+        return Ok(None);
+    };
+    let flag_name = &args[pos];
+    let Some(val) = args.get(pos + 1) else {
+        anyhow::bail!("Missing value for flag '{}'", flag_name);
+    };
+    if val.is_empty() || val.starts_with("--") || matches!(val.as_str(), "-p" | "-h" | "-v") {
+        anyhow::bail!("Missing value for flag '{}' (got '{}')", flag_name, val);
+    }
+    Ok(Some(val.clone()))
+}
+
+pub(crate) fn project_flag(args: &[String]) -> Result<std::path::PathBuf> {
+    Ok(flag_value(args, &["--project", "-p"])?
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default()))
+}
+
+pub(crate) fn dashboard_port_flag(args: &[String]) -> Result<u16> {
+    if let Some(raw) = flag_value(args, &["--dashboard-port", "--port"])? {
+        return raw
+            .parse::<u16>()
+            .map_err(|e| anyhow::anyhow!("Invalid port '{}': {}", raw, e));
+    }
+    Ok(std::env::var("AGENT_GUIDANCE_DASHBOARD_PORT")
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(crate::dashboard::DEFAULT_DASHBOARD_PORT))
+}
 
 pub fn handle_cli_commands(args: &[String]) -> Result<bool> {
     if args.contains(&"--setup-server".to_string()) {
@@ -22,8 +60,8 @@ pub fn handle_cli_commands(args: &[String]) -> Result<bool> {
         return handle_server_command(args);
     }
 
-    if let Some(pos) = args.iter().position(|a| a == "--set-server") {
-        let target = args.get(pos + 1).cloned().unwrap_or_default();
+    if args.iter().any(|a| a == "--set-server") {
+        let target = flag_value(args, &["--set-server"])?.unwrap_or_default();
         return handle_set_server(&target);
     }
 
@@ -39,6 +77,18 @@ pub fn handle_cli_commands(args: &[String]) -> Result<bool> {
         return cleanup::handle_cleanup(args);
     }
 
+    if args.contains(&"--check".to_string()) {
+        return check::handle_check(args);
+    }
+
+    if args.contains(&"--benchmark".to_string()) {
+        return benchmark::handle_benchmark(args);
+    }
+
+    if args.contains(&"--sync-rules".to_string()) {
+        return sync_rules::handle_sync_rules(args);
+    }
+
     if let Some(pos) = args.iter().position(|a| a == "--delete-skill") {
         let names: Vec<String> = args[pos + 1..]
             .iter()
@@ -52,51 +102,27 @@ pub fn handle_cli_commands(args: &[String]) -> Result<bool> {
 }
 
 fn handle_server_command(args: &[String]) -> Result<bool> {
-    let bind_addr = args
-        .iter()
-        .position(|a| a == "--bind")
-        .and_then(|i| args.get(i + 1))
-        .cloned()
+    let bind_addr = flag_value(args, &["--bind"])?
         .or_else(|| std::env::var("AGENT_GUIDANCE_BIND_ADDR").ok())
         .unwrap_or_else(|| crate::ml::worker::DEFAULT_BIND_ADDR.to_string());
 
-    let worker_port: u16 = args
-        .iter()
-        .position(|a| a == "--worker-port")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|s| s.parse::<u16>().ok())
-        .or_else(|| {
-            std::env::var("AGENT_GUIDANCE_WORKER_PORT")
-                .ok()
-                .and_then(|s| s.parse::<u16>().ok())
-        })
-        .unwrap_or(crate::ml::worker::DEFAULT_WORKER_PORT);
+    let worker_port: u16 = match flag_value(args, &["--worker-port"])? {
+        Some(raw) => raw
+            .parse::<u16>()
+            .map_err(|e| anyhow::anyhow!("Invalid --worker-port '{}': {}", raw, e))?,
+        None => std::env::var("AGENT_GUIDANCE_WORKER_PORT")
+            .ok()
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(crate::ml::worker::DEFAULT_WORKER_PORT),
+    };
 
-    let dashboard_port: u16 = args
-        .iter()
-        .position(|a| a == "--dashboard-port" || a == "--port")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|s| s.parse::<u16>().ok())
-        .or_else(|| {
-            std::env::var("AGENT_GUIDANCE_DASHBOARD_PORT")
-                .ok()
-                .and_then(|s| s.parse::<u16>().ok())
-        })
-        .unwrap_or(crate::dashboard::DEFAULT_DASHBOARD_PORT);
+    let dashboard_port = dashboard_port_flag(args)?;
 
-    let api_key = args
-        .iter()
-        .position(|a| a == "--api-key")
-        .and_then(|i| args.get(i + 1))
-        .cloned()
+    let api_key = flag_value(args, &["--api-key"])?
         .or_else(|| std::env::var("AGENT_GUIDANCE_API_KEY").ok())
         .unwrap_or_default();
 
-    let proj_arg = args
-        .iter()
-        .position(|a| a == "--project" || a == "-p")
-        .and_then(|i| args.get(i + 1))
-        .cloned();
+    let proj_arg = flag_value(args, &["--project", "-p"])?;
 
     if !args.contains(&"--no-dashboard".to_string()) {
         crate::dashboard::spawn_dashboard_background_bind(&bind_addr, dashboard_port, proj_arg);
@@ -113,7 +139,8 @@ fn handle_set_server(target: &str) -> Result<bool> {
         return Ok(true);
     }
 
-    let mut cfg = (*current_config()).clone();
+    // Always load fresh from disk so a corrupted config never gets overwritten with defaults.
+    let mut cfg = load_config()?;
     if target.eq_ignore_ascii_case("local") {
         cfg.server.mode = "local".to_string();
         println!("[OK] Server mode switched to 'local' (standalone execution).");
@@ -229,5 +256,29 @@ fn handle_delete_skill(names: &[String]) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|i| (*i).to_string()).collect()
+    }
+
+    #[test]
+    fn test_cli_flag_value_and_dashboard_port_validation() {
+        assert_eq!(flag_value(&s(&["--check"]), &["--project", "-p"]).unwrap(), None);
+        assert_eq!(
+            flag_value(&s(&["--check", "--project", "foo"]), &["--project", "-p"]).unwrap(),
+            Some("foo".to_string())
+        );
+        assert!(flag_value(&s(&["--check", "--project"]), &["--project", "-p"]).is_err());
+        assert!(flag_value(&s(&["--check", "--project", "--strict"]), &["--project", "-p"]).is_err());
+        assert!(flag_value(&s(&["--set-server"]), &["--set-server"]).is_err());
+
+        assert!(dashboard_port_flag(&s(&["--port", "notanumber"])).is_err());
+        assert_eq!(dashboard_port_flag(&s(&["--port", "12345"])).unwrap(), 12345);
+    }
 }
 

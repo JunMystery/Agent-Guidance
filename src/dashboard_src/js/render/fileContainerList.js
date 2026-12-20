@@ -1,10 +1,5 @@
 import { t } from '../i18n/index.js';
-
-function escapeHtml(str) {
-  return String(str || '').replace(/[&<>"']/g, m => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[m]));
-}
+import { escapeHtml } from '../dom.js';
 
 export function initFileContainerList(container, nodes = [], onSelectFile, onDrilldown) {
   if (!container) return { setActiveFile: () => {} };

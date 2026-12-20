@@ -10,7 +10,7 @@ echo -e "╚══════════════════════�
 
 ACTION="1"; PROFILE="1"; SERVER_URL="http://127.0.0.1:11998"
 BIND_ADDR="0.0.0.0"; WORKER_PORT=11998; DASHBOARD_PORT=11997; API_KEY=""
-NON_INTERACTIVE=false
+NON_INTERACTIVE=false; SKIP_CHECKSUM=false
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -25,6 +25,7 @@ while [[ $# -gt 0 ]]; do
         --dashboard-port|--port) DASHBOARD_PORT="$2"; shift 2 ;;
         --api-key) API_KEY="$2"; shift 2 ;;
         -y|--yes|--non-interactive) NON_INTERACTIVE=true; shift ;;
+        --skip-checksum) SKIP_CHECKSUM=true; shift ;;  # install unverified prebuilt if .sha256 is missing (NOT recommended)
         *) shift ;;
     esac
 done
@@ -99,7 +100,7 @@ try_download() {
     elif command -v wget &>/dev/null; then
         version="$(wget -qO- "https://api.github.com/repos/${repo}/releases/latest" | grep '"tag_name"' | head -1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')"
     fi
-    version="${version:-v2.0.8}"
+    version="${version:-v2.1.0}"
     local tmp_dir; tmp_dir="$(mktemp -d 2>/dev/null || echo "/tmp/ag-download-$$")"
     mkdir -p "$tmp_dir"
 
@@ -110,18 +111,21 @@ try_download() {
         if command -v curl &>/dev/null && curl -fsSL "$url" -o "$tmp_dir/$asset" 2>/dev/null; then ok=true;
         elif command -v wget &>/dev/null && wget -q "$url" -O "$tmp_dir/$asset" 2>/dev/null; then ok=true; fi
         if [ "$ok" = true ] && [ -s "$tmp_dir/$asset" ]; then
-            local sha_url="${url}.sha256" sha_file="$tmp_dir/${asset}.sha256" sha_ok=true
+            # Fail closed: missing/malformed .sha256 or no hashing tool rejects the asset unless --skip-checksum.
+            local sha_url="${url}.sha256" sha_file="$tmp_dir/${asset}.sha256" sha_ok=false expected="" actual=""
             if command -v curl &>/dev/null; then curl -fsSL "$sha_url" -o "$sha_file" 2>/dev/null || rm -f "$sha_file";
             elif command -v wget &>/dev/null; then wget -q "$sha_url" -O "$sha_file" 2>/dev/null || rm -f "$sha_file"; fi
-            if [ -s "$sha_file" ]; then
-                local expected actual=""
-                expected="$(awk '{print tolower($1)}' "$sha_file" | head -n1)"
-                if command -v sha256sum &>/dev/null; then actual="$(sha256sum "$tmp_dir/$asset" | awk '{print tolower($1)}')";
-                elif command -v shasum &>/dev/null; then actual="$(shasum -a 256 "$tmp_dir/$asset" | awk '{print tolower($1)}')"; fi
-                if [ -n "$expected" ] && [ -n "$actual" ] && [ "$expected" != "$actual" ]; then
-                    echo -e "  ${YELLOW}WARN${NC} SHA256 mismatch for ${asset}, skipping"
-                    sha_ok=false
-                fi
+            [ -s "$sha_file" ] && expected="$(awk '{print tolower($1)}' "$sha_file" | head -n1)"
+            if command -v sha256sum &>/dev/null; then actual="$(sha256sum "$tmp_dir/$asset" | awk '{print tolower($1)}')";
+            elif command -v shasum &>/dev/null; then actual="$(shasum -a 256 "$tmp_dir/$asset" | awk '{print tolower($1)}')"; fi
+            if [[ "$expected" =~ ^[0-9a-f]{64}$ ]] && [ -n "$actual" ]; then
+                if [ "$expected" = "$actual" ]; then sha_ok=true;
+                else echo -e "  ${YELLOW}WARN${NC} SHA256 mismatch for ${asset}, skipping"; fi
+            elif [ "$SKIP_CHECKSUM" = true ]; then
+                echo -e "  ${YELLOW}WARN${NC} Cannot verify SHA256 for ${asset}; installing unverified because --skip-checksum was given"
+                sha_ok=true
+            else
+                echo -e "  ${YELLOW}WARN${NC} Cannot verify SHA256 for ${asset} (missing .sha256 or sha256sum/shasum), skipping (use --skip-checksum to override)"
             fi
             [ "$sha_ok" = true ] || continue
             echo -e "  ${GREEN}✓${NC} Downloaded prebuilt release ${version} (${asset})"
@@ -168,10 +172,13 @@ register_ides() {
     "$LOCAL_BIN/agent-guidance" --setup
     local cdir="$HOME/.cursor"
     mkdir -p "$cdir" 2>/dev/null || true
+    # JSON-escape the binary path (backslashes and double quotes) before interpolating it.
+    local bin_json="$LOCAL_BIN/agent-guidance"
+    bin_json="${bin_json//\\/\\\\}"; bin_json="${bin_json//\"/\\\"}"
     if [ ! -f "$cdir/mcp.json" ]; then
-        printf '{\n  "mcpServers": {\n    "agent-guidance": {\n      "command": "%s",\n      "args": []\n    }\n  }\n}\n' "$LOCAL_BIN/agent-guidance" > "$cdir/mcp.json"
+        printf '{\n  "mcpServers": {\n    "agent-guidance": {\n      "command": "%s",\n      "args": []\n    }\n  }\n}\n' "$bin_json" > "$cdir/mcp.json"
     fi
-    local payload="{\"name\":\"agent-guidance\",\"type\":\"stdio\",\"command\":\"$LOCAL_BIN/agent-guidance\",\"args\":[]}"
+    local payload="{\"name\":\"agent-guidance\",\"type\":\"stdio\",\"command\":\"$bin_json\",\"args\":[]}"
     for cmd in code code-insiders; do command -v "$cmd" &>/dev/null && "$cmd" --add-mcp "$payload" &>/dev/null || true; done
     command -v claude &>/dev/null && claude mcp add --scope user agent-guidance -- "$LOCAL_BIN/agent-guidance" &>/dev/null || true
     command -v codex &>/dev/null && codex mcp add agent-guidance -- "$LOCAL_BIN/agent-guidance" &>/dev/null || true
@@ -189,12 +196,21 @@ configure_server_daemon() {
     fi
     if ! [[ "$BIND_ADDR" =~ ^[A-Za-z0-9.:-]+$ ]]; then echo "Invalid Bind Address: $BIND_ADDR" >&2; exit 1; fi
     if [ -n "$API_KEY" ] && ! [[ "$API_KEY" =~ ^[A-Za-z0-9._-]+$ ]]; then echo "Invalid API Key characters" >&2; exit 1; fi
-    local key_arg=""
-    [ -n "$API_KEY" ] && key_arg=" --api-key $API_KEY"
+    # Never put the API key on the command line / in unit files: it would be visible in `ps` and
+    # world-readable unit files. Store it in a 0600 env file read via EnvironmentFile= (systemd) or
+    # a 0600 plist EnvironmentVariables dict (launchd); the binary reads AGENT_GUIDANCE_API_KEY.
+    local env_file="$HOME/.agent-guidance/server.env"
+    rm -f "$env_file"
+    if [ -n "$API_KEY" ]; then
+        (umask 077; printf 'AGENT_GUIDANCE_API_KEY=%s\n' "$API_KEY" > "$env_file")
+        chmod 600 "$env_file"
+    fi
 
     if [ "$(uname -s)" = "Linux" ]; then
         local udir="$HOME/.config/systemd/user" unit="$udir/agent-guidance.service"
         mkdir -p "$udir"
+        local env_line=""
+        [ -n "$API_KEY" ] && env_line="EnvironmentFile=$env_file"
         cat <<EOF > "$unit"
 [Unit]
 Description=Agent Guidance Remote ML Worker
@@ -202,7 +218,8 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=$LOCAL_BIN/agent-guidance --server --bind $BIND_ADDR --worker-port $WORKER_PORT --port $DASHBOARD_PORT$key_arg
+ExecStart=$LOCAL_BIN/agent-guidance --server --bind $BIND_ADDR --worker-port $WORKER_PORT --port $DASHBOARD_PORT
+$env_line
 Restart=always
 RestartSec=5
 
@@ -217,6 +234,8 @@ EOF
     elif [ "$(uname -s)" = "Darwin" ]; then
         local pdir="$HOME/Library/LaunchAgents" plist="$pdir/com.junmystery.agent-guidance.plist"
         mkdir -p "$pdir"
+        rm -f "$plist"
+        (umask 077; : > "$plist")
         cat <<EOF > "$plist"
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -233,13 +252,14 @@ EOF
 <string>$WORKER_PORT</string>
 <string>--port</string>
 <string>$DASHBOARD_PORT</string>
-$( [ -n "$API_KEY" ] && echo "<string>--api-key</string><string>$API_KEY</string>" )
 </array>
+$( [ -n "$API_KEY" ] && echo "<key>EnvironmentVariables</key><dict><key>AGENT_GUIDANCE_API_KEY</key><string>$API_KEY</string></dict>" )
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
 </dict>
 </plist>
 EOF
+        chmod 600 "$plist"
         launchctl unload "$plist" 2>/dev/null || true
         launchctl load "$plist" 2>/dev/null || true
         echo -e "  ${GREEN}✓${NC} Loaded launchd daemon: com.junmystery.agent-guidance"

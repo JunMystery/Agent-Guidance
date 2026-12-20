@@ -18,11 +18,11 @@ Having completed modular decomposition, zero-latency background indexing, LSP co
 | **4** | **Cross-Project Global Agent Memory** | Multi-Session Memory | **✅ COMPLETED** | Zero repeated debugging across different client projects and repositories |
 | **5** | **Language Server Protocol (LSP) Bridge** | Compiler Intelligence | **✅ COMPLETED** | Compiler-grade type hierarchies, references, and definitions with zero hallucination |
 | **6** | **Mermaid Architecture DAGs & Graph** | Visualization & UI | **✅ COMPLETED** | Rich inline diagrams in chat & interactive 2D Force-Directed Graph on Web Dashboard |
-| **7** | **Standalone Git Pre-Commit Guard CLI** | CI/CD & Quality Gate | **📋 READY** | Enforces the 300 LOC hard cap and Clean Architecture boundaries for human devs and CI |
+| **7** | **Standalone Git Pre-Commit Guard CLI** | CI/CD & Quality Gate | **✅ COMPLETED (v2.1.0)** | `agent-guidance --check [--strict]` enforces project-adaptive soft cohesion, AST complexity, and test-safety checks |
 | **8** | **AST Semantic Context Slicing (Zoom Read)** | Token Optimization v2 | **✅ COMPLETED** | Pruning bodies of non-focused symbols while preserving complete skeleton (60-80% token savings) |
-| **9** | **Multi-Agent Workspace Mutex & Race Guard** | Team Concurrency | **📋 PROPOSED** | File lock & stage mutex detecting concurrent edits across multiple AI agent sessions or IDE tabs |
+| **9** | **Multi-Agent Workspace Mutex & Race Guard** | Team Concurrency | **✅ COMPLETED (v2.1.0)** | Per-file TTL edit leases (`CONCURRENT_EDIT_CONFLICT`) across concurrent agent sessions |
 | **10** | **Int8 Quantized Embeddings with DirectML/CUDA** | ML Acceleration | **✅ COMPLETED** | Hardware-accelerated Int8 quantized embeddings reducing chunk latency from 20ms to <2ms |
-| **11** | **Automated Benchmark & Self-Healing Telemetry** | DevOps & Reliability | **📋 PROPOSED** | Automated p50/p99 search cascade latency benchmark and proactive SQLite vacuum telemetry |
+| **11** | **Automated Benchmark & Self-Healing Telemetry** | DevOps & Reliability | **✅ COMPLETED (v2.1.0)** | `agent-guidance --benchmark` measures p50/p95/p99 FTS5 latency and SQLite freelist fragmentation ratio |
 
 ---
 
@@ -36,7 +36,7 @@ Having completed modular decomposition, zero-latency background indexing, LSP co
 Heuristic regexes and naive brace counting (`brace_count += open_b - close_b`) suffer from false positives on multi-line generics, string literals, and nested closures.
 
 #### Implemented Architecture
-- Statically linked Tree-Sitter parsers for 7 languages (Rust, TypeScript, JavaScript, Python, Go, Kotlin, Swift).
+- Statically linked Tree-Sitter parsers for 10 Tier-1 languages (Rust, TypeScript, TSX, JavaScript, Python, Go, Java, C, C++, C#) plus Tier-2/frontend/DB parsers.
 - Exact byte and line offsets for functions, structs, traits, interfaces, and methods.
 - Structural skeleton extraction folding un-targeted implementations.
 
@@ -58,15 +58,13 @@ Manual re-indexing caused search indices to drift during long edit sessions.
 
 ### Proposal 3: "One-Click Upfront Monolith Decomposer" Scaffolding Engine
 - **Status**: `COMPLETED`
-- **Location**: `src/mcp/tools/gate_decomposition.rs`
+- **Location**: Deleted (`src/mcp/tools/gate_decomposition.rs` removed after being superseded — see Historical Note below)
 
 #### Context & Problem Statement
-When a source file exceeds 300 LOC, agents spend 2–3 turns deliberating on how to slice it.
+When a source file exceeds its adaptive soft cohesion limit, agents spend 2–3 turns deliberating on how to slice it.
 
-#### Implemented Architecture
-- `workflow_gate(action="scaffold_decomposition", relative_path="...")` analyzes symbol graph and AST boundaries.
-- Auto-clusters monoliths into types, services/handlers, helpers, and re-export facades (<150 LOC each).
-- Emits ready-to-execute file creation instructions.
+#### Historical Note
+> Superseded in v2.0.2+: `workflow_gate(action="scaffold_decomposition")` was replaced by upfront repo-native split blueprints in `task_pipeline` and non-blocking project-adaptive soft cohesion advisories in `workflow_gate(action="authorize_edit")`.
 
 ---
 
@@ -115,22 +113,19 @@ Text-based symbol searches can return false positives in comments and strings ac
 
 ---
 
-### Proposal 7: Standalone Git Pre-Commit Guard CLI (`agent-guidance check`)
-- **Status**: `READY TO BUILD`
-- **Location**: `src/main.rs`, `src/cli/`
+### Proposal 7: Standalone Git Pre-Commit Guard CLI (`agent-guidance --check`)
+- **Status**: `COMPLETED (v2.1.0)`
+- **Location**: `src/main.rs`, `src/cli/check.rs`
 
 #### Context & Problem Statement
-Human contributors or CI pipelines can commit files exceeding 300 LOC or violating Clean Architecture boundaries.
+Human contributors or CI pipelines can commit files exceeding project-adaptive soft cohesion limits or violating AST complexity / test-safety checks.
 
-#### Proposed Architecture
+#### Implemented Architecture
 ```bash
-# Verify 300 LOC cap and architectural layer rules
-agent-guidance check --strict --project-path .
-
-# Install automatic pre-commit hook into .git/hooks/
-agent-guidance install-hook
+# Verify project-adaptive soft cohesion, AST complexity, and test-safety rules
+agent-guidance --check --strict --project-path .
 ```
-- Emits exit code 0 on success, or 1 with tabular diagnostic reports.
+- Emits exit code 0 on success, or non-zero with tabular diagnostic reports. (Read-only unless `code_graph.db` already exists.)
 
 ---
 
@@ -153,17 +148,17 @@ Reading a 250 LOC file to inspect one 15-line function wastes 80% of tokens on i
 ---
 
 ### Proposal 9: Multi-Agent Workspace Mutex & Race Condition Guard
-- **Status**: `PROPOSED`
+- **Status**: `COMPLETED (v2.1.0)`
 - **Location**: `src/mcp/state/locks.rs`
 
 #### Context & Problem Statement
 When multiple AI agents or IDE tabs operate on the same repository in parallel, concurrent edits cause overwritten code or broken builds.
 
-#### Proposed Architecture
-- File lease table in `.agent-context/locks.db`:
-  - `workflow_gate(action="authorize_edit")` acquires an atomic lease for 60 seconds.
+#### Implemented Architecture
+- In-process per-file TTL edit leases in `src/mcp/state/locks.rs` (Windows case-insensitive + `\\?\`-normalized keys):
+  - `workflow_gate(action="authorize_edit")` acquires an atomic TTL edit lease.
   - If another session holds the lock, returns `CONCURRENT_EDIT_CONFLICT (held by session_X, expires in Ys)`.
-- Workspace Stage Mutex: Prevents two agents from running `Build` or `Fix` simultaneously on the same working tree.
+  - Leases are automatically released on `Plan`/`Context`/`Ask_Revise`/`Proposal`, circuit-breaker reset, `rollback`, session switch, and client disconnect.
 
 ---
 
@@ -184,21 +179,16 @@ CPU Candle BERT embedding generation takes 15–20ms per chunk, requiring up to 
 ---
 
 ### Proposal 11: Automated Benchmark & Self-Healing Telemetry CLI
-- **Status**: `PROPOSED`
+- **Status**: `COMPLETED (v2.1.0)`
 - **Location**: `src/cli/benchmark.rs`, `src/mcp/db/cleanup.rs`
 
 #### Context & Problem Statement
 Need visibility into database fragmentation, search latency, and memory footprint over time.
 
-#### Proposed Architecture
-- Command `agent-guidance benchmark`:
-  - Measures p50, p95, and p99 latencies for:
-    1. Alias Cache (< 1ms)
-    2. Symbol FTS5 (< 3ms)
-    3. Content FTS5 (< 5ms)
-    4. LSP Bridge (< 15ms)
-    5. Vector RAG (< 25ms)
-  - Evaluates SQLite B-Tree fragmentation and auto-triggers `VACUUM` and `wal_checkpoint(TRUNCATE)` when fragmentation exceeds 20%.
+#### Implemented Architecture
+- Command `agent-guidance --benchmark`:
+  - Measures p50, p95, and p99 latencies for FTS5/index lookups.
+  - Evaluates SQLite freelist fragmentation ratio for maintenance diagnostics.
 
 ---
 
@@ -218,12 +208,12 @@ gantt
     AST Semantic Context Slicing (Zoom)    :done, p8, 2026-09-08, 2d
     Int8 Quantized Embeddings (DirectML)   :done, p10, 2026-09-08, 1d
     section Next Generation
-    Standalone Git Pre-Commit Guard CLI    :active, p7, 2026-09-10, 3d
-    Multi-Agent Workspace Mutex & Lock     :p9, 2026-09-16, 4d
-    Automated Benchmark & Telemetry CLI    :p11, 2026-09-25, 3d
+    Standalone Git Pre-Commit Guard CLI    :done, p7, 2026-09-10, 3d
+    Multi-Agent Workspace Mutex & Lock     :done, p9, 2026-09-16, 4d
+    Automated Benchmark & Telemetry CLI    :done, p11, 2026-09-25, 3d
 ```
 
 ---
 
 ## 5. Summary
-With Proposals 1 through 6 completed and verified, `Agent-Guidance-Rust` provides unprecedented precision, compiler accuracy, sub-5ms caching, and visual architecture intelligence. Proposals 7–11 will solidify enterprise CI/CD safety, token efficiency, and multi-agent concurrency.
+All 11 proposals are completed in `v2.1.0`, providing AST precision, compiler accuracy, sub-5ms caching, visual architecture intelligence, standalone CI/benchmark CLIs, and multi-agent edit leases.

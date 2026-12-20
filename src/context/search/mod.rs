@@ -6,7 +6,7 @@ pub mod scorer;
 pub mod token_expand;
 
 pub use idf::{
-    analyze_query_terms, compute_query_downweight_factor, TermDocFreq,
+    analyze_query_terms, compute_query_downweight_factor,
 };
 pub use intent::{
     classify_intent, SearchIntent,
@@ -29,13 +29,10 @@ struct RrfEntry {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct SearchExecutionResult {
     pub results: Vec<RankedResult>,
     pub intent: SearchIntent,
     pub source: &'static str,
-    pub term_weights: Vec<TermDocFreq>,
-    pub ubiquitous_factor: f64,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -92,7 +89,7 @@ fn accumulate_rrf_hit(
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn execute_ranked_search<F>(
     db: &CodeGraphDb,
     query: &str,
@@ -205,8 +202,6 @@ where
                 results: sorted,
                 intent,
                 source: "alias_cache",
-                term_weights,
-                ubiquitous_factor,
             };
         } else if !sorted.is_empty() {
             primary_source = "alias_cache";
@@ -479,8 +474,6 @@ where
         results: sorted,
         intent,
         source: primary_source,
-        term_weights,
-        ubiquitous_factor,
     }
 }
 

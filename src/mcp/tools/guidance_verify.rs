@@ -56,7 +56,11 @@ pub(crate) fn handle_verify(
     let v_cmd = v_cmd_raw.map(str::trim).filter(|s| !s.is_empty());
     let v_kw = v_kw_raw.map(str::trim).filter(|s| !s.is_empty());
 
-    let touches_test_or_persistence = state.modified_files.iter().any(|f| {
+    let touches_test_or_persistence = state
+        .modified_files
+        .iter()
+        .chain(state.authorized_files.iter())
+        .any(|f| {
         let lower = f.to_lowercase();
         crate::context::ast::metrics::is_test_file_path(f)
             || ["storage", "store", "config", "state", "backup", "db"]

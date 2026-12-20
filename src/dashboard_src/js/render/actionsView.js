@@ -5,7 +5,7 @@ import { paginate, renderPagination, resetPage } from '../pagination.js';
 import { t } from '../i18n/index.js';
 import { drawStreamTable } from './actionsStream.js';
 
-export function getToolMeta(name) {
+function getToolMeta(name) {
   const TOOL_META = {
     project_context: { cat: 'context', label: t('actions.domain_context'), cls: 'badge-context' },
     task_pipeline: { cat: 'lifecycle', label: t('actions.domain_lifecycle'), cls: 'badge-lifecycle' },

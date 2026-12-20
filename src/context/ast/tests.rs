@@ -6,254 +6,72 @@ mod tests {
     use crate::context::ast::{AstEngine, AstLanguage};
 
     #[test]
-    fn test_ast_rust_symbol_and_call_extraction() {
-        let code = r#"
-pub struct Service {
-    name: String,
-}
+    fn test_ast_polyglot_symbol_and_call_extraction() {
+        let rs = "pub struct Service { name: String }\nimpl Service {\n    pub fn process(&self) -> bool { self.validate(); true }\n    fn validate(&self) { println!(\"validating\"); }\n}\n";
+        let rs_syms = AstEngine::extract_symbols(rs, AstLanguage::Rust);
+        assert!(rs_syms.iter().any(|s| s.name == "Service" && s.kind == "struct") && rs_syms.iter().any(|s| s.name == "process" && s.kind == "function") && rs_syms.iter().any(|s| s.name == "validate" && s.kind == "function"));
+        assert!(AstEngine::extract_calls(rs, AstLanguage::Rust).iter().any(|c| c.callee_name == "validate"));
 
-impl Service {
-    pub fn process(&self) -> bool {
-        self.validate();
-        true
-    }
+        let py = "class TaskHandler:\n    def execute(self):\n        self.cleanup()\n        return True\n    def cleanup(self):\n        pass\n";
+        let py_syms = AstEngine::extract_symbols(py, AstLanguage::Python);
+        assert!(py_syms.iter().any(|s| s.name == "TaskHandler" && s.kind == "class") && py_syms.iter().any(|s| s.name == "execute" && s.kind == "function") && py_syms.iter().any(|s| s.name == "cleanup" && s.kind == "function"));
+        assert!(AstEngine::extract_calls(py, AstLanguage::Python).iter().any(|c| c.callee_name == "cleanup"));
 
-    fn validate(&self) {
-        println!("validating");
-    }
-}
-"#;
-        let symbols = AstEngine::extract_symbols(code, AstLanguage::Rust);
-        assert!(symbols.iter().any(|s| s.name == "Service" && s.kind == "struct"));
-        assert!(symbols.iter().any(|s| s.name == "process" && s.kind == "function"));
-        assert!(symbols.iter().any(|s| s.name == "validate" && s.kind == "function"));
+        let ts = "export interface UserConfig { timeout: number; }\nexport class Client {\n    async fetch(url: string): Promise<string> { return this.send(url); }\n    private send(url: string): string { return url; }\n}\n";
+        let ts_syms = AstEngine::extract_symbols(ts, AstLanguage::TypeScript);
+        assert!(ts_syms.iter().any(|s| s.name == "UserConfig" && s.kind == "interface") && ts_syms.iter().any(|s| s.name == "Client" && s.kind == "class") && ts_syms.iter().any(|s| s.name == "fetch" && s.kind == "function") && ts_syms.iter().any(|s| s.name == "send" && s.kind == "function"));
+        assert!(AstEngine::extract_calls(ts, AstLanguage::TypeScript).iter().any(|c| c.callee_name == "send"));
 
-        let calls = AstEngine::extract_calls(code, AstLanguage::Rust);
-        assert!(calls.iter().any(|c| c.callee_name == "validate"));
-    }
+        let go = "package main\ntype Server struct { port int }\nfunc (s *Server) Start() { s.log() }\nfunc (s *Server) log() { println(\"ready\") }\n";
+        let go_syms = AstEngine::extract_symbols(go, AstLanguage::Go);
+        assert!(go_syms.iter().any(|s| s.name == "Server" && s.kind == "type") && go_syms.iter().any(|s| s.name == "Start" && s.kind == "function") && go_syms.iter().any(|s| s.name == "log" && s.kind == "function"));
+        assert!(AstEngine::extract_calls(go, AstLanguage::Go).iter().any(|c| c.callee_name == "log"));
 
-    #[test]
-    fn test_ast_python_symbol_and_call_extraction() {
-        let code = r#"
-class TaskHandler:
-    def execute(self):
-        self.cleanup()
-        return True
+        let kt = "package com.example.app\nenum class ScreenTransition { SLIDE, FADE }\ndata class User(val id: String)\nclass HomeViewModel {\n    fun loadData() { fetchUser() }\n    private fun fetchUser() {}\n}\n";
+        let kt_syms = AstEngine::extract_symbols(kt, AstLanguage::Kotlin);
+        assert!(kt_syms.iter().any(|s| s.name == "ScreenTransition" && s.kind == "enum") && !kt_syms.iter().any(|s| s.name == "class") && kt_syms.iter().any(|s| s.name == "User" && s.kind == "class") && kt_syms.iter().any(|s| s.name == "loadData" && s.kind == "function"));
+        assert!(AstEngine::extract_calls(kt, AstLanguage::Kotlin).iter().any(|c| c.callee_name == "fetchUser"));
 
-    def cleanup(self):
-        pass
-"#;
-        let symbols = AstEngine::extract_symbols(code, AstLanguage::Python);
-        assert!(symbols.iter().any(|s| s.name == "TaskHandler" && s.kind == "class"));
-        assert!(symbols.iter().any(|s| s.name == "execute" && s.kind == "function"));
-        assert!(symbols.iter().any(|s| s.name == "cleanup" && s.kind == "function"));
+        let java_syms = AstEngine::extract_symbols("package com.service;\npublic class OrderProcessor { public void processOrder() { validate(); } }\n", AstLanguage::Java);
+        assert!(java_syms.iter().any(|s| s.name == "OrderProcessor") && java_syms.iter().any(|s| s.name == "processOrder"));
 
-        let calls = AstEngine::extract_calls(code, AstLanguage::Python);
-        assert!(calls.iter().any(|c| c.callee_name == "cleanup"));
-    }
+        let cs = "namespace Core.Services { public class Worker { public void DoWork() { Helper.Run(); } } }\n";
+        let cs_syms = AstEngine::extract_symbols(cs, AstLanguage::CSharp);
+        assert!(cs_syms.iter().any(|s| s.name == "Worker") && cs_syms.iter().any(|s| s.name == "DoWork"));
+        assert!(AstEngine::extract_calls(cs, AstLanguage::CSharp).iter().any(|c| c.callee_name == "Run" && c.receiver.as_deref() == Some("Helper")));
 
-    #[test]
-    fn test_ast_typescript_symbol_extraction() {
-        let code = r#"
-export interface UserConfig {
-    timeout: number;
-}
+        let sh = "source ./common.sh\ndeploy_service() { echo \"deploying\"; }\n";
+        assert!(AstEngine::extract_symbols(sh, AstLanguage::Shell).iter().any(|s| s.name == "deploy_service"));
+        assert!(AstEngine::extract_calls(sh, AstLanguage::Shell).iter().any(|c| c.receiver.as_deref() == Some("source")));
 
-export class Client {
-    async fetch(url: string): Promise<string> {
-        return this.send(url);
-    }
+        let rb_calls = AstEngine::extract_calls("class Service\n  def first\n    call_a()\n  end\n  def second\n    call_b()\n  end\nend\n", AstLanguage::Ruby);
+        assert_eq!(rb_calls.iter().find(|c| c.callee_name == "call_a").unwrap().caller_name.as_deref(), Some("first"));
+        assert_eq!(rb_calls.iter().find(|c| c.callee_name == "call_b").unwrap().caller_name.as_deref(), Some("second"));
 
-    private send(url: string): string {
-        return url;
-    }
-}
-"#;
-        let symbols = AstEngine::extract_symbols(code, AstLanguage::TypeScript);
-        assert!(symbols.iter().any(|s| s.name == "UserConfig" && s.kind == "interface"));
-        assert!(symbols.iter().any(|s| s.name == "Client" && s.kind == "class"));
-        assert!(symbols.iter().any(|s| s.name == "fetch" && s.kind == "function"));
-        assert!(symbols.iter().any(|s| s.name == "send" && s.kind == "function"));
+        let zig_syms = AstEngine::extract_symbols("pub const Point = struct {\n    pub fn add(a: i32, b: i32) i32 { return a + b; }\n};\n", AstLanguage::Zig);
+        assert!(zig_syms.iter().any(|s| s.name == "Point" && s.kind == "struct") && zig_syms.iter().any(|s| s.name == "add" && s.kind == "function"));
 
-        let calls = AstEngine::extract_calls(code, AstLanguage::TypeScript);
-        assert!(calls.iter().any(|c| c.callee_name == "send"));
+        let c_syms = AstEngine::extract_symbols("int calculate_tax(int amount);\nvoid render(void) {}\n", AstLanguage::C);
+        assert!(c_syms.iter().any(|s| s.name == "calculate_tax" && s.kind == "function") && c_syms.iter().any(|s| s.name == "render" && s.kind == "function"));
+
+        let cargo_calls = AstEngine::extract_calls("[package]\nname = \"my_pkg\"\n[dependencies]\nserde = \"1.0\"\nrusqlite = \"0.31\"\n", AstLanguage::CargoManifest);
+        assert!(cargo_calls.iter().any(|c| c.callee_name == "serde") && cargo_calls.iter().any(|c| c.callee_name == "rusqlite"));
+        assert!(AstEngine::extract_calls("{\"name\": \"web\", \"dependencies\": {\"react\": \"^18.0.0\"}}", AstLanguage::NpmManifest).iter().any(|c| c.callee_name == "react"));
     }
 
     #[test]
-    fn test_ast_go_symbol_and_call_extraction() {
-        let code = r#"
-package main
+    fn test_ast_find_symbol_and_skeleton_generation() {
+        let find_code = "\nfn first() {}\n\nfn target_function() -> i32 {\n    let x = 10;\n    x * 2\n}\n\nfn last() {}\n";
+        let sym = AstEngine::find_symbol(find_code, AstLanguage::Rust, "target_function").unwrap();
+        assert_eq!((sym.start_line, sym.end_line), (4, 7));
 
-type Server struct {
-    port int
-}
+        let rs_code = "\npub struct Data {\n    id: u64,\n}\n\nimpl Data {\n    pub fn process(&self) -> bool {\n        let x = 1;\n        let y = 2;\n        x + y > 0\n    }\n}\n";
+        let skel = AstEngine::generate_skeleton(rs_code, AstLanguage::Rust, "test.rs").unwrap();
+        assert!(skel.contains("pub fn process(&self) -> bool { /* L8-11: 4 lines */ }") && skel.contains("pub struct Data {"));
 
-func (s *Server) Start() {
-    s.log()
-}
-
-func (s *Server) log() {
-    println("ready")
-}
-"#;
-        let symbols = AstEngine::extract_symbols(code, AstLanguage::Go);
-        assert!(symbols.iter().any(|s| s.name == "Server" && s.kind == "type"));
-        assert!(symbols.iter().any(|s| s.name == "Start" && s.kind == "function"));
-        assert!(symbols.iter().any(|s| s.name == "log" && s.kind == "function"));
-
-        let calls = AstEngine::extract_calls(code, AstLanguage::Go);
-        assert!(calls.iter().any(|c| c.callee_name == "log"));
-    }
-
-    #[test]
-    fn test_ast_find_symbol_exact_boundary() {
-        let code = r#"
-fn first() {}
-
-fn target_function() -> i32 {
-    let x = 10;
-    x * 2
-}
-
-fn last() {}
-"#;
-        let sym = AstEngine::find_symbol(code, AstLanguage::Rust, "target_function");
-        assert!(sym.is_some());
-        let s = sym.unwrap();
-        assert_eq!(s.start_line, 4);
-        assert_eq!(s.end_line, 7);
-    }
-
-    #[test]
-    fn test_ast_skeleton_generation() {
-        let rs_code = r#"
-pub struct Data {
-    id: u64,
-}
-
-impl Data {
-    pub fn process(&self) -> bool {
-        let x = 1;
-        let y = 2;
-        x + y > 0
-    }
-}
-"#;
-        let skeleton = AstEngine::generate_skeleton(rs_code, AstLanguage::Rust, "test.rs").unwrap();
-        assert!(skeleton.contains("pub fn process(&self) -> bool { /* L8-11: 4 lines */ }"));
-        assert!(skeleton.contains("pub struct Data {"));
-
-        let py_code = r#"
-class Worker:
-    def run(self):
-        step_one()
-        step_two()
-        return True
-"#;
-        let py_skeleton = AstEngine::generate_skeleton(py_code, AstLanguage::Python, "test.py").unwrap();
-        assert!(py_skeleton.contains("def run(self):"));
-        assert!(py_skeleton.contains("... /* L4-6: 3 lines */"));
-    }
-
-    #[test]
-    fn test_ast_kotlin_symbol_and_call_extraction() {
-        let code = r#"
-package com.example.app
-
-enum class ScreenTransition {
-    SLIDE, FADE
-}
-
-data class User(val id: String)
-
-class HomeViewModel {
-    fun loadData() {
-        fetchUser()
-    }
-
-    private fun fetchUser() {}
-}
-"#;
-        let symbols = AstEngine::extract_symbols(code, AstLanguage::Kotlin);
-        assert!(symbols.iter().any(|s| s.name == "ScreenTransition" && s.kind == "enum"));
-        assert!(!symbols.iter().any(|s| s.name == "class"));
-        assert!(symbols.iter().any(|s| s.name == "User" && s.kind == "class"));
-        assert!(symbols.iter().any(|s| s.name == "loadData" && s.kind == "function"));
-
-        let calls = AstEngine::extract_calls(code, AstLanguage::Kotlin);
-        assert!(calls.iter().any(|c| c.callee_name == "fetchUser"));
-    }
-
-    #[test]
-    fn test_ast_java_and_csharp_and_shell() {
-        let java_code = r#"
-package com.service;
-
-public class OrderProcessor {
-    public void processOrder() {
-        validate();
-    }
-}
-"#;
-        let j_symbols = AstEngine::extract_symbols(java_code, AstLanguage::Java);
-        assert!(j_symbols.iter().any(|s| s.name == "OrderProcessor"));
-        assert!(j_symbols.iter().any(|s| s.name == "processOrder"));
-
-        let cs_code = r#"
-namespace Core.Services {
-    public class Worker {
-        public void DoWork() {
-            Helper.Run();
-        }
-    }
-}
-"#;
-        let cs_symbols = AstEngine::extract_symbols(cs_code, AstLanguage::CSharp);
-        assert!(cs_symbols.iter().any(|s| s.name == "Worker"));
-        assert!(cs_symbols.iter().any(|s| s.name == "DoWork"));
-        let cs_calls = AstEngine::extract_calls(cs_code, AstLanguage::CSharp);
-        assert!(cs_calls.iter().any(|c| c.callee_name == "Run" && c.receiver.as_deref() == Some("Helper")));
-
-        let sh_code = r#"
-source ./common.sh
-
-deploy_service() {
-    echo "deploying"
-}
-"#;
-        let sh_symbols = AstEngine::extract_symbols(sh_code, AstLanguage::Shell);
-        assert!(sh_symbols.iter().any(|s| s.name == "deploy_service"));
-        let sh_calls = AstEngine::extract_calls(sh_code, AstLanguage::Shell);
-        assert!(sh_calls.iter().any(|c| c.receiver.as_deref() == Some("source")));
-    }
-
-    #[test]
-    fn test_ast_ruby_block_and_zig_and_manifests() {
-        let rb = "class Service\n  def first\n    call_a()\n  end\n  def second\n    call_b()\n  end\nend\n";
-        let rb_calls = AstEngine::extract_calls(rb, AstLanguage::Ruby);
-        let first_call = rb_calls.iter().find(|c| c.callee_name == "call_a").unwrap();
-        let second_call = rb_calls.iter().find(|c| c.callee_name == "call_b").unwrap();
-        assert_eq!(first_call.caller_name.as_deref(), Some("first"));
-        assert_eq!(second_call.caller_name.as_deref(), Some("second"));
-
-        let zig = "pub const Point = struct {\n    pub fn add(a: i32, b: i32) i32 {\n        return a + b;\n    }\n};\n";
-        let zig_syms = AstEngine::extract_symbols(zig, AstLanguage::Zig);
-        assert!(zig_syms.iter().any(|s| s.name == "Point" && s.kind == "struct"));
-        assert!(zig_syms.iter().any(|s| s.name == "add" && s.kind == "function"));
-
-        let c_proto = "int calculate_tax(int amount);\nvoid render(void) {}\n";
-        let c_syms = AstEngine::extract_symbols(c_proto, AstLanguage::C);
-        assert!(c_syms.iter().any(|s| s.name == "calculate_tax" && s.kind == "function"));
-        assert!(c_syms.iter().any(|s| s.name == "render" && s.kind == "function"));
-
-        let cargo = "[package]\nname = \"my_pkg\"\n[dependencies]\nserde = \"1.0\"\nrusqlite = \"0.31\"\n";
-        let cargo_calls = AstEngine::extract_calls(cargo, AstLanguage::CargoManifest);
-        assert!(cargo_calls.iter().any(|c| c.callee_name == "serde"));
-        assert!(cargo_calls.iter().any(|c| c.callee_name == "rusqlite"));
-
-        let npm = "{\"name\": \"web\", \"dependencies\": {\"react\": \"^18.0.0\"}}";
-        let npm_calls = AstEngine::extract_calls(npm, AstLanguage::NpmManifest);
-        assert!(npm_calls.iter().any(|c| c.callee_name == "react"));
+        let py_code = "\nclass Worker:\n    def run(self):\n        step_one()\n        step_two()\n        return True\n";
+        let py_skel = AstEngine::generate_skeleton(py_code, AstLanguage::Python, "test.py").unwrap();
+        assert!(py_skel.contains("def run(self):") && py_skel.contains("... /* L4-6: 3 lines */"));
     }
 
     #[test]

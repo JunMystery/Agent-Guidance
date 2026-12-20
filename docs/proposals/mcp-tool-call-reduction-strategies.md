@@ -158,14 +158,14 @@ To make the MCP server proactively reduce calls without relying entirely on prom
 
 | Optimization | Category | Complexity | Expected Turn Reduction | Implementation Status | Test Coverage |
 |---|---|---|---|:---:|---|
-| **Clustered Reads (`relative_paths: [...]`)** | Prompt / Tool Primitive | Low | **2–4 turns per task** | **Completed (v2.0.0)** | `src/mcp/tools_cluster_tests.rs` (6/6 tests) |
-| **Pre-Authorization in `approve_plan`** | Protocol / Usage | Low | **1 turn per task** | **Completed (v2.0.0)** | `src/mcp/tools_plan_auth_tests.rs` (5/5 tests) |
-| **Minor Task Fast-Path Exemption** | Protocol / Engine | Low | **3–5 turns on small tasks** | **Completed (v2.0.0)** | `src/mcp/tools_fast_path_tests.rs` (5/5 tests) |
-| **Subgraph Bundling Upgrades** | Tool Primitive | Medium | **2–3 turns per investigation** | **Completed (v2.0.0)** | `src/mcp/tools_bundle_upgrade_tests.rs` (4/4 tests) |
-| **Server-Side Auto-Auth from Plan Artifact** | Server Code | Medium | **1 turn per task** | **Completed (v2.0.0)** | `src/mcp/tools_plan_auth_tests.rs` (5/5 tests) |
+| **Clustered Reads (`relative_paths: [...]`)** | Prompt / Tool Primitive | Low | **2–4 turns per task** | **Completed (v2.0.0)** | `src/mcp/tools_cluster_tests.rs` (2/2 tests) |
+| **Pre-Authorization in `approve_plan`** | Protocol / Usage | Low | **1 turn per task** | **Completed (v2.0.0)** | `src/mcp/tools_plan_auth_tests.rs` (2/2 tests) |
+| **Minor Task Fast-Path Exemption** | Protocol / Engine | Low | **3–5 turns on small tasks** | **Completed (v2.0.0)** | `src/mcp/tools_fast_path_tests.rs` (3/3 tests) |
+| **Subgraph Bundling Upgrades** | Tool Primitive | Medium | **2–3 turns per investigation** | **Completed (v2.0.0)** | `src/mcp/tools_bundle_upgrade_tests.rs` (2/2 tests) |
+| **Server-Side Auto-Auth from Plan Artifact** | Server Code | Medium | **1 turn per task** | **Completed (v2.0.0)** | `src/mcp/tools_plan_auth_tests.rs` (2/2 tests) |
 | **Unified `read_and_authorize` Primitive** | Server Code | Medium | **1 turn per task** | **Completed (v2.0.0)** | `src/mcp/tools_read_auth_tests.rs` (5/5 tests) |
 | **Auto-Advancing Transitions** | Server Code | Low | **1 turn per task** | **Completed (v2.0.0)** | `src/mcp/tools/pipeline.rs`, `helpers_auth.rs` |
-| **Session-Bounded AST Response Cache** | Server Code | Medium | **1–3 turns per review** | **Completed (v2.0.0)** | `src/mcp/tools_cache_tests.rs` (5/5 tests) |
+| **Session-Bounded AST Response Cache** | Server Code | Medium | **1–3 turns per review** | **Completed (v2.0.0)** | `src/mcp/tools_cache_tests.rs` (1/1 tests) |
 
 ### Cumulative Impact
 - Typical Task Turn Count before optimizations: **10–14 tool turns**

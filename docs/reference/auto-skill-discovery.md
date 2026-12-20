@@ -42,7 +42,7 @@ graph TD
   * **Name/Content Keyword Scoring**: Additional weight for skills matching task keywords.
 
 ### 4. Hybrid Vector Search & Cross-Encoder Rerank
-* **Files**: `src/ml/embeddings/search.rs` (`hybrid_vector_search`), `src/ml/cross_encoder.rs` (`CrossEncoder`), & `src/ml/llm_selector.rs` (`LLMSelector::rerank`)
+* **Files**: `src/ml/embeddings/search.rs` (`hybrid_vector_search`), `src/ml/cross_encoder/` (`CrossEncoder`), & `src/ml/llm_selector.rs` (`LLMSelector::rerank`)
 * **Action**: Generates a query vector embedding via multilingual-e5-small, scores all 629 precomputed skill passage vectors by cosine similarity, then re-ranks top-8 with a cross-encoder:
   * **Cached Passage Vectors**: All skills pre-embedded during `warmup_cache()` at daemon startup — stored in `PASSAGE_CACHE` module-level `OnceLock` and persisted locally at `~/.agent-guidance/passage_vectors.bin` (separate from the remote ML worker's compiled `vectors.bin`)
   * **Hybrid Score**: `cosine_similarity(q_vec, passage_vec) + keyword_boost`

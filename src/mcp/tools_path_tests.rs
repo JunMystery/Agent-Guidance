@@ -5,57 +5,36 @@ use crate::mcp::state::ServerState;
 use super::tools::{detect_project_path, handle_tool_call, validate_path};
 
 #[test]
-fn test_validate_path_leading_slashes() {
+fn test_validate_path_slashes_absolute_and_traversal() {
     let base = Path::new(".");
-    let res1 = validate_path(base, "/Cargo.toml");
-    assert!(res1.is_ok(), "Leading slash should resolve inside workspace");
-    let res2 = validate_path(base, "\\Cargo.toml");
-    assert!(res2.is_ok(), "Leading backslash should resolve inside workspace");
-    let res3 = validate_path(base, "///Cargo.toml");
-    assert!(res3.is_ok(), "Multiple leading slashes should resolve inside workspace");
-}
-
-#[test]
-fn test_validate_path_cross_platform_slashes() {
-    let base = Path::new(".");
-    let res1 = validate_path(base, "src\\main.rs");
-    assert!(res1.is_ok(), "Windows slash should resolve on all platforms");
-
-    let res2 = validate_path(base, "/src/main.rs");
-    assert!(res2.is_ok(), "Leading slash with forward slashes should resolve");
-
-    let res3 = validate_path(base, "\\src\\main.rs");
-    assert!(res3.is_ok(), "Leading backslash with Windows slashes should resolve");
-}
-
-#[test]
-fn test_validate_path_absolute_within_workspace() {
-    let base = Path::new(".");
-    let abs_cargo = base.canonicalize().unwrap().join("Cargo.toml");
-    let res = validate_path(base, abs_cargo.to_str().unwrap());
-    assert!(res.is_ok(), "Absolute path inside workspace should be accepted");
-
-    // Non-canonical absolute path (lacking \\?\ on Windows)
-    let cwd_cargo = std::env::current_dir().unwrap().join("Cargo.toml");
-    let res2 = validate_path(base, cwd_cargo.to_str().unwrap());
-    assert!(res2.is_ok(), "Standard absolute path should match when base is relative dot");
-}
-
-#[test]
-fn test_validate_path_blocks_outside_and_traversal() {
-    let base = Path::new(".");
-    assert!(validate_path(base, "../../etc/passwd").is_err());
-    assert!(validate_path(base, "..\\..\\etc\\passwd").is_err());
-
-    #[cfg(windows)]
-    {
-        assert!(validate_path(base, "C:\\Windows\\System32\\cmd.exe").is_err());
+    for ok_path in ["/Cargo.toml", "\\Cargo.toml", "///Cargo.toml", "src\\main.rs", "/src/main.rs", "\\src\\main.rs", "Cargo.toml"] {
+        assert!(validate_path(base, ok_path).is_ok(), "expected ok: {ok_path}");
     }
+    let abs_cargo = base.canonicalize().unwrap().join("Cargo.toml");
+    let cwd_cargo = std::env::current_dir().unwrap().join("Cargo.toml");
+    assert!(validate_path(base, abs_cargo.to_str().unwrap()).is_ok());
+    assert!(validate_path(base, cwd_cargo.to_str().unwrap()).is_ok());
+
+    for bad_path in ["../../etc/passwd", "..\\..\\etc\\passwd", "../../../etc/passwd"] {
+        assert!(validate_path(base, bad_path).is_err(), "expected err: {bad_path}");
+    }
+    #[cfg(windows)]
+    assert!(validate_path(base, "C:\\Windows\\System32\\cmd.exe").is_err());
     #[cfg(not(windows))]
     {
         assert!(validate_path(base, "/etc/passwd").is_err());
         assert!(validate_path(base, "/tmp/definitely_nonexistent_outside_ag/secret.rs").is_err());
     }
+
+    let mut state = ServerState::new();
+    state.plan_approved = true;
+    state.set_stage("Build").unwrap();
+    let gate_text = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "authorize_edit", "project_path": ".", "relative_path": "../../../evil.rs", "justification": "test traversal" }),
+        &mut state,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(gate_text.contains("PATH_TRAVERSAL_PROHIBITED"));
 }
 
 #[test]
@@ -83,31 +62,6 @@ fn test_record_modified_file_leading_slashes() {
     state.record_modified_file("\\src\\repo.rs");
     assert_eq!(state.modified_files, vec!["src/service.rs", "src/repo.rs"]);
     assert_eq!(state.dirty_files, vec!["src/service.rs", "src/repo.rs"]);
-}
-
-#[test]
-fn test_validate_path_traversal() {
-    let base = Path::new(".");
-    assert!(validate_path(base, "../../../etc/passwd").is_err());
-    assert!(validate_path(base, "Cargo.toml").is_ok());
-
-    let mut state = ServerState::new();
-    state.plan_approved = true;
-    state.set_stage("Build").unwrap();
-
-    let gate_res = handle_tool_call(
-        "workflow_gate",
-        json!({
-            "action": "authorize_edit",
-            "project_path": ".",
-            "relative_path": "../../../evil.rs",
-            "justification": "test traversal"
-        }),
-        &mut state,
-    );
-    assert!(gate_res.is_ok());
-    let gate_text = gate_res.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(gate_text.contains("PATH_TRAVERSAL_PROHIBITED"));
 }
 
 #[test]

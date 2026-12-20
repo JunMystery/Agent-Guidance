@@ -1,5 +1,5 @@
 import { el, emptyState, escapeHtml } from '../dom.js';
-import { fmtTokens, savingsBadge, fmtDurationMs, timeAgo } from '../format.js';
+import { fmtTokens, savingsBadge, timeAgo } from '../format.js';
 import { makeSortable, filterRows, bindFilter } from '../interactions.js';
 import { paginate, renderPagination, resetPage } from '../pagination.js';
 import { store } from '../state.js';
@@ -29,7 +29,6 @@ function drawRecentCalls() {
     paged.pagedRows.forEach(r => {
       const saved = r.savings;
       const { pct, badgeClass } = savingsBadge(saved, r.tokens_original);
-      const duration = fmtDurationMs(r.duration_ms);
       const statusClass = r.error_message ? 'badge red' : 'badge green';
       const statusText = r.error_message ? t('status.error') : t('status.ok');
       const statusTitle = r.error_message ? ' title="' + escapeHtml(r.error_message) + '"' : '';

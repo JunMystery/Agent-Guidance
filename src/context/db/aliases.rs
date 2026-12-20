@@ -2,8 +2,7 @@ use anyhow::Result;
 use rusqlite::params;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::CodeGraphDb;
-use super::{sanitize_fts5_or_query, sanitize_fts5_query};
+use super::{escape_like_literal, sanitize_fts5_or_query, sanitize_fts5_query, CodeGraphDb};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AliasResult {
@@ -25,7 +24,7 @@ impl CodeGraphDb {
             return Ok(Vec::new());
         }
 
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT s.file_path, s.name, s.start_line
              FROM symbols s
              JOIN symbols_fts f ON s.rowid = f.rowid
@@ -75,12 +74,12 @@ impl CodeGraphDb {
             return Ok(Vec::new());
         }
 
-        let pattern = format!("%{}%", trimmed);
-        let mut stmt = self.conn.prepare(
+        let pattern = format!("%{}%", escape_like_literal(trimmed));
+        let mut stmt = self.conn.prepare_cached(
             "SELECT resolved_path, resolved_symbol, resolved_line, confidence, hit_count
              FROM aliases
              WHERE alias_term = ? COLLATE NOCASE
-                OR (length(?) >= 3 AND alias_term LIKE ?)
+                OR (length(?) >= 3 AND alias_term LIKE ? ESCAPE '\\')
                 OR (instr(alias_term, ' ') > 0 AND length(alias_term) >= 5 AND ? LIKE ('%' || alias_term || '%'))
              ORDER BY confidence DESC, hit_count DESC, last_used_at DESC
              LIMIT ?",

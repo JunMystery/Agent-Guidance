@@ -104,7 +104,7 @@ pub(crate) fn check_mcp_registration_details(config_path: &Path, key: &str) -> (
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn check_mcp_registration(config_path: &Path, key: &str) -> bool {
     check_mcp_registration_details(config_path, key).0
 }

@@ -71,29 +71,7 @@
 
 
 
-    <div class="modal-overlay" id="dir-modal">
-    <div class="modal-content terminal-window">
-      <div class="terminal-header">
-        <div class="terminal-dots">
-          <div class="terminal-dot dot-red"></div>
-          <div class="terminal-dot dot-yellow"></div>
-          <div class="terminal-dot dot-green"></div>
-        </div>
-        <div class="terminal-title" data-i18n="dialog.dir_browser">Directory Browser</div>
-      </div>
-      <div class="terminal-body-raw">
-        <div id="dir-current">/</div>
-        <div id="dir-list"></div>
-        <div class="modal-actions">
-          <button onclick="closeDirBrowser()" class="btn-secondary" data-i18n="dialog.cancel">Cancel</button>
-          <div style="flex:1"></div>
-          <button onclick="selectDirPath()" class="btn-accent" data-i18n="dialog.select_folder">Select folder</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="modal-overlay" id="dialog-modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+    <div class="modal-overlay" id="dialog-modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
     <div class="modal-content terminal-window dialog-window">
       <div class="terminal-header">
         <div class="terminal-dots">
@@ -125,7 +103,7 @@
         <span class="hud-scope-title" data-i18n="kpi.active_scope">ACTIVE SCOPE:</span>
       </div>
       <div class="hud-project-select-wrap">
-        <div class="combobox-wrap" id="header-combobox-wrap">
+        <div class="combobox-wrap">
           <input type="text" id="header-project-search" class="combobox-input font-mono" placeholder="Search or select project…" autocomplete="off" aria-label="Search and select project" data-i18n-placeholder="combobox.search_placeholder">
           <button type="button" id="header-combobox-arrow" class="combobox-arrow" title="Toggle project dropdown">▾</button>
           <div id="header-combobox-dropdown" class="combobox-dropdown hidden">
@@ -213,7 +191,7 @@
               </div>
               <div class="hud-kpi-val text-amber" id="out-embed-queries">--</div>
               <div class="hud-card-footer">
-                <span class="hud-submetric"><span data-i18n="kpi.engine">Engine:</span> <strong id="out-engine" class="text-amber">candle-bert</strong></span>
+                <span class="hud-submetric"><span data-i18n="kpi.engine">Engine:</span> <strong id="out-engine" class="text-amber">--</strong></span>
                 <span class="hud-submetric"><span data-i18n="kpi.queries">Queries:</span> <strong id="out-embed-metrics-queries">0</strong></span>
                 <span id="out-skills-loaded" class="hidden" style="display:none"></span>
               </div>
@@ -249,7 +227,7 @@
                     <span class="hud-node-label" data-i18n="deck.embed_model">EMBEDDING MODEL</span>
                     <span id="sys-model" class="hud-node-status status-ok">loaded</span>
                   </div>
-                  <div class="hud-node-value font-mono" id="sys-embed-backend">Candle-BERT</div>
+                  <div class="hud-node-value font-mono" id="sys-embed-backend">--</div>
                   <div class="hud-node-sub">Model: <span id="sys-embed-model">loaded</span> • Last: <span id="out-last-embed">--</span></div>
                 </div>
 
@@ -278,7 +256,7 @@
                 <h4 data-i18n="deck.engine_control">ENGINE CONTROL</h4>
               </div>
               <div class="hud-side-body">
-                <p class="hud-side-desc" data-i18n="deck.engine_desc">Hot-refresh candle-bert neural vector embeddings cache and reload active inference checkpoints.</p>
+                <p class="hud-side-desc" data-i18n="deck.engine_desc">Hot-refresh neural vector embeddings cache and reload active inference checkpoints.</p>
                 <button id="btn-embed-refresh" class="hud-btn-refresh">
                   <span class="hud-refresh-icon" aria-hidden="true">&#8635;</span>
                   <span id="btn-embed-refresh-text" data-i18n="deck.refresh_model">Refresh Model Status</span>
@@ -499,7 +477,6 @@
           <div class="chart-card-title" id="chart-card-subtitle" data-i18n="actions.chart_subtitle">Tool Call Volume &amp; Execution Latency (ms) · Last 24h</div>
           <div id="hourly-chart" class="hourly-chart"></div>
         </div>
-        <div class="cards" style="margin-top:20px" id="token-summary-cards"></div>
       </div>
     </div>
   </section>
@@ -524,7 +501,7 @@
         <div style="margin-bottom:20px">
           <h3 style="margin:0 0 8px 0;font-size:16px">Remote ML Worker Connection</h3>
           <p style="margin:0 0 16px 0;color:var(--text-secondary);font-size:13px">
-            Configure the central server hosting BERT embedding models and the vector skills database. The local client delegates ML queries over HTTP while running AST parsing locally.
+            Configure the central server hosting Int8 ONNX embedding models (Snowflake Arctic-embed-s primary, Candle BERT fallback) and the vector skills database. The local client delegates ML queries over HTTP while running AST parsing locally.
           </p>
         </div>
 

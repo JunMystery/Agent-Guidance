@@ -57,9 +57,7 @@ pub(crate) fn handle_read(params: Option<Value>, state: &ServerState) -> Result<
             match uri {
                 "agent-guidance://system/edit-allowed"
                 | "agent-guidance-mcp://system/edit-allowed" => {
-                    let edit_allowed = state.workflow_stage == "Build"
-                        && state.plan_approved
-                        && state.edit_authorized;
+                    let edit_allowed = state.is_edit_allowed();
                     let payload = json!({
                         "edit_allowed": edit_allowed,
                         "stage": state.workflow_stage,
@@ -147,9 +145,9 @@ pub(crate) fn handle_read(params: Option<Value>, state: &ServerState) -> Result<
                     if let Some(skill_name) = uri.strip_prefix("standards://skill/")
                         && !skill_name.is_empty()
                         && !skill_name.contains("..")
+                        && !skill_name.contains('/')
                         && !skill_name.contains('\\')
                         && !skill_name.contains('\0')
-                        && !skill_name.starts_with('/')
                         && let Some(content) = crate::catalog::store::get_embedded_skill(skill_name)
                     {
                         return Ok(json!({
@@ -172,7 +170,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_resources_read_rejects_skill_path_traversal() {
+    fn test_resources_templates_and_traversal_rejection() {
+        let val = handle_templates_list();
+        let templates = val["resourceTemplates"].as_array().expect("resourceTemplates array");
+        assert!(
+            templates.iter().any(|t| t["uriTemplate"] == "standards://skill/{name}"),
+            "Expected standards://skill/{{name}} template"
+        );
+
         let state = ServerState::new();
         for uri in [
             "standards://skill/../../Cargo.toml",
@@ -184,15 +189,5 @@ mod tests {
             let err = handle_read(Some(json!({ "uri": uri })), &state).unwrap_err();
             assert_eq!(err.0, -32602, "Expected -32602 for {}", uri);
         }
-    }
-
-    #[test]
-    fn test_resources_templates_list_exposes_skill_template() {
-        let val = handle_templates_list();
-        let templates = val["resourceTemplates"].as_array().expect("resourceTemplates array");
-        assert!(
-            templates.iter().any(|t| t["uriTemplate"] == "standards://skill/{name}"),
-            "Expected standards://skill/{{name}} template"
-        );
     }
 }

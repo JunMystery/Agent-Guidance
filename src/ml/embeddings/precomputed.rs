@@ -246,7 +246,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_staged_override_does_not_reuse_stale_embedded_vector() {
+    fn test_precomputed_override_rejected_and_frontmatter_alignment() {
         let modified = SkillItem {
             name: "rust-patterns".to_string(),
             relative_path: "rust-patterns/SKILL.md".to_string(),
@@ -254,10 +254,7 @@ mod tests {
             content: "# Custom modified skill".to_string(),
         };
         assert!(load_precomputed_cache(&[modified]).is_none());
-    }
 
-    #[test]
-    fn test_load_precomputed_cache_matches_frontmatter_name_when_fingerprint_differs() {
         let skills: Vec<SkillItem> = crate::catalog::store::list_embedded_skills()
             .iter()
             .filter_map(|path| {
@@ -269,7 +266,6 @@ mod tests {
                 })
             })
             .collect();
-
         let vectors = load_precomputed_cache(&skills)
             .expect("Embedded catalog with different line endings/fingerprint must align by frontmatter or directory name");
         assert_eq!(vectors.len(), skills.len());

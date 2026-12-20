@@ -2,6 +2,7 @@ pub mod ast;
 pub mod cache;
 pub mod co_change;
 pub mod db;
+#[cfg(test)]
 pub mod distributed;
 pub mod exclusion;
 pub mod federation;

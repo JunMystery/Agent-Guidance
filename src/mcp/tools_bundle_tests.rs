@@ -57,216 +57,89 @@ fn create_mock_project() -> (TestProjectGuard, CodeGraphDb) {
 }
 
 #[test]
-fn test_subgraph_bundle_target_not_found() {
-    let (guard, _db) = create_mock_project();
-    let res = build_subgraph_bundle(&guard.dir, "non_existent_symbol", None, 250).unwrap();
-    assert!(res.is_none());
-
+fn test_subgraph_bundle_queries_budget_slashes_and_exact_path() {
+    let (guard, db) = create_mock_project();
     let mut state = ServerState::new();
-    let mcp_res = handle_subgraph_bundle(&json!({}), &guard.dir, "non_existent_symbol", &mut state);
-    assert!(mcp_res.contains("No symbol named `non_existent_symbol` found"));
-}
 
-#[test]
-fn test_subgraph_bundle_full_flow() {
-    let (guard, _db) = create_mock_project();
+    // Target not found + malformed '#' query
+    assert!(build_subgraph_bundle(&guard.dir, "non_existent_symbol", None, 250).unwrap().is_none());
+    assert!(build_subgraph_bundle(&guard.dir, "#", None, 250).unwrap().is_none());
+    let mcp_nf = handle_subgraph_bundle(&json!({}), &guard.dir, "non_existent_symbol", &mut state);
+    assert!(mcp_nf.contains("No symbol named `non_existent_symbol` found"));
+
+    // Full flow + symbol alias + string loc_budget coercion
     let bundle = build_subgraph_bundle(&guard.dir, "process_data", None, 250).unwrap().expect("bundle should exist");
-
-    assert_eq!(bundle.target.name, "process_data");
-    assert_eq!(bundle.target.file_path, "src/service.rs");
+    assert_eq!((bundle.target.name.as_str(), bundle.target.file_path.as_str()), ("process_data", "src/service.rs"));
     assert!(bundle.target_snippet.is_some());
-
-    assert_eq!(bundle.callers.len(), 1);
-    assert_eq!(bundle.callers[0].symbol_name, "handle_req");
-    assert_eq!(bundle.callers[0].call_line, 4);
-    assert!(bundle.callers[0].snippet.is_some());
-
-    assert_eq!(bundle.callees.len(), 1);
+    assert_eq!((bundle.callers.len(), bundle.callees.len(), bundle.total_callers_count, bundle.total_callees_count), (1, 1, 1, 1));
+    assert_eq!((bundle.callers[0].symbol_name.as_str(), bundle.callers[0].call_line), ("handle_req", 4));
     assert_eq!(bundle.callees[0].symbol_name, "save_record");
-    assert!(bundle.callees[0].snippet.is_some());
-
-    assert_eq!(bundle.total_callers_count, 1);
-    assert_eq!(bundle.total_callees_count, 1);
+    assert!(bundle.callers[0].snippet.is_some() && bundle.callees[0].snippet.is_some());
     assert!(bundle.total_loc <= 250);
 
-    let mut state = ServerState::new();
-    let mcp_res = handle_subgraph_bundle(&json!({"loc_budget": 200}), &guard.dir, "process_data", &mut state);
-    assert!(mcp_res.contains("Multi-File Subgraph Bundle: `process_data`"));
-    assert!(mcp_res.contains("Target Implementation"));
-    assert!(mcp_res.contains("Immediate Callers"));
-    assert!(mcp_res.contains("handle_req"));
-    assert!(mcp_res.contains("Immediate Dependencies"));
-    assert!(mcp_res.contains("save_record"));
-}
+    let mcp_res = handle_subgraph_bundle(&json!({"loc_budget": 200, "symbol": "process_data"}), &guard.dir, "process_data", &mut state);
+    for needle in ["Multi-File Subgraph Bundle: `process_data`", "Target Implementation", "Immediate Callers", "handle_req", "Immediate Dependencies", "save_record"] {
+        assert!(mcp_res.contains(needle), "missing {needle:?} in {mcp_res}");
+    }
+    assert!(handle_subgraph_bundle(&json!({"loc_budget": "120"}), &guard.dir, "process_data", &mut state).contains("Packed LOC"));
 
-#[test]
-fn test_subgraph_bundle_respects_budget() {
-    let (guard, _db) = create_mock_project();
-    let bundle = build_subgraph_bundle(&guard.dir, "process_data", None, 50).unwrap().expect("bundle should exist");
-    assert!(bundle.total_loc <= 50);
-}
+    // Budget cap + leading slash
+    assert!(build_subgraph_bundle(&guard.dir, "process_data", None, 50).unwrap().unwrap().total_loc <= 50);
+    assert_eq!(build_subgraph_bundle(&guard.dir, "process_data", Some("/src/service.rs"), 250).unwrap().unwrap().target.name, "process_data");
 
-#[test]
-fn test_subgraph_bundle_path_scope_and_zero_lines() {
-    let (guard, db) = create_mock_project();
-
-    // Zero lines guard test (no panic)
+    // Zero/stale lines guard + ignores non-call edges & self-recursion
     let full_path = guard.dir.join("src/service.rs");
-    let snip = crate::context::graph_rag::bundle_snippet_extractor::extract_symbol_body(&full_path, "src/service.rs", 3, 9, 0);
-    assert!(snip.is_none());
-
-    // Stale line test (start_line past EOF returns None)
-    let stale_snip = crate::context::graph_rag::bundle_snippet_extractor::extract_symbol_body(&full_path, "src/service.rs", 999, 1005, 10);
-    assert!(stale_snip.is_none());
-
-    let stale_call = crate::context::graph_rag::bundle_snippet_extractor::extract_call_site(&full_path, "src/service.rs", 999, 3);
-    assert!(stale_call.is_none());
-
-    // Insert non-call edge (contains)
-    db.conn.execute(
-        "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight) VALUES ('fn_ctrl', 'fn_srv', 'contains', 1.0)",
-        [],
+    assert!(crate::context::graph_rag::bundle_snippet_extractor::extract_symbol_body(&full_path, "src/service.rs", 3, 9, 0).is_none());
+    assert!(crate::context::graph_rag::bundle_snippet_extractor::extract_symbol_body(&full_path, "src/service.rs", 999, 1005, 10).is_none());
+    assert!(crate::context::graph_rag::bundle_snippet_extractor::extract_call_site(&full_path, "src/service.rs", 999, 3).is_none());
+    db.conn.execute_batch(
+        "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight) VALUES ('fn_ctrl', 'fn_srv', 'contains', 1.0);
+         INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, call_line) VALUES ('fn_srv', 'fn_srv', 'calls', 1.0, 7);"
     ).unwrap();
+    let scoped = build_subgraph_bundle(&guard.dir, "src/service.rs#process_data", None, 250).unwrap().unwrap();
+    assert_eq!((scoped.callers.len(), scoped.total_callers_count), (1, 1));
+    assert!(scoped.callees.iter().all(|c| c.symbol_name != "process_data"));
+    assert!(scoped.callers.iter().all(|c| c.symbol_name != "process_data"));
 
-    // Verify contains edge is ignored in callers
-    let bundle = build_subgraph_bundle(&guard.dir, "src/service.rs#process_data", None, 250).unwrap().expect("bundle exists");
-    assert_eq!(bundle.callers.len(), 1);
-    assert_eq!(bundle.callers[0].symbol_name, "handle_req");
-    assert_eq!(bundle.total_callers_count, 1);
+    // Cross-platform slashes in DB
+    db.conn.execute_batch(
+        "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES ('src\\win_service.rs', 'hash_win', 100, 1, 1);
+         INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES ('fn_win', 'run_win_task', 'function', 'src\\win_service.rs', 1, 3, 'pub fn run_win_task()');"
+    ).unwrap();
+    fs::write(guard.dir.join("src").join("win_service.rs"), "pub fn run_win_task() {\n    println!(\"win\");\n}\n").unwrap();
+    assert_eq!(build_subgraph_bundle(&guard.dir, "run_win_task", Some("src/win_service.rs"), 250).unwrap().unwrap().target.name, "run_win_task");
+    assert_eq!(build_subgraph_bundle(&guard.dir, "run_win_task", Some("src\\win_service.rs"), 250).unwrap().unwrap().target.name, "run_win_task");
+
+    // Exact path priority over longer LIKE match
+    db.conn.execute_batch(
+        "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES ('src/domain/service.rs', 'hash_dom', 200, 1, 1);
+         INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES ('fn_dom', 'process_data', 'function', 'src/domain/service.rs', 1, 50, 'pub fn process_data()');"
+    ).unwrap();
+    let exact = build_subgraph_bundle(&guard.dir, "process_data", Some("src/service.rs"), 250).unwrap().unwrap();
+    assert_eq!(exact.target.file_path, "src/service.rs");
 }
 
 #[test]
-fn test_cross_platform_path_slashes() {
-    let (guard, db) = create_mock_project();
-
-    // Simulate Windows backslash stored in DB
-    db.conn.execute(
-        "INSERT INTO files (path, content_hash, size, modified_at, indexed_at)
-         VALUES ('src\\win_service.rs', 'hash_win', 100, 1, 1)",
-        [],
-    ).unwrap();
-    db.conn.execute(
-        "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature)
-         VALUES ('fn_win', 'run_win_task', 'function', 'src\\win_service.rs', 1, 3, 'pub fn run_win_task()')",
-        [],
-    ).unwrap();
-
-    let win_file = guard.dir.join("src").join("win_service.rs");
-    fs::write(&win_file, "pub fn run_win_task() {\n    println!(\"win\");\n}\n").unwrap();
-
-    // Query with POSIX slash should match Windows path in DB
-    let bundle_posix = build_subgraph_bundle(&guard.dir, "run_win_task", Some("src/win_service.rs"), 250)
-        .unwrap()
-        .expect("should match via POSIX slash");
-    assert_eq!(bundle_posix.target.name, "run_win_task");
-
-    // Query with Windows slash should also match
-    let bundle_win = build_subgraph_bundle(&guard.dir, "run_win_task", Some("src\\win_service.rs"), 250)
-        .unwrap()
-        .expect("should match via Windows slash");
-    assert_eq!(bundle_win.target.name, "run_win_task");
-}
-
-#[test]
-fn test_subgraph_bundle_excludes_self_recursion() {
-    let (guard, db) = create_mock_project();
-
-    // Insert recursive self-call
-    db.conn.execute(
-        "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, call_line)
-         VALUES ('fn_srv', 'fn_srv', 'calls', 1.0, 7)",
-        [],
-    ).unwrap();
-
-    let bundle = build_subgraph_bundle(&guard.dir, "process_data", None, 250).unwrap().expect("bundle exists");
-    // Neither callees nor callers should contain fn_srv (itself)
-    assert!(bundle.callees.iter().all(|c| c.symbol_name != "process_data"));
-    assert!(bundle.callers.iter().all(|c| c.symbol_name != "process_data"));
-}
-
-#[test]
-fn test_build_safe_path_blocks_traversal() {
+fn test_bundle_snippet_extractor_safety_and_formatting() {
     let base = std::path::Path::new("/workspace/project");
     let safe = crate::context::graph_rag::bundle_snippet_extractor::build_safe_path(base, "../../etc/passwd");
     assert!(!safe.to_string_lossy().contains(".."));
     assert!(safe.ends_with("etc/passwd") || safe.ends_with("etc\\passwd"));
-}
 
-#[test]
-fn test_omitted_line_format_no_line_number() {
     let (guard, _db) = create_mock_project();
     let full_path = guard.dir.join("src/service.rs");
-    // Max 3 lines out of 8 lines -> 5 lines omitted
     let snip = crate::context::graph_rag::bundle_snippet_extractor::extract_symbol_body(&full_path, "src/service.rs", 3, 10, 3).unwrap();
     let formatted = snip.format_with_line_numbers();
     assert!(formatted.contains("// ... ["));
-    // Ensure the omission banner does NOT have "L{no}: // ... ["
     for line in formatted.lines() {
         if line.contains("// ... [") {
             assert!(!line.starts_with("L"));
         }
     }
-}
 
-#[test]
-fn test_context_bundle_symbol_alias_argument() {
-    let (guard, _db) = create_mock_project();
-    let mut state = ServerState::new();
-    let res = handle_subgraph_bundle(&json!({"symbol": "process_data"}), &guard.dir, "process_data", &mut state);
-    assert!(res.contains("Multi-File Subgraph Bundle: `process_data`"));
-}
-
-#[test]
-fn test_line_truncation_on_long_lines() {
-    let (guard, _db) = create_mock_project();
-    let file = guard.dir.join("src").join("long_line.rs");
-    let long_line = format!("pub fn long_fn() {{ let x = \"{}\"; }}", "a".repeat(400));
-    fs::write(&file, &long_line).unwrap();
-
-    let snip = crate::context::graph_rag::bundle_snippet_extractor::extract_symbol_body(&file, "src/long_line.rs", 1, 1, 10).unwrap();
-    assert_eq!(snip.lines.len(), 1);
-    assert!(snip.lines[0].len() <= 300);
-    assert!(snip.lines[0].ends_with("..."));
-}
-
-#[test]
-fn test_leading_slash_and_empty_target_guard() {
-    let (guard, _db) = create_mock_project();
-
-    // Leading slash should match
-    let bundle = build_subgraph_bundle(&guard.dir, "process_data", Some("/src/service.rs"), 250)
-        .unwrap()
-        .expect("should match leading slash");
-    assert_eq!(bundle.target.name, "process_data");
-
-    // Malformed '#' query should return None cleanly
-    let empty_res = build_subgraph_bundle(&guard.dir, "#", None, 250).unwrap();
-    assert!(empty_res.is_none());
-
-    // String loc_budget coercion
-    let mut state = ServerState::new();
-    let res = handle_subgraph_bundle(&json!({"loc_budget": "120"}), &guard.dir, "process_data", &mut state);
-    assert!(res.contains("Packed LOC"));
-}
-
-#[test]
-fn test_exact_path_priority_over_longer_like_match() {
-    let (guard, db) = create_mock_project();
-
-    // Insert shorter symbol in exact path src/service.rs and longer symbol in domain/service.rs
-    db.conn.execute(
-        "INSERT INTO files (path, content_hash, size, modified_at, indexed_at)
-         VALUES ('src/domain/service.rs', 'hash_dom', 200, 1, 1)",
-        [],
-    ).unwrap();
-    db.conn.execute(
-        "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature)
-         VALUES ('fn_dom', 'process_data', 'function', 'src/domain/service.rs', 1, 50, 'pub fn process_data()')",
-        [],
-    ).unwrap();
-
-    let bundle = build_subgraph_bundle(&guard.dir, "process_data", Some("src/service.rs"), 250)
-        .unwrap()
-        .expect("should find symbol");
-    assert_eq!(bundle.target.file_path, "src/service.rs");
+    let long_file = guard.dir.join("src").join("long_line.rs");
+    fs::write(&long_file, format!("pub fn long_fn() {{ let x = \"{}\"; }}", "a".repeat(400))).unwrap();
+    let long_snip = crate::context::graph_rag::bundle_snippet_extractor::extract_symbol_body(&long_file, "src/long_line.rs", 1, 1, 10).unwrap();
+    assert_eq!(long_snip.lines.len(), 1);
+    assert!(long_snip.lines[0].len() <= 300 && long_snip.lines[0].ends_with("..."));
 }

@@ -50,71 +50,39 @@ fn setup_test_db() -> Connection {
 }
 
 #[test]
-fn test_query_hourly_savings_metrics_and_is_current() {
+fn test_stats_aggregates_hourly_phase_gov_and_timeframe_summary() {
     let conn = setup_test_db();
-    let now = 1773187200; // test epoch
+    let now = 1773187200;
     conn.execute(
         "INSERT INTO tool_calls (tool_name, operation, started_at, duration_ms, tokens_original, tokens_optimized, project_path)
          VALUES ('project_context', 'read', ?1, 120, 1000, 200, 'test_proj')",
         [now],
     ).unwrap();
-
-    let res = query_hourly_savings(&conn, now, false, "", "");
-    assert_eq!(res.len(), 24);
-
-    let last = &res[23];
-    assert_eq!(last["is_current"], true);
-    assert_eq!(last["calls"], 1);
-    assert_eq!(last["avg_duration_ms"], 120);
-    assert_eq!(last["tokens_optimized"], 200);
-    assert_eq!(last["optimized"], 200);
-    assert!(last["timestamp"].is_number());
-
-    let first = &res[0];
-    assert_eq!(first["is_current"], false);
-    assert_eq!(first["calls"], 0);
-}
-
-#[test]
-fn test_query_phase_and_gov_lifecycle_cadence() {
-    let conn = setup_test_db();
-    let now = 1773187200;
     conn.execute("INSERT INTO tool_calls (tool_name, operation, started_at, target) VALUES ('task_pipeline', 'plan', ?1, '')", [now]).unwrap();
     conn.execute("INSERT INTO tool_calls (tool_name, operation, started_at, target) VALUES ('task_pipeline', 'debug', ?1, '')", [now]).unwrap();
     conn.execute("INSERT INTO tool_calls (tool_name, operation, started_at, target) VALUES ('workflow_gate', 'authorize_edit', ?1, 'src/main.rs')", [now]).unwrap();
     conn.execute("INSERT INTO tool_calls (tool_name, operation, started_at, target) VALUES ('guidance', 'verify', ?1, '')", [now]).unwrap();
     conn.execute("INSERT INTO tool_calls (tool_name, operation, started_at, target) VALUES ('workflow_gate', 'advance', ?1, 'Review')", [now]).unwrap();
-
-    let (phases, gov) = query_phase_and_gov(&conn, now - 3600, false, "", "");
-    assert_eq!(phases["plan"], 1);
-    assert_eq!(phases["fix"], 1);
-    assert_eq!(phases["build"], 1);
-    assert_eq!(phases["test"], 1);
-    assert_eq!(phases["review"], 1);
-    assert_eq!(gov["edits_authorized"], 1);
-    assert_eq!(gov["verifications_passed"], 1);
-    assert_eq!(gov["stages_transitioned"], 1);
-}
-
-#[test]
-fn test_query_timeframe_summary_graph_precision() {
-    let conn = setup_test_db();
-    let now = 1773187200;
-    conn.execute(
-        "INSERT INTO tool_calls (tool_name, operation, started_at, duration_ms, tokens_original, tokens_optimized, project_path)
-         VALUES ('project_context', 'read', ?1, 100, 1000, 200, 'test_proj')",
-        [now],
-    ).unwrap();
-
     conn.execute(
         "INSERT INTO dashboard_daily_rollups (day, project_path, tool_name, operation, phase, calls, tokens_original, tokens_optimized, total_duration_ms)
          VALUES ('2026-03-01', 'test_proj', 'project_context', 'read', 'build', 2, 2000, 400, 200)",
         [],
     ).unwrap();
 
+    // Hourly savings
+    let res = crate::dashboard::stats_chart_query::query_adaptive_savings(&conn, now, "past_24h", false, "", "");
+    assert_eq!(res.len(), 24);
+    let last = &res[23];
+    assert_eq!((last["is_current"].as_bool(), last["calls"].as_i64(), last["avg_duration_ms"].as_i64(), last["tokens_optimized"].as_i64(), last["optimized"].as_i64()), (Some(true), Some(6), Some(120), Some(200), Some(200)));
+    assert!(last["timestamp"].is_number());
+    assert_eq!((res[0]["is_current"].as_bool(), res[0]["calls"].as_i64()), (Some(false), Some(0)));
+
+    // Phase and gov lifecycle cadence (day 2026-03-01 is before cutoff = now - 3600)
+    let (phases, gov) = query_phase_and_gov(&conn, now - 3600, false, "", "");
+    assert_eq!((phases["plan"].as_i64(), phases["fix"].as_i64(), phases["build"].as_i64(), phases["test"].as_i64(), phases["review"].as_i64()), (Some(1), Some(1), Some(1), Some(1), Some(1)));
+    assert_eq!((gov["edits_authorized"].as_i64(), gov["verifications_passed"].as_i64(), gov["stages_transitioned"].as_i64()), (Some(1), Some(1), Some(1)));
+
+    // Timeframe summary precision (6 raw + 2 rollup = 8 calls)
     let summary = query_timeframe_summary(&conn, 0, false, "", "");
-    assert_eq!(summary["tool_calls"], 3);
-    assert_eq!(summary["tokens_original"], 3000);
-    assert_eq!(summary["tokens_optimized"], 600);
-    assert_eq!(summary["token_savings"], 2400);
+    assert_eq!((summary["tool_calls"].as_i64(), summary["tokens_original"].as_i64(), summary["tokens_optimized"].as_i64(), summary["token_savings"].as_i64()), (Some(8), Some(3000), Some(600), Some(2400)));
 }

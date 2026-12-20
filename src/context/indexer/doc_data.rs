@@ -72,36 +72,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_classify_doc_and_data() {
-        assert_eq!(classify_doc_or_data("skills/foo/SKILL.md"), Some(FileDocCategory::Document));
-        assert_eq!(classify_doc_or_data("README.md"), Some(FileDocCategory::Document));
-        assert_eq!(classify_doc_or_data("Cargo.toml"), Some(FileDocCategory::Data));
-        assert_eq!(classify_doc_or_data("package.json"), Some(FileDocCategory::Data));
-        assert_eq!(classify_doc_or_data("dashboard.css"), Some(FileDocCategory::Data));
-        assert_eq!(classify_doc_or_data(".env"), Some(FileDocCategory::Data));
-        assert_eq!(classify_doc_or_data("config/.env"), Some(FileDocCategory::Data));
-        assert_eq!(classify_doc_or_data("md"), None);
-        assert_eq!(classify_doc_or_data("lock"), None);
-        assert_eq!(classify_doc_or_data("dir.txt/Makefile"), None);
-        assert_eq!(classify_doc_or_data("src/main.rs"), None);
-        assert_eq!(classify_doc_or_data("scripts/instinct-cli.py"), None);
-    }
+    fn test_classify_and_single_symbol_extraction_for_doc_and_data() {
+        for (p, expected) in [
+            ("skills/foo/SKILL.md", Some(FileDocCategory::Document)),
+            ("README.md", Some(FileDocCategory::Document)),
+            ("Cargo.toml", Some(FileDocCategory::Data)),
+            ("package.json", Some(FileDocCategory::Data)),
+            ("dashboard.css", Some(FileDocCategory::Data)),
+            (".env", Some(FileDocCategory::Data)),
+            ("config/.env", Some(FileDocCategory::Data)),
+            ("md", None),
+            ("lock", None),
+            ("dir.txt/Makefile", None),
+            ("src/main.rs", None),
+            ("scripts/instinct-cli.py", None),
+        ] {
+            assert_eq!(classify_doc_or_data(p), expected, "path={p}");
+        }
 
-    #[test]
-    fn test_markdown_and_data_emits_single_symbol_no_functions() {
         let md_content = "# Title\n```python\ndef dummy_func():\n    pass\n```\nclass DummyClass:\n    pass\n";
         let symbols = crate::context::indexer::parsers::extract_symbols_from_content("skills/sample/SKILL.md", md_content);
         assert_eq!(symbols.len(), 1);
-        assert_eq!(symbols[0].kind, "document");
-        assert_eq!(symbols[0].name, "SKILL.md");
+        assert_eq!((symbols[0].kind.as_str(), symbols[0].name.as_str()), ("document", "SKILL.md"));
+        assert!(crate::context::indexer::edge_parser::extract_edges_from_content("skills/sample/SKILL.md", md_content, &symbols).is_empty());
 
-        let edges = crate::context::indexer::edge_parser::extract_edges_from_content("skills/sample/SKILL.md", md_content, &symbols);
-        assert!(edges.is_empty());
-
-        let json_content = "{\n  \"name\": \"agent-guidance\",\n  \"version\": \"1.5.9\"\n}";
-        let data_symbols = crate::context::indexer::parsers::extract_symbols_from_content("package.json", json_content);
+        let data_symbols = crate::context::indexer::parsers::extract_symbols_from_content("package.json", "{\n  \"name\": \"agent-guidance\",\n  \"version\": \"1.5.9\"\n}");
         assert_eq!(data_symbols.len(), 1);
-        assert_eq!(data_symbols[0].kind, "data");
-        assert_eq!(data_symbols[0].name, "package.json");
+        assert_eq!((data_symbols[0].kind.as_str(), data_symbols[0].name.as_str()), ("data", "package.json"));
     }
 }

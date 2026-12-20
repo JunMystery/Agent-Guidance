@@ -138,23 +138,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn test_detect_explicit_flag() {
-        assert!(is_minor_task("complex feature", &json!({"is_minor": true})));
-        assert!(is_minor_task("complex feature", &json!({"fast_path": true})));
-        assert!(is_minor_task("complex feature", &json!({"minor": true})));
-    }
-
-    #[test]
-    fn test_detect_positive_keywords() {
-        assert!(is_minor_task("Fix typo in README.md", &json!({})));
-        assert!(is_minor_task("Update docs for clustered read", &json!({})));
-        assert!(is_minor_task("sửa lỗi chính tả trong file config", &json!({})));
-        assert!(is_minor_task("rename variable foo to bar", &json!({})));
-    }
-
-    #[test]
-    fn test_rejects_negative_keywords() {
-        assert!(!is_minor_task("Fix typo and refactor database schema", &json!({})));
-        assert!(!is_minor_task("Update docs and rewrite architecture", &json!({})));
+    fn test_is_minor_task_cases() {
+        for (task, args, expected) in [
+            ("complex feature", json!({"is_minor": true}), true),
+            ("complex feature", json!({"fast_path": true}), true),
+            ("complex feature", json!({"minor": true}), true),
+            ("Fix typo in README.md", json!({}), true),
+            ("Update docs for clustered read", json!({}), true),
+            ("sửa lỗi chính tả trong file config", json!({}), true),
+            ("rename variable foo to bar", json!({}), true),
+            ("Fix typo and refactor database schema", json!({}), false),
+            ("Update docs and rewrite architecture", json!({}), false),
+        ] {
+            assert_eq!(is_minor_task(task, &args), expected, "task={task:?} args={args}");
+        }
     }
 }

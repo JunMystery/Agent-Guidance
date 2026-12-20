@@ -245,33 +245,29 @@ mod tests {
     }
 
     #[test]
-    fn test_debounce_guard() {
+    fn test_debounce_distinct_projects_and_cold_start_non_blocking() {
         let p = make_isolated_test_dir("debounce");
-        let res1 = ensure_fresh_graph(&p, 100);
-        assert!(res1.is_ok());
+        assert!(ensure_fresh_graph(&p, 100).is_ok());
         wait_indexing_idle(&p);
-        // Immediate second call after first completes must be skipped by debounce
-        let res2 = ensure_fresh_graph(&p, 100);
-        assert!(res2.is_ok());
-        assert!(res2.unwrap().is_none());
-
+        assert!(ensure_fresh_graph(&p, 100).unwrap().is_none(), "Immediate second call must debounce");
         wait_indexing_idle(&p);
         let _ = std::fs::remove_dir_all(&p);
-    }
 
-    #[test]
-    fn test_distinct_projects_do_not_block_each_other() {
         let p1 = make_isolated_test_dir("distinct_a");
         let p2 = make_isolated_test_dir("distinct_b");
-        let res1 = ensure_fresh_graph(&p1, 100);
-        assert!(res1.is_ok());
-        let res2 = ensure_fresh_graph(&p2, 100);
-        assert!(res2.is_ok());
-
+        assert!(ensure_fresh_graph(&p1, 100).is_ok() && ensure_fresh_graph(&p2, 100).is_ok());
         wait_indexing_idle(&p1);
         wait_indexing_idle(&p2);
         let _ = std::fs::remove_dir_all(&p1);
         let _ = std::fs::remove_dir_all(&p2);
+
+        let cold = make_isolated_test_dir("cold_start");
+        let _ = std::fs::create_dir_all(cold.join("src"));
+        std::fs::write(cold.join("src").join("main.rs"), "fn main() {}").unwrap();
+        assert!(is_cold_start(&cold));
+        assert!(ensure_fresh_graph(&cold, 0).unwrap().is_none());
+        wait_indexing_idle(&cold);
+        let _ = std::fs::remove_dir_all(&cold);
     }
 
     #[test]
@@ -301,21 +297,5 @@ mod tests {
         assert!(!is_indexing(&p));
 
         let _ = std::fs::remove_dir_all(&p);
-    }
-
-    #[test]
-    fn test_cold_start_non_blocking() {
-        let temp_dir = std::env::temp_dir().join(format!("ag_cold_start_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let _ = std::fs::create_dir_all(temp_dir.join("src"));
-        std::fs::write(temp_dir.join("src").join("main.rs"), "fn main() {}").unwrap();
-
-        assert!(is_cold_start(&temp_dir));
-        let res = ensure_fresh_graph(&temp_dir, 0);
-        assert!(res.is_ok());
-        assert!(res.unwrap().is_none());
-
-        wait_indexing_idle(&temp_dir);
-        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

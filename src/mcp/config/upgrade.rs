@@ -88,24 +88,161 @@ pub fn get_target_bin_path() -> Result<PathBuf> {
     Ok(target)
 }
 
-fn stop_other_agent_guidance_processes() {
+fn is_safe_archive_entry(entry: &str) -> bool {
+    let trimmed = entry.trim().replace('\\', "/");
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return false;
+    }
+    // Reject absolute POSIX paths, UNC paths, and Windows drive-letter prefixes (e.g. C:/...).
+    if trimmed.starts_with('/') {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    for comp in trimmed.split('/') {
+        if comp == ".." {
+            return false;
+        }
+    }
+    true
+}
+
+fn validate_zip_entries_ps(archive_path: &Path) -> Result<()> {
+    let escaped = escape_ps_single_quoted(&archive_path.to_string_lossy().replace('\\', "/"));
+    let script = format!(
+        "Add-Type -AssemblyName System.IO.Compression.FileSystem; \
+         $z = [System.IO.Compression.ZipFile]::OpenRead('{escaped}'); \
+         try {{ $z.Entries | ForEach-Object {{ $_.FullName }} }} finally {{ $z.Dispose() }}"
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()?;
+    if !out.status.success() {
+        anyhow::bail!("Failed to inspect zip archive entries");
+    }
+    let listing = String::from_utf8_lossy(&out.stdout);
+    for line in listing.lines() {
+        if !line.trim().is_empty() && !is_safe_archive_entry(line) {
+            anyhow::bail!("Unsafe zip archive entry rejected (zip-slip guard): {}", line.trim());
+        }
+    }
+    Ok(())
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn validate_tar_entries(archive_path: &Path) -> Result<()> {
+    let out = std::process::Command::new("tar")
+        .args(["-tzf", &archive_path.to_string_lossy()])
+        .output()?;
+    if !out.status.success() {
+        anyhow::bail!("Failed to inspect tar archive entries");
+    }
+    let listing = String::from_utf8_lossy(&out.stdout);
+    for line in listing.lines() {
+        if !line.trim().is_empty() && !is_safe_archive_entry(line) {
+            anyhow::bail!("Unsafe tar archive entry rejected (path traversal guard): {}", line.trim());
+        }
+    }
+    Ok(())
+}
+
+fn normalize_exe_path(path: &Path) -> PathBuf {
+    let p = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(windows)]
+    {
+        let s = p.to_string_lossy();
+        let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
+        PathBuf::from(stripped.to_ascii_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        p
+    }
+}
+
+fn should_stop_process(
+    proc_pid: u32,
+    my_pid: u32,
+    proc_name: &str,
+    proc_exe: Option<&Path>,
+    allowed_exes: &[PathBuf],
+) -> bool {
+    if proc_pid == my_pid || !is_agent_guidance_process_name(proc_name) {
+        return false;
+    }
+    let Some(exe) = proc_exe else {
+        return false;
+    };
+    let norm = normalize_exe_path(exe);
+    allowed_exes.iter().any(|allowed| allowed == &norm)
+}
+
+fn stop_other_agent_guidance_processes(target_bin: &Path) {
     let my_pid = std::process::id();
+    let mut allowed_exes = vec![normalize_exe_path(target_bin)];
+    if let Ok(cur) = env::current_exe() {
+        let norm = normalize_exe_path(&cur);
+        if !allowed_exes.contains(&norm) {
+            allowed_exes.push(norm);
+        }
+    }
     let mut sys = sysinfo::System::new_all();
     sys.refresh_all();
     let mut killed_any = false;
     for (pid, proc_) in sys.processes() {
-        if pid.as_u32() != my_pid {
-            let name = proc_.name().to_string();
-            if is_agent_guidance_process_name(&name) {
-                let _ = proc_.kill();
-                killed_any = true;
-            }
+        let name = proc_.name().to_string();
+        if should_stop_process(pid.as_u32(), my_pid, &name, proc_.exe(), &allowed_exes) {
+            let _ = proc_.kill();
+            killed_any = true;
         }
     }
     if killed_any {
         println!("  Terminated running background agent-guidance instances.");
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
+}
+
+/// Replaces `target_bin` with `extracted_bin`, backing up an existing binary to `.old` and
+/// restoring `.old` if copying the new binary fails.
+fn install_binary_with_rollback(extracted_bin: &Path, target_bin: &Path) -> Result<()> {
+    let old_backup = target_bin.with_extension("old");
+    let backed_up = if target_bin.exists() {
+        if old_backup.exists() {
+            let _ = fs::remove_file(&old_backup);
+        }
+        fs::rename(target_bin, &old_backup).map_err(|e| {
+            anyhow::anyhow!(
+                "Failed to move existing binary '{}' to '{}': {}",
+                target_bin.display(),
+                old_backup.display(),
+                e
+            )
+        })?;
+        true
+    } else {
+        false
+    };
+
+    if let Err(copy_err) = fs::copy(extracted_bin, target_bin) {
+        if backed_up
+            && let Err(restore_err) = fs::rename(&old_backup, target_bin)
+        {
+            anyhow::bail!(
+                "Failed to copy new binary ({}) and failed to restore backup '{}' ({})",
+                copy_err,
+                old_backup.display(),
+                restore_err
+            );
+        }
+        anyhow::bail!(
+            "Failed to install new binary to '{}' (previous binary restored): {}",
+            target_bin.display(),
+            copy_err
+        );
+    }
+    Ok(())
 }
 
 pub fn run_upgrade() -> Result<()> {
@@ -167,6 +304,10 @@ pub fn run_upgrade() -> Result<()> {
 
     println!("  Download complete. Extracting binary...");
     let extracted_bin = if cfg!(windows) {
+        if let Err(e) = validate_zip_entries_ps(&archive_path) {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return Err(e);
+        }
         let escaped_archive = escape_ps_single_quoted(&archive_path.to_string_lossy().replace('\\', "/"));
         let escaped_dest = escape_ps_single_quoted(&tmp_dir.to_string_lossy().replace('\\', "/"));
         let ps_cmd = format!(
@@ -182,6 +323,10 @@ pub fn run_upgrade() -> Result<()> {
         }
         tmp_dir.join("agent-guidance.exe")
     } else {
+        if let Err(e) = validate_tar_entries(&archive_path) {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return Err(e);
+        }
         let status = std::process::Command::new("tar")
             .args(["-xzf", &archive_path.to_string_lossy(), "-C", &tmp_dir.to_string_lossy()])
             .status();
@@ -197,23 +342,14 @@ pub fn run_upgrade() -> Result<()> {
         anyhow::bail!("Extracted archive did not contain agent-guidance binary");
     }
 
-    stop_other_agent_guidance_processes();
-
     let target_bin = get_target_bin_path()?;
+    stop_other_agent_guidance_processes(&target_bin);
     if let Some(parent) = target_bin.parent() {
         fs::create_dir_all(parent)?;
     }
 
     println!("  Installing updated binary to {:?}", target_bin);
-
-    // On Windows, if replacing a locked binary, move the existing binary out of the way first
-    if target_bin.exists() {
-        let old_backup = target_bin.with_extension("old");
-        let _ = fs::remove_file(&old_backup);
-        let _ = fs::rename(&target_bin, &old_backup);
-    }
-
-    fs::copy(&extracted_bin, &target_bin)?;
+    install_binary_with_rollback(&extracted_bin, &target_bin)?;
 
     #[cfg(unix)]
     {
@@ -255,20 +391,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_process_name_exact_match() {
+    fn test_upgrade_validation_helpers() {
         assert!(is_agent_guidance_process_name("agent-guidance"));
         assert!(is_agent_guidance_process_name("Agent-Guidance.EXE"));
         assert!(!is_agent_guidance_process_name("agent-guidance-helper"));
         assert!(!is_agent_guidance_process_name("not-agent-guidance.exe"));
-    }
 
-    #[test]
-    fn test_escape_ps_single_quoted() {
         assert_eq!(escape_ps_single_quoted("C:/Users/O'Brien/file.zip"), "C:/Users/O''Brien/file.zip");
-    }
 
-    #[test]
-    fn test_parse_sha256_file() {
         let valid = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  agent-guidance-windows-x86_64.zip\n";
         assert_eq!(
             parse_sha256_file(valid).as_deref(),
@@ -276,5 +406,49 @@ mod tests {
         );
         assert!(parse_sha256_file("short  file.zip").is_none());
         assert!(parse_sha256_file("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz  f").is_none());
+
+        for safe in ["agent-guidance.exe", "bin/agent-guidance"] {
+            assert!(is_safe_archive_entry(safe), "expected safe: {safe}");
+        }
+        for bad in [
+            "../evil",
+            "sub/../../evil",
+            "/etc/passwd",
+            r"C:\Windows\evil.exe",
+            r"\\server\share\evil.exe",
+            "bad\0name",
+            "",
+        ] {
+            assert!(!is_safe_archive_entry(bad), "expected rejected: {bad:?}");
+        }
+
+        let target = PathBuf::from(r"C:\Users\me\AppData\Local\Programs\agent-guidance\bin\agent-guidance.exe");
+        let other = PathBuf::from(r"C:\OtherTool\agent-guidance.exe");
+        let allowed = vec![normalize_exe_path(&target)];
+        assert!(should_stop_process(42, 1, "agent-guidance.exe", Some(&target), &allowed));
+        assert!(!should_stop_process(1, 1, "agent-guidance.exe", Some(&target), &allowed));
+        assert!(!should_stop_process(42, 1, "agent-guidance.exe", Some(&other), &allowed));
+        assert!(!should_stop_process(42, 1, "agent-guidance.exe", None, &allowed));
+        assert!(!should_stop_process(42, 1, "other.exe", Some(&target), &allowed));
+    }
+
+    #[test]
+    fn test_install_binary_with_rollback_restores_old_on_copy_failure() {
+        let dir = env::temp_dir().join(format!("ag_upgrade_rollback_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("agent-guidance.exe");
+        let missing = dir.join("does-not-exist.exe");
+        fs::write(&target, b"original-binary").unwrap();
+
+        let err = install_binary_with_rollback(&missing, &target);
+        assert!(err.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"original-binary");
+
+        let replacement = dir.join("new.exe");
+        fs::write(&replacement, b"new-binary").unwrap();
+        install_binary_with_rollback(&replacement, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new-binary");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

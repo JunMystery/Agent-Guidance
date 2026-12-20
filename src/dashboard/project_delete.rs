@@ -9,7 +9,7 @@ use super::projects_path::normalize_project_path;
 use super::StatsCache;
 
 /// Removes a project from usage.db tracked projects and optionally deletes its code graph index.
-pub fn delete_tracked_project(db_path: &Path, project_path: &str, delete_index: bool) -> Result<bool> {
+fn delete_tracked_project(db_path: &Path, project_path: &str, delete_index: bool) -> Result<bool> {
     if !db_path.exists() {
         return Ok(false);
     }
@@ -135,51 +135,8 @@ mod tests {
     use rusqlite::Connection;
 
     #[test]
-    fn test_delete_tracked_project_removes_records() {
-        let temp_dir = std::env::temp_dir().join("ag_delete_proj_test");
-        let _ = std::fs::create_dir_all(&temp_dir);
-        let db_path = temp_dir.join("test_usage.db");
-        let _ = std::fs::remove_file(&db_path);
-
-        let conn = Connection::open(&db_path).unwrap();
-        conn.execute(
-            "CREATE TABLE tracked_projects (project_path TEXT PRIMARY KEY, project_name TEXT, first_seen INT, last_active INT, total_calls INT, total_tokens_saved INT)",
-            [],
-        ).unwrap();
-        conn.execute(
-            "CREATE TABLE tool_calls (id INTEGER PRIMARY KEY, tool_name TEXT, project_path TEXT)",
-            [],
-        ).unwrap();
-        conn.execute(
-            "CREATE TABLE project_skill_analytics (id INTEGER PRIMARY KEY, project_path TEXT, skill_id TEXT, used_at INT)",
-            [],
-        ).unwrap();
-
-        let proj = "e:/Github/test_project";
-        conn.execute(
-            "INSERT INTO tracked_projects VALUES (?1, 'test_project', 100, 100, 5, 200)",
-            params![proj],
-        ).unwrap();
-        conn.execute(
-            "INSERT INTO tool_calls VALUES (1, 'read', ?1)",
-            params![proj],
-        ).unwrap();
-
-        let res = delete_tracked_project(&db_path, proj, false).unwrap();
-        assert!(res);
-
-        let remaining: i64 = conn.query_row("SELECT COUNT(*) FROM tracked_projects", [], |r| r.get(0)).unwrap();
-        assert_eq!(remaining, 0);
-
-        let remaining_tc: i64 = conn.query_row("SELECT COUNT(*) FROM tool_calls", [], |r| r.get(0)).unwrap();
-        assert_eq!(remaining_tc, 0);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn test_delete_tracked_project_case_insensitive_and_rollups() {
-        let temp_dir = std::env::temp_dir().join("ag_delete_proj_nocase_test");
+    fn test_delete_tracked_project_records_case_insensitive_and_rollups() {
+        let temp_dir = crate::dashboard::test_support::unique_temp_dir("delete_proj_nocase");
         let _ = std::fs::create_dir_all(&temp_dir);
         let db_path = temp_dir.join("test_usage.db");
         let _ = std::fs::remove_file(&db_path);
@@ -193,13 +150,18 @@ mod tests {
              CREATE TABLE daily_skill_rollups (day TEXT, project_path TEXT, skill_id TEXT, calls INT);"
         ).unwrap();
 
+        conn.execute("INSERT INTO tracked_projects VALUES ('e:/Github/test_project', 'test_project', 100, 100, 5, 200)", []).unwrap();
+        conn.execute("INSERT INTO tool_calls VALUES (1, 'read', 'e:/Github/test_project')", []).unwrap();
         conn.execute("INSERT INTO tracked_projects VALUES ('e:\\Github\\MyApp\\', 'MyApp', 1, 2, 3, 4)", []).unwrap();
-        conn.execute("INSERT INTO tool_calls VALUES (1, 'read', 'E:/github/myapp/')", []).unwrap();
+        conn.execute("INSERT INTO tool_calls VALUES (2, 'read', 'E:/github/myapp/')", []).unwrap();
         conn.execute("INSERT INTO dashboard_daily_rollups VALUES ('2026-03-01', 'e:\\github\\myapp', 'read', 'read', 'build', 2)", []).unwrap();
         conn.execute("INSERT INTO daily_skill_rollups VALUES ('2026-03-01', 'E:\\Github\\MyApp\\', 'rust', 1)", []).unwrap();
 
-        let res = delete_tracked_project(&db_path, "E:/Github/MyApp", false).unwrap();
-        assert!(res);
+        assert!(delete_tracked_project(&db_path, "e:/Github/test_project", false).unwrap());
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM tracked_projects", [], |r| r.get(0)).unwrap(), 1);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM tool_calls", [], |r| r.get(0)).unwrap(), 1);
+
+        assert!(delete_tracked_project(&db_path, "E:/Github/MyApp", false).unwrap());
         assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM tracked_projects", [], |r| r.get(0)).unwrap(), 0);
         assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM tool_calls", [], |r| r.get(0)).unwrap(), 0);
         assert_eq!(conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM dashboard_daily_rollups", [], |r| r.get(0)).unwrap(), 0);

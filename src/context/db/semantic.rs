@@ -1,7 +1,7 @@
 use anyhow::Result;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use super::CodeGraphDb;
+use super::{escape_like_literal, CodeGraphDb};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SemanticEdge {
@@ -54,13 +54,14 @@ impl CodeGraphDb {
     }
 
     pub fn query_semantic_edges_for_symbol(&self, symbol: &str) -> Result<Vec<SemanticEdge>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT id, source_symbol, target_symbol, relation_type, description, confidence, created_by, created_at
              FROM semantic_edges
-             WHERE source_symbol = ?1 OR target_symbol = ?1 OR source_symbol LIKE ?2 OR target_symbol LIKE ?2
+             WHERE source_symbol = ?1 OR target_symbol = ?1
+                OR source_symbol LIKE ?2 ESCAPE '\\' OR target_symbol LIKE ?2 ESCAPE '\\'
              ORDER BY confidence DESC, created_at DESC LIMIT 50",
         )?;
-        let pattern = format!("%{}%", symbol);
+        let pattern = format!("%{}%", escape_like_literal(symbol));
         let rows = stmt.query_map(params![symbol, pattern], |row| {
             Ok(SemanticEdge {
                 id: row.get(0)?,
@@ -113,7 +114,7 @@ impl CodeGraphDb {
             return Ok(Vec::new());
         }
 
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT d.module_path, d.title, d.summary, d.tags, d.updated_at, d.updated_by
              FROM domain_summaries_fts f
              JOIN domain_summaries d ON f.rowid = d.rowid

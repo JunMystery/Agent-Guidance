@@ -22,6 +22,9 @@ pub(crate) fn handle(
         .get("target_stage")
         .or_else(|| arguments.get("stage"))
         .and_then(|s| s.as_str());
+    // Note on trust boundary: `user_confirmed` is caller-supplied by the MCP client/harness.
+    // The server guards against obvious negation/Q&A misuse in `user_message`, but authoritative
+    // enforcement of genuine user consent belongs to the client UI boundary.
     let user_confirmed = arguments
         .get("user_confirmed")
         .or_else(|| arguments.get("confirmed"))
@@ -76,19 +79,34 @@ pub(crate) fn handle(
                 .get("relative_path")
                 .and_then(|r| r.as_str())
                 .unwrap_or("");
+            let allow_cross = arguments
+                .get("allow_cross_workspace")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             if rel_path.is_empty() {
                 "# Workflow Gate: [invalidate]\n\nError: 'relative_path' is required for invalidate/sync_file action.".to_string()
             } else {
-                state.ast_cache.invalidate_file(rel_path);
-                match crate::context::indexer::invalidator::invalidate_and_sync_file(&proj_path, rel_path) {
-                    Ok(rep) => {
-                        state.ast_cache.invalidate_file(&rep.rel_path);
-                        format!(
-                            "# Workflow Gate: [invalidate]\n\n- File: `{}`\n- Reindexed: {}\n- Symbols: {}\n- Edges: {}\n- Duration: {}ms\n\nWrite-through AST sync complete.",
-                            rep.rel_path, rep.reindexed, rep.symbols_extracted, rep.edges_created, rep.duration_ms
-                        )
+                match super::helpers::validate_path_scoped_normalized(&proj_path, rel_path, allow_cross) {
+                    Err(err_msg) => format!(
+                        "# Workflow Gate: [invalidate]\n\nStatus: BLOCKED (PATH_TRAVERSAL_PROHIBITED)\n\nError: PATH_TRAVERSAL_PROHIBITED: {}",
+                        err_msg
+                    ),
+                    Ok((_, norm_rel)) if norm_rel.is_empty() => {
+                        "# Workflow Gate: [invalidate]\n\nError: 'relative_path' cannot resolve to workspace root.".to_string()
                     }
-                    Err(e) => format!("# Workflow Gate: [invalidate]\n\nError syncing file `{}`: {}", rel_path, e),
+                    Ok((_, norm_rel)) => {
+                        state.ast_cache.invalidate_file(&norm_rel);
+                        match crate::context::indexer::invalidator::invalidate_and_sync_file(&proj_path, &norm_rel) {
+                            Ok(rep) => {
+                                state.ast_cache.invalidate_file(&rep.rel_path);
+                                format!(
+                                    "# Workflow Gate: [invalidate]\n\n- File: `{}`\n- Reindexed: {}\n- Symbols: {}\n- Edges: {}\n- Duration: {}ms\n\nWrite-through AST sync complete.",
+                                    rep.rel_path, rep.reindexed, rep.symbols_extracted, rep.edges_created, rep.duration_ms
+                                )
+                            }
+                            Err(e) => format!("# Workflow Gate: [invalidate]\n\nError syncing file `{}`: {}", norm_rel, e),
+                        }
+                    }
                 }
             }
         }

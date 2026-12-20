@@ -4,9 +4,7 @@ export const coreEn = {
   'nav.skip_link': 'Skip to content',
   'nav.title': 'MCP Stats',
   'nav.dashboard': 'Dashboard',
-  'nav.top_skills': 'Top Skills',
   'nav.actions': 'Actions & Traces',
-  'nav.recent_calls': 'Recent Calls',
   'nav.graph': 'Architecture Graph',
   'nav.logs': 'Diagnostics',
   'nav.skills': 'Skill Registry',
@@ -35,7 +33,6 @@ export const coreEn = {
   'sidebar.language': 'Language:',
   'sidebar.prune_missing_title': 'Prune non-existent/deleted projects from registry',
   'sidebar.vacuum_db_title': 'Clean expired logs, enforce caps, and vacuum database',
-  'sidebar.status_missing': '[Missing]',
   'sidebar.missing': 'Missing',
   'sidebar.missing_msg': 'Missing on disk (Showing historical records)',
   'sidebar.all_tracked': 'All Tracked Projects',
@@ -57,13 +54,11 @@ export const coreEn = {
   'status.error': 'error',
   'status.failed': 'failed',
   'status.success': 'success',
-  'common.unknown': 'unknown',
   'common.loading': 'Loading...',
 
   // Dashboard Scope & KPIs
   'kpi.active_scope': 'ACTIVE SCOPE:',
   'kpi.filter_project_aria': 'Filter dashboard by project',
-  'kpi.token_savings': 'Token Savings',
   'kpi.orig': 'Orig:',
   'kpi.opt': 'Opt:',
   'kpi.tool_invocations': 'Tool Invocations',
@@ -72,14 +67,11 @@ export const coreEn = {
   'kpi.neural_embeddings': 'Neural Embeddings',
   'kpi.engine': 'Engine:',
   'kpi.queries': 'Queries:',
-  'kpi.skill_activations': 'Skill Activations',
   'kpi.targeting': 'Targeting:',
   'kpi.top_active': 'Top Active:',
   'kpi.per_call_tracking': 'per-call tracking',
   'kpi.context_shielded': 'Context Shielded',
   'kpi.graph_precision': 'Graph Precision',
-  'kpi.noise_filtered': '{pct} Noise Filtered',
-  'kpi.shielded_badge': '{pct} Shielded',
   'kpi.shielded_sub': 'Avoided: {avoided} • Baseline: {orig}',
   'kpi.precision_sub': 'Filtered: {filtered} • Target: {target} LOC',
 
@@ -90,15 +82,13 @@ export const coreEn = {
   'deck.storage_telemetry': 'STORAGE & TELEMETRY',
   'deck.workflow_guard': 'WORKFLOW GUARD',
   'deck.engine_control': 'ENGINE CONTROL',
-  'deck.engine_desc': 'Hot-refresh candle-bert neural vector embeddings cache and reload active inference checkpoints.',
+  'deck.engine_desc': 'Hot-refresh neural vector embeddings cache and reload active inference checkpoints.',
   'deck.refresh_model': 'Refresh Model Status',
   'deck.refreshing': 'Refreshing…',
 
   // Dialogs & Modals
   'dialog.cancel': 'Cancel',
   'dialog.confirm': 'Confirm',
-  'dialog.select_folder': 'Select folder',
-  'dialog.dir_browser': 'Directory Browser',
   'dialog.confirm_title': 'Confirmation',
   'dialog.confirm_default_msg': 'Are you sure?',
   'dialog.notify_title': 'Notification',
@@ -121,20 +111,9 @@ export const coreEn = {
   'combobox.search_placeholder': 'Search or select project…',
   'combobox.no_matches': 'No matching projects found',
 
-  // Directory Browser
-  'dir_browser.up_one_dir': '.. (Up one directory)',
-  'dir_browser.empty': 'No directories found or permission denied.',
-  'dir_browser.error': 'Error loading directory.',
-  'dir_browser.select_failed': 'Directory Selection Failed',
-  'dir_browser.failed_msg': 'Failed to select directory.',
-  'dir_browser.select_error': 'Directory Selection Error',
-  'dir_browser.error_msg': 'Error occurred while selecting directory.',
-
   // API & Polling
   'api.connect_failed': 'Failed to connect to stats: {error}',
   'api.retry_in': '(retry in {sec}s)',
-  'api.fetch_logs_failed': 'Failed to fetch logs: {error}',
-  'api.clear_logs_failed': 'Failed to clear logs: {error}',
   'poll.polling': '(polling {sec}s)',
 
   // Pagination
@@ -153,12 +132,6 @@ export const coreEn = {
   'time.m_ago': '{min}m ago',
   'time.h_ago': '{hr}h ago',
   'time.d_ago': '{day}d ago',
-
-  // Skill Editor
-  'skills.new_skill': 'New Skill',
-  'skills.edit_skill': 'Edit Skill',
-  'skills.save_skill': 'Save Skill',
-  'skills.revert_default': 'Revert to Default',
 
   // Tool Micro-Rules & Skill Selection Policy
   'rules.title': 'Tool Rules',

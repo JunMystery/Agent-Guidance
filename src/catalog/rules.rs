@@ -54,10 +54,16 @@ mod tests {
     use super::get_phase_rules;
 
     #[test]
-    fn test_phase_rules_enforce_tiered_testing_policy() {
+    fn test_phase_rules_testing_and_reusability_policies() {
+        let plan = get_phase_rules("plan");
+        assert!(plan.contains("Reusability-First"));
+        assert!(plan.contains("design tokens") || plan.contains("tokens"));
+
         let build = get_phase_rules("build");
         assert!(build.contains("focused tests for new logic"));
         assert!(build.contains("skip new tests for docs"));
+        assert!(build.contains("Reusability-First"));
+        assert!(build.contains("parameterized helpers"));
 
         let fix = get_phase_rules("fix");
         assert!(fix.contains("regression test"));
@@ -65,19 +71,7 @@ mod tests {
         let test = get_phase_rules("test");
         assert!(test.contains("new logic/bug fixes"));
         assert!(test.contains("exempt docs/configs/covered refactors"));
-    }
 
-    #[test]
-    fn test_phase_rules_include_reusability_mandates() {
-        let plan = get_phase_rules("plan");
-        assert!(plan.contains("Reusability-First"));
-        assert!(plan.contains("design tokens") || plan.contains("tokens"));
-
-        let build = get_phase_rules("build");
-        assert!(build.contains("Reusability-First"));
-        assert!(build.contains("parameterized helpers"));
-
-        let review = get_phase_rules("review");
-        assert!(review.contains("reusable components"));
+        assert!(get_phase_rules("review").contains("reusable components"));
     }
 }

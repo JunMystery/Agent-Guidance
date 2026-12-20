@@ -22,118 +22,51 @@ fn test_dir(name: &str) -> PathBuf {
 }
 
 #[test]
-fn test_is_file_dirty_and_invalidation() {
-    let dir = test_dir("dirty_sync");
-    let file_rel = "src/service.rs";
-    let full_path = dir.join(file_rel);
-
-    fs::write(&full_path, "pub fn execute() -> bool { true }\n").unwrap();
-
-    // Not yet indexed -> dirty
-    assert!(is_file_dirty(&dir, file_rel));
-
-    // Sync file
-    let rep1 = invalidate_and_sync_file(&dir, file_rel).unwrap();
-    assert!(rep1.is_dirty);
-    assert!(rep1.reindexed);
-    assert!(rep1.symbols_extracted >= 1);
-
-    // Unmodified -> not dirty, no-op reindex
-    assert!(!is_file_dirty(&dir, file_rel));
-    let rep2 = invalidate_and_sync_file(&dir, file_rel).unwrap();
-    assert!(!rep2.is_dirty);
-    assert!(!rep2.reindexed);
-
-    // Modify file with different size
-    fs::write(
-        &full_path,
-        "pub fn execute() -> bool { true }\npub fn terminate() {}\n",
-    )
-    .unwrap();
-    assert!(is_file_dirty(&dir, file_rel));
-
-    let rep3 = invalidate_and_sync_file(&dir, file_rel).unwrap();
-    assert!(rep3.is_dirty);
-    assert!(rep3.reindexed);
-    assert!(rep3.symbols_extracted >= 2);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_sync_dirty_files_batch() {
-    let dir = test_dir("batch_sync");
-    let f1 = "src/a.rs";
-    let f2 = "src/b.rs";
-
-    fs::write(dir.join(f1), "pub fn a() {}\n").unwrap();
-    fs::write(dir.join(f2), "pub fn b() {}\n").unwrap();
-
-    let files = vec![f1.to_string(), f2.to_string()];
-    let reports = sync_dirty_files(&dir, &files).unwrap();
-    assert_eq!(reports.len(), 2);
-    assert!(reports.iter().all(|r| r.reindexed));
-
-    // Second run without modifications -> empty reports
-    let reports2 = sync_dirty_files(&dir, &files).unwrap();
-    assert_eq!(reports2.len(), 0);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_ensure_fresh_targeted_file_flow() {
-    let dir = test_dir("jit_targeted");
-    let file_rel = "src/worker.rs";
-    let full_path = dir.join(file_rel);
-
-    fs::write(&full_path, "pub fn do_work() {}\n").unwrap();
-
-    // First targeted JIT call indexes file
-    let res1 = ensure_fresh_targeted_file(&dir, file_rel);
-    assert!(res1.is_ok());
-    assert!(!is_file_dirty(&dir, file_rel));
-
-    // Modify file
-    fs::write(
-        &full_path,
-        "pub fn do_work() {}\npub fn extra_work() {}\n",
-    )
-    .unwrap();
-    assert!(is_file_dirty(&dir, file_rel));
-
-    // Targeted JIT sync immediately updates file bypassing any debounce
-    let res2 = ensure_fresh_targeted_file(&dir, file_rel);
-    assert!(res2.is_ok());
-    assert!(!is_file_dirty(&dir, file_rel));
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_leading_slash_and_deleted_file_invalidation() {
-    let dir = test_dir("leading_slash");
-    let file_rel = "src/nested/mod.rs";
+fn test_invalidator_dirty_batch_jit_leading_slash_and_delete() {
+    let dir = test_dir("inval_all");
+    let f_svc = "src/service.rs";
+    let f_a = "src/a.rs";
+    let f_b = "src/b.rs";
+    let f_w = "src/worker.rs";
+    let f_nested = "src/nested/mod.rs";
     fs::create_dir_all(dir.join("src/nested")).unwrap();
-    let full_path = dir.join(file_rel);
+    fs::write(dir.join(f_svc), "pub fn execute() -> bool { true }\n").unwrap();
+    fs::write(dir.join(f_a), "pub fn a() {}\n").unwrap();
+    fs::write(dir.join(f_b), "pub fn b() {}\n").unwrap();
+    fs::write(dir.join(f_w), "pub fn do_work() {}\n").unwrap();
+    fs::write(dir.join(f_nested), "pub fn helper() -> i32 { 42 }\n").unwrap();
 
-    fs::write(&full_path, "pub fn helper() -> i32 { 42 }\n").unwrap();
+    // Dirty -> sync -> clean -> modify -> re-sync
+    assert!(is_file_dirty(&dir, f_svc));
+    let rep1 = invalidate_and_sync_file(&dir, f_svc).unwrap();
+    assert!(rep1.is_dirty && rep1.reindexed && rep1.symbols_extracted >= 1);
+    assert!(!is_file_dirty(&dir, f_svc));
+    let rep2 = invalidate_and_sync_file(&dir, f_svc).unwrap();
+    assert!(!rep2.is_dirty && !rep2.reindexed);
+    fs::write(dir.join(f_svc), "pub fn execute() -> bool { true }\npub fn terminate() {}\n").unwrap();
+    assert!(is_file_dirty(&dir, f_svc));
+    let rep3 = invalidate_and_sync_file(&dir, f_svc).unwrap();
+    assert!(rep3.is_dirty && rep3.reindexed && rep3.symbols_extracted >= 2);
 
-    // Leading slashes should be normalized
-    assert!(is_file_dirty(&dir, "/src/nested/mod.rs"));
-    assert!(is_file_dirty(&dir, "\\src\\nested\\mod.rs"));
+    // Batch sync
+    let batch = vec![f_a.to_string(), f_b.to_string()];
+    let brep = sync_dirty_files(&dir, &batch).unwrap();
+    assert!(brep.len() == 2 && brep.iter().all(|r| r.reindexed));
+    assert!(sync_dirty_files(&dir, &batch).unwrap().is_empty());
 
-    let rep = invalidate_and_sync_file(&dir, "/src/nested/mod.rs").unwrap();
-    assert!(rep.reindexed);
-    assert_eq!(rep.rel_path, "src/nested/mod.rs");
-    assert!(!is_file_dirty(&dir, "/src/nested/mod.rs"));
+    // Targeted JIT sync bypasses debounce
+    assert!(ensure_fresh_targeted_file(&dir, f_w).is_ok() && !is_file_dirty(&dir, f_w));
+    fs::write(dir.join(f_w), "pub fn do_work() {}\npub fn extra_work() {}\n").unwrap();
+    assert!(is_file_dirty(&dir, f_w));
+    assert!(ensure_fresh_targeted_file(&dir, f_w).is_ok() && !is_file_dirty(&dir, f_w));
 
-    // Deleting file marks it dirty
-    fs::remove_file(&full_path).unwrap();
-    assert!(is_file_dirty(&dir, file_rel));
-
-    let rep_del = invalidate_and_sync_file(&dir, file_rel).unwrap();
-    assert!(rep_del.is_dirty);
+    // Leading slash normalization + deleted file invalidation
+    assert!(is_file_dirty(&dir, "/src/nested/mod.rs") && is_file_dirty(&dir, "\\src\\nested\\mod.rs"));
+    let nrep = invalidate_and_sync_file(&dir, "/src/nested/mod.rs").unwrap();
+    assert!(nrep.reindexed && nrep.rel_path == f_nested && !is_file_dirty(&dir, "/src/nested/mod.rs"));
+    fs::remove_file(dir.join(f_nested)).unwrap();
+    assert!(is_file_dirty(&dir, f_nested));
+    assert!(invalidate_and_sync_file(&dir, f_nested).unwrap().is_dirty);
 
     let _ = fs::remove_dir_all(&dir);
 }

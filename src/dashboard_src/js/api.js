@@ -202,7 +202,7 @@ export async function fetchData(options = {}) {
   }
 }
 
-export async function refreshEmbedEngine() {
+async function refreshEmbedEngine() {
   try {
     const resp = await apiFetch('/api/engine/refresh', { method: 'POST' });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
