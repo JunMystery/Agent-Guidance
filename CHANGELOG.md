@@ -2,6 +2,21 @@
 
 All notable changes to Agent Guidance Rust MCP Server will be documented in this file.
 
+## [2.1.1] - 2026-12-24
+
+### Plan Critique, Completion Persistence & Self-Repair Gates (`src/mcp/`, `src/context/quality/`)
+- **Plan Critique & Cross-Feature Impact Gate (`gate_plan_parser.rs`, `gate_approval.rs`, `config.rs`)**: Added `analyze_plan_content` / `analyze_plan_artifact` to parse EN/VI critique (`Critical Challenge / Trade-offs`, `Phản biện`) and cross-feature impact (`Cross-Feature Impact`, `Ảnh hưởng liên quan`) sections with non-empty content outside code fences, plus markdown task checklists (excluding `Out of Scope` / `Non-Goals` / `Rollback` sections). When a plan artifact exists and `[workflow] require_plan_critique` is enabled (default `true`), `approve_plan` blocks with `PLAN_CRITIQUE_REQUIRED` if either section is missing.
+- **End-to-End Plan Completion Gate (`gate_stage.rs`, `gate.rs`, `router/tools.rs`, `state/types.rs`)**: Added `PlanChecklistItem` and `#[serde(default)]` session fields (`plan_artifact_path`, `plan_checklist`, `impacted_related_files`), automatic disk checkbox sync (`sync_checklist_from_disk`), optional `completed_items` parameter on `workflow_gate`, and `PLAN_INCOMPLETE` blocking when exiting to `Proposal`/`Review` while approved checklist items remain unchecked (configurable via `[workflow] require_plan_completion`, default `true`). Added checkpoint persistence on `PLAN_INCOMPLETE` block and `Pending Plan Items` display in `handle_check`.
+- **Automated Related-File Sync & Self-Repair Directives (`impact.rs`, `gate_edit_single.rs`, `gate_edit.rs`, `gate_edit_batch.rs`, `gate_approval.rs`)**: Exposed `dependent_files` on `RiskAssessment` (`count >= 1`), collected dependents and co-change files (limit 3, confidence >= 0.5) into `impacted_related_files` (auto-pruned as files are authorized/modified), surfaced `Related Files to Inspect / Keep in Sync` on `authorize_edit`, added `Impacted Related Files Review` on passing `pass_verification`, and added `Self-Repair Directive` on verification failure.
+
+### Micro Rules v3, Phase Rules & Agent Protocol Sync (`src/config/schema.rs`, `src/catalog/rules.rs`, `AGENTS.md`)
+- **Micro Rules v3 (`CURRENT_SCHEMA_VERSION = 3`)**: Upgraded default micro rules for `task_pipeline`, `project_context`, `workflow_gate`, `guidance`, and `session_continuity` to guide upfront critical challenge, cross-feature impact reasoning, full-checklist completion without premature stopping, and self-repair of failing related files; added automatic v2 -> v3 migration in `upgrade_legacy_rule` (including `session_continuity`) while preserving `custom` rules.
+- **Phase-Aware Pipeline Rules & Protocol Sync**: Updated `get_phase_rules` across `context`, `plan`, `build`, `fix`, `test`, `review`, and fallback `_`; synced `AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `.cursor/rules/agent-guidance.mdc`, `.github/copilot-instructions.md`, `.agents/skills/agent-guidance/SKILL.md`, and `.claude/skills/agent-guidance/SKILL.md`.
+
+### Audit Fixes (`src/cli/mod.rs`, `src/mcp/tools_arch_tests.rs`, `docs/`)
+- **CLI Flag Precedence Fix**: Moved `--sync-rules` dispatch ahead of `--check` in `src/cli/mod.rs` so `agent-guidance --sync-rules --check --project .` runs protocol rule drift checking instead of being shadowed by quality `--check`.
+- **Code & Test Hygiene**: Extracted `format_checklist_note` in `gate_approval.rs`, fixed `clippy::type-complexity` in `src/mcp/tools_arch_tests.rs`, removed unused `auto_discover_plan_paths`, isolated test fixtures from historical root `implementation_plan.md`, and updated `docs/reference/mcp-surface.md`, `docs/usage.md`, and `README.md`.
+
 ## [2.1.0] - 2026-12-20
 
 ### MCP Protocol, Concurrency & State Hardening (`src/daemon/`, `src/mcp/`, `src/config/`)

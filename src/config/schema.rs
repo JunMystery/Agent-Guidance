@@ -157,7 +157,7 @@ pub struct ToolRuleItem {
 }
 
 impl ToolRuleItem {
-    pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+    pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
     pub fn new(enabled: bool, rule: impl Into<String>) -> Self {
         Self {
@@ -195,7 +195,7 @@ impl ToolRulesConfig {
             "task_pipeline".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, plan around reusable assets/components/functions over hardcoded code, and respect project-adaptive soft cohesion thresholds.",
+                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; trace related features & overlapping impacts; stay on every approved plan item until fully complete and verified (no premature stop). Plan around reusable assets/components/functions and project-adaptive cohesion.",
             ),
         );
         m.insert(
@@ -209,28 +209,28 @@ impl ToolRulesConfig {
             "guidance".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "Lookup architecture standards, official docs, isolate tests from live/prod data, add tests for new logic/bug fixes (skip docs/trivial/covered refactors), and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
+                "Lookup architecture standards, official docs, isolate tests from live/prod data, and add tests for new logic/bug fixes (skip docs/trivial/covered refactors). Verify EVERY user requirement and cross-feature regression empirically + run static linters (clippy/eslint/ruff/golangci-lint)—self-repair failing related files and never report completion early while any requirement or overlapping impact remains unverified.",
             ),
         );
         m.insert(
             "project_context".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs before creating new code. Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
+                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs first. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.",
             ),
         );
         m.insert(
             "workflow_gate".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "Batch-authorize file edits upfront. Prefer reusable UI components, design tokens/assets, parameterized functions, and data-driven configs/constants over hardcoded code across all GUIs and languages (reuse existing first; avoid premature over-abstraction). Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
+                "Include Critical Challenge/Trade-offs, Cross-Feature Impact, and `- [ ]` checklist sections in `implementation_plan.md` (enforced by `PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE`). Batch-authorize all affected files upfront (including dependents/co-change files); stay on every approved checklist item end-to-end and self-repair failing related files before reporting done (no premature stop). Prefer reusable components/tokens/parameterized functions over hardcoded code.",
             ),
         );
         m.insert(
             "session_continuity".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "Save milestones, record high-signal learnings, and summarize state across agent handoffs.",
+                "Save milestones, track remaining plan checklist items, open critical-review trade-offs, and cross-feature impact notes across handoffs so multi-turn work finishes end-to-end without dropping items.",
             ),
         );
         m
@@ -257,6 +257,7 @@ impl ToolRulesConfig {
                 "CALL FIRST before coding. Reset phase state, detect architecture, group by domain/feature, and treat 300 LOC as a soft cohesion limit (prioritize functions <= 60 LOC, cyclomatic <= 10, cognitive <= 15, nesting <= 4).",
                 "CALL FIRST before coding. Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
                 "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
+                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, plan around reusable assets/components/functions over hardcoded code, and respect project-adaptive soft cohesion thresholds.",
             ],
             "select_skills" => &[
                 "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.",
@@ -265,23 +266,29 @@ impl ToolRulesConfig {
                 "Lookup architecture standards, official docs, and run empirical verification commands before claiming success.",
                 "Lookup architecture standards, official docs, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
                 "Lookup architecture standards, official docs, isolate tests from live/prod data, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
+                "Lookup architecture standards, official docs, isolate tests from live/prod data, add tests for new logic/bug fixes (skip docs/trivial/covered refactors), and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
             ],
             "project_context" => &[
                 "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.",
                 "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.",
                 "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
+                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs before creating new code. Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
             ],
             "workflow_gate" => &[
                 "Always authorize file edits (prefer batch). Files >= 300 LOC require paired batch auth with new sub-module file(s) (< 150 LOC).",
                 "Batch-authorize file edits upfront. 300 LOC is a soft warning—review cohesion, function size/complexity, and domain grouping instead of splitting blindly.",
                 "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
+                "Batch-authorize file edits upfront. Prefer reusable UI components, design tokens/assets, parameterized functions, and data-driven configs/constants over hardcoded code across all GUIs and languages (reuse existing first; avoid premature over-abstraction). Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
+            ],
+            "session_continuity" => &[
+                "Save milestones, record high-signal learnings, and summarize state across agent handoffs.",
             ],
             _ => &[],
         };
         if legacy.iter().any(|old_text| item.rule.trim() == *old_text)
             && let Some(new_default) = Self::default_rules().get(tool_name)
         {
-            return ToolRuleItem::new(item.enabled, new_default.rule.clone());
+            return ToolRuleItem::new_default(item.enabled, new_default.rule.clone());
         }
         item.clone()
     }

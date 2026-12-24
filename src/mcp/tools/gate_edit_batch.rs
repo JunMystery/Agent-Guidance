@@ -109,5 +109,17 @@ pub(crate) fn handle_batch_authorize(
         }
     }
 
+    let pending_related: Vec<&String> = state
+        .impacted_related_files
+        .iter()
+        .filter(|f| !state.authorized_files.contains(*f) && !state.modified_files.contains(*f))
+        .collect();
+    if !pending_related.is_empty() {
+        out.push_str("\n### Related Files to Inspect / Keep in Sync\n");
+        for rf in pending_related.iter().take(12) {
+            out.push_str(&format!("- `{}`\n", rf));
+        }
+    }
+
     out
 }

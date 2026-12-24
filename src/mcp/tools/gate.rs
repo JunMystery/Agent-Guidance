@@ -69,7 +69,7 @@ pub(crate) fn handle(
             handle_approve_plan(&arguments, state, user_confirmed, user_msg, &proj_path)
         }
         "pass_verification" => handle_pass_verification(&arguments, state, &proj_path),
-        "set_stage" => handle_set_stage(state, stage_target, inline_approved, &proj_path),
+        "set_stage" => handle_set_stage(state, stage_target, inline_approved, &proj_path, &arguments),
         "status" => handle_status(state),
         "set_architecture" => handle_set_architecture(&arguments, state, &proj_path),
         "advance" | "advance_stage" => handle_advance(&arguments, state, inline_approved, &proj_path),

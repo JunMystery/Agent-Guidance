@@ -20,6 +20,47 @@ pub(crate) struct SingleFileAuthOutcome {
     pub snapshot_note: String,
     pub co_change_tip: Option<String>,
     pub quality_advisory: Option<String>,
+    pub related_files: Vec<String>,
+}
+
+pub(crate) fn collect_related_files_for_paths(
+    proj_path: &Path,
+    paths: &[String],
+) -> Vec<String> {
+    let Some(db) = CodeGraphDb::open_for_project(proj_path).ok() else {
+        return Vec::new();
+    };
+    let mut related = Vec::new();
+    for raw in paths {
+        let norm = raw
+            .trim()
+            .trim_start_matches("./")
+            .trim_start_matches(".\\")
+            .trim_start_matches(['/', '\\'])
+            .replace('\\', "/");
+        if norm.is_empty() {
+            continue;
+        }
+        let impact = assess_file_risk_with_db(&norm, Some(&db));
+        for dep in impact.dependent_files {
+            if !related.contains(&dep) {
+                related.push(dep);
+            }
+        }
+        if let Ok(coupled) = crate::context::co_change::predict_coupled_files(
+            &db.conn,
+            std::slice::from_ref(&norm),
+            3,
+            0.5,
+        ) {
+            for item in coupled {
+                if !related.contains(&item.coupled_with) {
+                    related.push(item.coupled_with);
+                }
+            }
+        }
+    }
+    related
 }
 
 pub(crate) fn evaluate_single_file_auth(
@@ -63,6 +104,7 @@ pub(crate) fn evaluate_single_file_auth_with_db(
         snapshot_note: "No snapshot".to_string(),
         co_change_tip: None,
         quality_advisory: None,
+        related_files: Vec::new(),
     };
 
     let (full_target_path, norm_rel_path) =
@@ -84,6 +126,7 @@ pub(crate) fn evaluate_single_file_auth_with_db(
     let impact = assess_file_risk_with_db(&norm_rel_path, db);
     outcome.risk_level = impact.risk_level.clone();
     outcome.dependent_count = impact.dependent_count;
+    outcome.related_files = impact.dependent_files;
     outcome.warning = impact.warning;
 
     let file_exists = full_target_path.exists();
@@ -171,21 +214,30 @@ pub(crate) fn evaluate_single_file_auth_with_db(
         && let Ok(coupled) = crate::context::co_change::predict_coupled_files(
             &db_ref.conn,
             std::slice::from_ref(&norm_rel_path),
-            1,
-            0.6,
+            3,
+            0.5,
         )
-            && let Some(top) = coupled.first() {
-                let cross_dir = Path::new(&top.coupled_with).parent() != Path::new(&top.file).parent();
-                let domain_hint = if cross_dir {
-                    " Cross-directory co-change detected: consider colocating files serving the same domain/use case to narrow change blast radius."
-                } else {
-                    ""
-                };
-                outcome.co_change_tip = Some(format!(
-                    "Historically `{}` is modified together with `{}` ({} co-changes, {:.0}% confidence).{}",
-                    top.coupled_with, top.file, top.co_change_count, top.confidence * 100.0, domain_hint
-                ));
+    {
+        for item in &coupled {
+            if !outcome.related_files.contains(&item.coupled_with) {
+                outcome.related_files.push(item.coupled_with.clone());
             }
+        }
+        if let Some(top) = coupled.iter().find(|c| c.confidence >= 0.6) {
+            let cross_dir = Path::new(&top.coupled_with).parent() != Path::new(&top.file).parent();
+            let domain_hint = if cross_dir {
+                " Cross-directory co-change detected: consider colocating files serving the same domain/use case to narrow change blast radius."
+            } else {
+                ""
+            };
+            outcome.co_change_tip = Some(format!(
+                "Historically `{}` is modified together with `{}` ({} co-changes, {:.0}% confidence).{}",
+                top.coupled_with, top.file, top.co_change_count, top.confidence * 100.0, domain_hint
+            ));
+        }
+    }
+
+    state.record_impacted_related_files(&outcome.related_files);
 
     outcome
 }

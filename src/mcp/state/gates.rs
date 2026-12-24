@@ -36,6 +36,7 @@ impl ServerState {
         self.dirty_files.clear();
         self.clear_deferred_authorized_paths();
         self.clear_fast_path();
+        self.clear_plan_tracking();
         self.pending_skill_proposals.clear();
         self.active_architecture_pattern = None;
         self.ast_cache.clear();
@@ -247,6 +248,7 @@ impl ServerState {
                 self.edit_authorized = false;
                 self.clear_deferred_authorized_paths();
                 self.clear_fast_path();
+                self.clear_plan_tracking();
             }
             super::locks::release_session_leases(&self.session_id);
             // Note: active_architecture_pattern is preserved across stages for session consistency

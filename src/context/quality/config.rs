@@ -33,6 +33,10 @@ pub struct ExclusionsSectionConfig {
 pub struct WorkflowSectionConfig {
     /// Maximum consecutive fix attempts before circuit breaker resets to Ask_Revise (default: 3).
     pub max_fix_attempts: Option<u32>,
+    /// Require critique and cross-feature impact sections when approving a plan artifact (default: true).
+    pub require_plan_critique: Option<bool>,
+    /// Require all checklist items in the approved plan artifact to be completed before Proposal/Review (default: true).
+    pub require_plan_completion: Option<bool>,
 }
 
 impl ProjectQualityFileConfig {
@@ -51,6 +55,14 @@ impl ProjectQualityFileConfig {
 
     pub fn effective_max_fix_attempts(&self) -> u32 {
         self.workflow.max_fix_attempts.unwrap_or(3).clamp(1, 10)
+    }
+
+    pub fn effective_require_plan_critique(&self) -> bool {
+        self.workflow.require_plan_critique.unwrap_or(true)
+    }
+
+    pub fn effective_require_plan_completion(&self) -> bool {
+        self.workflow.require_plan_completion.unwrap_or(true)
     }
 }
 

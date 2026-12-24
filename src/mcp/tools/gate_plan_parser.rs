@@ -3,8 +3,17 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use crate::mcp::state::ServerState;
+use crate::mcp::state::types::PlanChecklistItem;
 use crate::mcp::state::uri::parse_file_uri;
 use crate::mcp::state::workspace::strip_verbatim_prefix;
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PlanAnalysis {
+    pub target_paths: Vec<String>,
+    pub has_critique_section: bool,
+    pub has_impact_section: bool,
+    pub checklist_items: Vec<PlanChecklistItem>,
+}
 
 const KNOWN_EXTS: &[&str] = &[
     "rs", "js", "ts", "tsx", "jsx", "vue", "svelte", "py", "json", "toml", "md", "html", "css",
@@ -329,15 +338,226 @@ fn sanitize_and_push(raw: &str, proj_path: &Path, results: &mut Vec<String>) {
     }
 }
 
-pub(crate) fn auto_discover_plan_paths(
+fn is_critique_heading(lower: &str) -> bool {
+    [
+        "critical", "critique", "trade-off", "tradeoff", "risk", "pushback",
+        "phản biện", "rủi ro", "đánh đổi",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn is_impact_heading(lower: &str) -> bool {
+    [
+        "impact", "cross-feature", "dependent", "overlap", "blast radius",
+        "ảnh hưởng", "liên quan", "chồng chéo", "phụ thuộc",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn parse_checklist_line(trimmed: &str) -> Option<PlanChecklistItem> {
+    let rest = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("+ "))?;
+    let (done, text) = if let Some(t) = rest.strip_prefix("[ ] ") {
+        (false, t)
+    } else {
+        let t = rest
+            .strip_prefix("[x] ")
+            .or_else(|| rest.strip_prefix("[X] "))?;
+        (true, t)
+    };
+    let clean = text.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    Some(PlanChecklistItem {
+        text: clean.to_string(),
+        done,
+    })
+}
+
+fn update_fence_state(trimmed: &str, fence_marker: &mut Option<&str>) -> bool {
+    if let Some(marker) = *fence_marker {
+        if trimmed.starts_with(marker) {
+            *fence_marker = None;
+        }
+        return true;
+    }
+    if trimmed.starts_with("```") {
+        *fence_marker = Some("```");
+        return true;
+    }
+    if trimmed.starts_with("~~~") {
+        *fence_marker = Some("~~~");
+        return true;
+    }
+    false
+}
+
+pub(crate) fn analyze_plan_content(content: &str, proj_path: &Path) -> PlanAnalysis {
+    let mut analysis = PlanAnalysis {
+        target_paths: extract_paths_from_plan_content(content, proj_path),
+        ..Default::default()
+    };
+    let mut fence_marker: Option<&str> = None;
+    let mut active_critique_level: Option<usize> = None;
+    let mut active_impact_level: Option<usize> = None;
+    let mut excluded_level: Option<usize> = None;
+
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if update_fence_state(trimmed, &mut fence_marker) {
+            continue;
+        }
+        if let Some((level, lower)) = parse_heading(trimmed) {
+            if active_critique_level.is_some_and(|l| level <= l) {
+                active_critique_level = None;
+            }
+            if active_impact_level.is_some_and(|l| level <= l) {
+                active_impact_level = None;
+            }
+            if is_excluded_heading(&lower) {
+                excluded_level = Some(level);
+            } else if excluded_level.is_some_and(|l| level <= l) {
+                excluded_level = None;
+            }
+            if is_critique_heading(&lower) {
+                active_critique_level = Some(level);
+            }
+            if is_impact_heading(&lower) {
+                active_impact_level = Some(level);
+            }
+            continue;
+        }
+        if !trimmed.is_empty() {
+            if active_critique_level.is_some() {
+                analysis.has_critique_section = true;
+            }
+            if active_impact_level.is_some() {
+                analysis.has_impact_section = true;
+            }
+            if excluded_level.is_none()
+                && let Some(item) = parse_checklist_line(trimmed)
+            {
+                analysis.checklist_items.push(item);
+            }
+        }
+    }
+
+    analysis
+}
+
+pub(crate) fn analyze_plan_artifact(
     proj_path: &Path,
     arguments: &Value,
     state: &ServerState,
-) -> (Vec<String>, Option<PathBuf>) {
-    let custom = arguments.get("artifact_path").or_else(|| arguments.get("plan_path")).and_then(|v| v.as_str());
-    let found = find_plan_artifact(proj_path, custom, Some(&state.session_id));
-    if let Some(content) = found.as_ref().and_then(|p| fs::read_to_string(p).ok()) {
-        return (extract_paths_from_plan_content(&content, proj_path), found);
+) -> Option<(PlanAnalysis, PathBuf)> {
+    let custom = arguments
+        .get("artifact_path")
+        .or_else(|| arguments.get("plan_path"))
+        .and_then(|v| v.as_str());
+    let found = find_plan_artifact(proj_path, custom, Some(&state.session_id))?;
+    let content = fs::read_to_string(&found).ok()?;
+    Some((analyze_plan_content(&content, proj_path), found))
+}
+
+pub(crate) fn sync_checklist_from_disk(state: &mut ServerState) {
+    let Some(path_str) = state.plan_artifact_path.clone() else {
+        return;
+    };
+    let path = Path::new(&path_str);
+    let Ok(content) = fs::read_to_string(path) else {
+        return;
+    };
+    let mut disk_items = Vec::new();
+    let mut fence_marker: Option<&str> = None;
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if update_fence_state(trimmed, &mut fence_marker) {
+            continue;
+        }
+        if let Some(item) = parse_checklist_line(trimmed) {
+            disk_items.push(item);
+        }
     }
-    (Vec::new(), None)
+    if disk_items.is_empty() {
+        return;
+    }
+    if state.plan_checklist.is_empty() {
+        state.plan_checklist = disk_items;
+        return;
+    }
+    for disk_item in disk_items {
+        if let Some(existing) = state
+            .plan_checklist
+            .iter_mut()
+            .find(|e| e.text.eq_ignore_ascii_case(&disk_item.text))
+        {
+            if disk_item.done {
+                existing.done = true;
+            }
+        } else {
+            state.plan_checklist.push(disk_item);
+        }
+    }
+}
+
+pub(crate) fn apply_completed_items(state: &mut ServerState, arguments: &Value) {
+    let Some(arr) = arguments.get("completed_items").and_then(|v| v.as_array()) else {
+        return;
+    };
+    for raw in arr.iter().filter_map(|v| v.as_str()) {
+        let needle = raw.trim().to_lowercase();
+        if needle.is_empty() {
+            continue;
+        }
+        for item in &mut state.plan_checklist {
+            if item.text.to_lowercase().contains(&needle) {
+                item.done = true;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_analyze_plan_content_critique_impact_and_checklists() {
+        let proj = Path::new(".");
+        let md = r#"
+# Plan
+## Phản biện và đánh đổi
+- Avoid breaking legacy sessions
+
+## Ảnh hưởng liên quan
+- Check callers of ServerState
+
+## Checklist
+- [ ] First task
+- [x] Already done
+## Out of Scope
+- [ ] Ignored out of scope
+```markdown
+## Critical Challenge
+- [ ] Ignored inside fence
+```
+"#;
+        let parsed = analyze_plan_content(md, proj);
+        assert!(parsed.has_critique_section);
+        assert!(parsed.has_impact_section);
+        assert_eq!(parsed.checklist_items.len(), 2);
+        assert!(!parsed.checklist_items[0].done);
+        assert_eq!(parsed.checklist_items[0].text, "First task");
+        assert!(parsed.checklist_items[1].done);
+
+        let empty_headings = "## Critical Challenge\n\n## Cross-Feature Impact\n\n## Proposed Changes\n- `src/a.rs`\n";
+        let empty_parsed = analyze_plan_content(empty_headings, proj);
+        assert!(!empty_parsed.has_critique_section);
+        assert!(!empty_parsed.has_impact_section);
+    }
 }

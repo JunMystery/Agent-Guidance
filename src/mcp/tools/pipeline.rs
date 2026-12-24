@@ -67,6 +67,7 @@ pub(crate) fn handle(
         state.fast_path_files.clear();
         state.pending_skill_proposals.clear();
         state.clear_deferred_authorized_paths();
+        state.clear_plan_tracking();
         state.verification_passed = false;
         state.verification_command = None;
         state.expected_output_keyword = None;
@@ -146,6 +147,7 @@ pub(crate) fn handle(
         state.pending_skill_proposals.clear();
         state.clear_deferred_authorized_paths();
         state.clear_fast_path();
+        state.clear_plan_tracking();
         state.user_intent_summary = Some(task.to_string());
         state.active_task = Some(task.to_string());
         state.push_recent_task(task);

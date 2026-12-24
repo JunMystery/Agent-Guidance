@@ -77,16 +77,16 @@ pub fn handle_cli_commands(args: &[String]) -> Result<bool> {
         return cleanup::handle_cleanup(args);
     }
 
+    if args.contains(&"--sync-rules".to_string()) {
+        return sync_rules::handle_sync_rules(args);
+    }
+
     if args.contains(&"--check".to_string()) {
         return check::handle_check(args);
     }
 
     if args.contains(&"--benchmark".to_string()) {
         return benchmark::handle_benchmark(args);
-    }
-
-    if args.contains(&"--sync-rules".to_string()) {
-        return sync_rules::handle_sync_rules(args);
     }
 
     if let Some(pos) = args.iter().position(|a| a == "--delete-skill") {

@@ -101,10 +101,37 @@ pub(crate) fn check_proposal_exit_gates(
     action: &str,
     target_stage: &str,
     proj_path: &Path,
-    state: &ServerState,
+    state: &mut ServerState,
+    arguments: Option<&Value>,
 ) -> Result<String, String> {
     if !is_proposal_or_review_stage(target_stage) {
         return Ok(String::new());
+    }
+
+    super::gate_plan_parser::sync_checklist_from_disk(state);
+    if let Some(args) = arguments {
+        super::gate_plan_parser::apply_completed_items(state, args);
+    }
+
+    if crate::context::quality::config::load_project_config(proj_path)
+        .effective_require_plan_completion()
+    {
+        let pending = state.pending_checklist_items();
+        if !pending.is_empty() {
+            let _ = state.auto_checkpoint(proj_path);
+            let items_list = pending
+                .iter()
+                .map(|t| format!("- [ ] {}", t))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(format!(
+                "# Workflow Gate: [{}]\n\nStatus: BLOCKED (PLAN_INCOMPLETE)\n\n{} approved plan checklist item(s) remain incomplete before advancing to `{}`:\n{}\n\nFinish all items and mark them `[x]` in `implementation_plan.md` (or pass `completed_items`), or set `[workflow] require_plan_completion = false` in `.agent-guidance.toml`.",
+                action,
+                pending.len(),
+                target_stage,
+                items_list
+            ));
+        }
     }
 
     let (safety_blockers, safety_advisories) = collect_post_edit_safety_findings(proj_path, state);
@@ -161,12 +188,15 @@ pub(crate) fn handle_set_stage(
     stage_target: Option<&str>,
     inline_approved: bool,
     proj_path: &Path,
+    arguments: &Value,
 ) -> String {
     if let Some(target) = stage_target {
-        let post_edit_advisory = match check_proposal_exit_gates("set_stage", target, proj_path, state) {
-            Ok(adv) => adv,
-            Err(blocked_msg) => return blocked_msg,
-        };
+        let post_edit_advisory =
+            match check_proposal_exit_gates("set_stage", target, proj_path, state, Some(arguments))
+            {
+                Ok(adv) => adv,
+                Err(blocked_msg) => return blocked_msg,
+            };
         if matches!(target.trim().to_ascii_lowercase().as_str(), "build" | "fix") && inline_approved {
             state.approve_plan();
         }
@@ -203,7 +233,13 @@ pub(crate) fn handle_advance(
         .and_then(|t| t.as_str())
         .unwrap_or("Build");
 
-    let post_edit_advisory = match check_proposal_exit_gates("advance", target_stage, proj_path, state) {
+    let post_edit_advisory = match check_proposal_exit_gates(
+        "advance",
+        target_stage,
+        proj_path,
+        state,
+        Some(arguments),
+    ) {
         Ok(adv) => adv,
         Err(blocked_msg) => return blocked_msg,
     };
@@ -327,6 +363,12 @@ pub(crate) fn handle_check(state: &ServerState) -> String {
         "# Workflow Gate: [check]\n\nStatus: {} | Plan Approved: {} | Stage: {} | Fix Attempts: {}",
         status_str, state.plan_approved, state.workflow_stage, state.fix_attempts
     );
+    if !state.plan_checklist.is_empty() {
+        resp.push_str(&format!(
+            " | Pending Plan Items: {}",
+            state.pending_checklist_items().len()
+        ));
+    }
     if state.workflow_stage == "Build" && !state.plan_approved {
         resp.push_str("\n\nPlan approval required before editing code. If user approved via GUI/chat, invoke workflow_gate with user_confirmed=true (or ask_question if interactive approval needed).");
     }

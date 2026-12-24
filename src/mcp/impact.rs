@@ -15,6 +15,7 @@ pub enum RiskLevel {
 pub struct RiskAssessment {
     pub risk_level: RiskLevel,
     pub dependent_count: usize,
+    pub dependent_files: Vec<String>,
     pub warning: Option<String>,
 }
 
@@ -43,13 +44,19 @@ pub fn assess_file_risk_with_db(rel_path: &str, db_opt: Option<&CodeGraphDb>) ->
         return RiskAssessment {
             risk_level: RiskLevel::Low,
             dependent_count: 0,
+            dependent_files: Vec::new(),
             warning: None,
         };
     }
 
     if let Some(db) = db_opt {
         let count = db.count_incoming_dependencies(&clean_rel).unwrap_or(0);
-        let files = db.get_incoming_dependent_files(&clean_rel, 10).unwrap_or_default();
+        let files = if count >= 1 {
+            db.get_incoming_dependent_files(&clean_rel, 10)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
 
         if count > 8 {
             RiskAssessment {
@@ -61,6 +68,7 @@ pub fn assess_file_risk_with_db(rel_path: &str, db_opt: Option<&CodeGraphDb>) ->
                     count,
                     if files.is_empty() { "—".to_string() } else { files.join(", ") }
                 )),
+                dependent_files: files,
             }
         } else if count >= 3 {
             RiskAssessment {
@@ -72,11 +80,13 @@ pub fn assess_file_risk_with_db(rel_path: &str, db_opt: Option<&CodeGraphDb>) ->
                     count,
                     files.join(", ")
                 )),
+                dependent_files: files,
             }
         } else {
             RiskAssessment {
                 risk_level: RiskLevel::Low,
                 dependent_count: count,
+                dependent_files: files,
                 warning: None,
             }
         }
@@ -84,6 +94,7 @@ pub fn assess_file_risk_with_db(rel_path: &str, db_opt: Option<&CodeGraphDb>) ->
         RiskAssessment {
             risk_level: RiskLevel::Low,
             dependent_count: 0,
+            dependent_files: Vec::new(),
             warning: None,
         }
     }

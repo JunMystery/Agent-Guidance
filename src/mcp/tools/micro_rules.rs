@@ -240,10 +240,31 @@ mod tests {
             ("select_skills", "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.", "Auto Skill Selection"),
             ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.", "design tokens/assets"),
             ("workflow_gate", "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.", "parameterized functions"),
+            ("task_pipeline", "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, plan around reusable assets/components/functions over hardcoded code, and respect project-adaptive soft cohesion thresholds.", "Critically challenge"),
+            ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs before creating new code. Review cohesion, function complexity, and repo conventions rather than splitting blindly.", "overlapping side effects"),
+            ("workflow_gate", "Batch-authorize file edits upfront. Prefer reusable UI components, design tokens/assets, parameterized functions, and data-driven configs/constants over hardcoded code across all GUIs and languages (reuse existing first; avoid premature over-abstraction). Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.", "PLAN_CRITIQUE_REQUIRED"),
+            ("guidance", "Lookup architecture standards, official docs, isolate tests from live/prod data, add tests for new logic/bug fixes (skip docs/trivial/covered refactors), and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.", "self-repair"),
+            ("session_continuity", "Save milestones, record high-signal learnings, and summarize state across agent handoffs.", "checklist items"),
         ] {
             let upgraded = ToolRulesConfig::upgrade_legacy_rule(tool, &ToolRuleItem::new(true, raw));
             assert!(upgraded.rule.contains(expected_substr), "tool={tool} got={}", upgraded.rule);
+            if raw != "My custom project rule" {
+                assert_eq!(upgraded.source.as_deref(), Some("default"), "tool={tool}");
+                assert_eq!(upgraded.schema_version, Some(ToolRuleItem::CURRENT_SCHEMA_VERSION));
+            }
         }
+
+        let mut v2_default = ToolRuleItem::new_default(true, "Old default text");
+        v2_default.schema_version = Some(2);
+        let upgraded_default = ToolRulesConfig::upgrade_legacy_rule("task_pipeline", &v2_default);
+        assert!(upgraded_default.rule.contains("Critically challenge"));
+        assert_eq!(upgraded_default.schema_version, Some(3));
+
+        let mut v2_custom = ToolRuleItem::new(true, "My preserved custom rule");
+        v2_custom.source = Some("custom".to_string());
+        v2_custom.schema_version = Some(2);
+        let preserved_custom = ToolRulesConfig::upgrade_legacy_rule("task_pipeline", &v2_custom);
+        assert_eq!(preserved_custom.rule, "My preserved custom rule");
     }
 
     #[test]

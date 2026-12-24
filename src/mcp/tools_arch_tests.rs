@@ -51,7 +51,8 @@ fn test_detect_deep_architecture_and_ignore_skills() {
     let base = std::env::temp_dir().join(format!("deep_arch_cases_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
 
-    let cases: &[(&str, &[(&str, &str)], &str)] = &[
+    type ArchCase<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
+    let cases: &[ArchCase<'_>] = &[
         (
             "layered",
             &[

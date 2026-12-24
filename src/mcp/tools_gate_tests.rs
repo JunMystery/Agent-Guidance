@@ -12,9 +12,9 @@ fn test_workflow_gate_auth_approval_zero_turn_and_new_file() {
     // 1. Unconfirmed approve_plan blocked; confirmed approve_plan + set_stage Build succeeds
     let mut s = ServerState::new();
     assert!(!s.plan_approved);
-    handle_tool_call("workflow_gate", json!({ "action": "approve_plan" }), &mut s).unwrap();
+    handle_tool_call("workflow_gate", json!({ "action": "approve_plan", "project_path": proj }), &mut s).unwrap();
     assert!(!s.plan_approved);
-    handle_tool_call("workflow_gate", json!({ "action": "approve_plan", "user_confirmed": true }), &mut s).unwrap();
+    handle_tool_call("workflow_gate", json!({ "action": "approve_plan", "project_path": proj, "user_confirmed": true }), &mut s).unwrap();
     assert!(s.plan_approved);
     let st_text = handle_tool_call("workflow_gate", json!({ "action": "set_stage", "target_stage": "Build" }), &mut s)
         .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
@@ -329,6 +329,98 @@ fn test_fix_stage_edit_auth_unknown_action_arch_validation_and_cache_invalidatio
     )
     .unwrap();
     assert_eq!(state.ast_cache.len(), 0);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_plan_critique_completion_and_self_repair_gates() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_critique_gate_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+    std::fs::write(temp_dir.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+    let plan_path = temp_dir.join("implementation_plan.md");
+    let proj = temp_dir.to_str().unwrap();
+
+    // 1. Missing critique and impact sections blocks approve_plan
+    std::fs::write(&plan_path, "# Plan\n## Proposed Changes\n- `src/lib.rs`\n").unwrap();
+    let mut s = ServerState::new();
+    let blocked = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "approve_plan", "user_confirmed": true, "project_path": proj, "artifact_path": plan_path.to_str().unwrap() }),
+        &mut s,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(blocked.contains("PLAN_CRITIQUE_REQUIRED") && !s.plan_approved);
+
+    // 2. Adding critique, impact, and checklist allows approval and blocks premature Proposal exit
+    std::fs::write(
+        &plan_path,
+        "# Plan\n## Critical Challenge & Trade-offs\n- Keep backwards compatibility\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [ ] Task A\n- [ ] Task B\n",
+    ).unwrap();
+    let approved = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "approve_plan", "user_confirmed": true, "project_path": proj, "artifact_path": plan_path.to_str().unwrap() }),
+        &mut s,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(approved.contains("Status: PASSED") && approved.contains("Plan Checklist Tracked: 2 item(s) (2 pending)."));
+
+    s.record_impacted_related_files(&["src/caller.rs".to_string()]);
+    let fail_ver = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "pass_verification", "exit_code": 1, "project_path": proj }),
+        &mut s,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(fail_ver.contains("Self-Repair Directive") && fail_ver.contains("src/caller.rs"));
+
+    handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "pass_verification", "verification_output": "test result: ok. 1 passed; 0 failed", "project_path": proj }),
+        &mut s,
+    ).unwrap();
+
+    let incomplete = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "advance", "target_stage": "Proposal", "project_path": proj }),
+        &mut s,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(incomplete.contains("PLAN_INCOMPLETE") && incomplete.contains("Task A"));
+
+    // 3. Completing via disk edit + completed_items unlocks Proposal
+    std::fs::write(
+        &plan_path,
+        "# Plan\n## Critical Challenge & Trade-offs\n- Keep backwards compatibility\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [x] Task A\n- [ ] Task B\n",
+    ).unwrap();
+    let passed = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "advance", "target_stage": "Proposal", "completed_items": ["Task B"], "project_path": proj }),
+        &mut s,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(!passed.contains("BLOCKED") && s.workflow_stage == "Proposal");
+
+    // 4. Config toggle disables critique and completion gates
+    std::fs::write(
+        temp_dir.join(".agent-guidance.toml"),
+        "[workflow]\nrequire_plan_critique = false\nrequire_plan_completion = false\n",
+    ).unwrap();
+    std::fs::write(&plan_path, "# Plan\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [ ] Open\n").unwrap();
+    let mut s_off = ServerState::new();
+    let off_ok = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "approve_plan", "user_confirmed": true, "project_path": proj, "artifact_path": plan_path.to_str().unwrap() }),
+        &mut s_off,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(off_ok.contains("Status: PASSED") && s_off.plan_approved);
+    let _ = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "pass_verification", "verification_output": "test result: ok. 1 passed; 0 failed", "project_path": proj }),
+        &mut s_off,
+    ).unwrap();
+    let off_prop = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "advance", "target_stage": "Proposal", "project_path": proj }),
+        &mut s_off,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(!off_prop.contains("PLAN_INCOMPLETE") && s_off.workflow_stage == "Proposal");
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

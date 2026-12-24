@@ -1,7 +1,7 @@
 # Agent Guidance MCP Server
 
 [![Releases](https://img.shields.io/github/v/release/JunMystery/Agent-Guidance?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases)
-[![Version](https://img.shields.io/badge/Version-v2.1.0-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.1.0)
+[![Version](https://img.shields.io/badge/Version-v2.1.1-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.1.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
 ![Agent Guidance Hero Banner](docs/images/hero-banner.png)
@@ -32,7 +32,7 @@
 
 AI coding agents frequently struggle on real repositories (5k–50k+ LOC): they dump huge source files into context, generate sprawling monolithic modules, repeat verbose boilerplate across turns, and get stuck in blind edit-fail loops. Agent Guidance replaces ad-hoc prompting with structural engineering guardrails:
 
-| Capability | Without Agent Guidance | With Agent Guidance (v2.1.0) |
+| Capability | Without Agent Guidance | With Agent Guidance (v2.1.1) |
 | :--- | :--- | :--- |
 | **Modularity & Function Quality** | Agents write 800–1,500 LOC monoliths mixing persistence, routing, and UI logic in one file. | **Project-Adaptive Soft Cohesion & Polyglot AST Analyzer** (calibrated P80/P85 from `code_graph.db`, role multipliers, `.agent-guidance.toml` overrides, cohesion-first suppression, and repo-native split targets). |
 | **Domain & Feature Cohesion** | Junk-drawer files (`utils.ts`, `helpers.py`, `services.go`) accumulate unrelated logic. | **Domain Cohesion Advisories** (`DOMAIN_COHESION_ADVISORY`) respect established directory conventions and suggest feature/domain colocation matching sibling layout. |
@@ -200,7 +200,7 @@ Agent Guidance enforces an explicit, recoverable engineering lifecycle rather th
 
 ### Guardrails Enforced by the Server
 
-1. **Plan Approval Integrity**: `workflow_gate(action="approve_plan")` rejects unconfirmed self-approvals, explicit user negations, and `ask_question` survey answers mistaken for plan approvals (`FALSE_PLAN_APPROVAL_PROHIBITED`). When approved, it automatically parses target file paths from `implementation_plan.md` and drains queued deferred read authorizations in a single turn.
+1. **Plan Approval Integrity & Completion Gates**: `workflow_gate(action="approve_plan")` rejects unconfirmed self-approvals, explicit user negations, and `ask_question` survey answers mistaken for plan approvals (`FALSE_PLAN_APPROVAL_PROHIBITED`). When a plan artifact exists, it enforces non-empty critique/trade-off and cross-feature impact sections (`PLAN_CRITIQUE_REQUIRED`), automatically parses target files and `- [ ]` checklist items from `implementation_plan.md`, drains queued deferred read authorizations in a single turn, and blocks `Proposal`/`Review` exit until all checklist items are marked complete (`PLAN_INCOMPLETE`). Both gates are configurable under `[workflow]` in `.agent-guidance.toml`.
 2. **Project-Adaptive Cohesion & Polyglot AST Metrics**: Auto-calibrates soft file/function thresholds from `code_graph.db` (P80/P85) with language cold-start defaults, file-role multipliers (`UiComponent`, `RouterOrDispatch`, `SchemaOrTypes`, `Entrypoint`), and optional `.agent-guidance.toml` overrides. Cohesive files with clean functions skip noisy LOC-only warnings, while mixed-responsibility or complex modules (`cyclomatic`, `cognitive`, `nesting`) receive split suggestions grounded in real repo directories and sibling conventions across 10 Tier-1 Tree-Sitter languages (**Rust, TypeScript, TSX, JavaScript, Python, Go, Java, C, C++, C#**) plus Tier-2 Kotlin/polyglot parsers:
 
 ```toml
@@ -221,13 +221,18 @@ default_read_cap = 400
 max_symbol_read_cap = 800
 cluster_line_budget = 1600
 
+[workflow]
+max_fix_attempts = 3
+require_plan_critique = true
+require_plan_completion = true
+
 [ml]
 # Optional code-specialized ONNX model for code_graph.db (default uses Snowflake/snowflake-arctic-embed-s)
 code_embedding_repo = "nijaru/jina-code-int8"
 code_embedding_pooling = "mean"
 code_embedding_prefix = false
 ```
-3. **Workspace & Blast-Radius Protection**: Blocks path traversal (`..`, NUL bytes), protects cross-workspace paths unless `allow_cross_workspace=true`, warns on Critical Hub files (`> 8` callers), surfaces git co-change coupling alerts, and creates rollback snapshots under `.agent-context/snapshots/`.
+3. **Workspace & Blast-Radius Protection**: Blocks path traversal (`..`, NUL bytes), protects cross-workspace paths unless `allow_cross_workspace=true`, warns on Critical Hub files (`> 8` callers), auto-tracks incoming `dependent_files` and co-change coupling alerts in `impacted_related_files` (surfacing `Related Files to Inspect / Keep in Sync` on edit auth and **Self-Repair Directives** on verification failure), and creates rollback snapshots under `.agent-context/snapshots/`.
 4. **Test-Safety & Empirical Verification**: `guidance(operation="verify")` registers a command + expected output keyword, blocks `TEST_SAFETY_VIOLATION` issues (such as mock target mismatches or production-mutating test commands), reminds agents to run static linters (`cargo clippy`, `eslint`, `ruff`, `golangci-lint`), and emits live-data sandboxing advisories.
 5. **Fix Circuit Breaker**: After 3 consecutive failed fix attempts, `workflow_gate` locks further edits and prompts rollback/human review.
 

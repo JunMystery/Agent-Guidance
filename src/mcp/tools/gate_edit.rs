@@ -246,5 +246,17 @@ pub(crate) fn handle_authorize_edit(
         ));
     }
 
+    let pending_related: Vec<&String> = outcome
+        .related_files
+        .iter()
+        .filter(|f| !state.authorized_files.contains(*f) && !state.modified_files.contains(*f))
+        .collect();
+    if !pending_related.is_empty() {
+        resp.push_str("\n\n### Related Files to Inspect / Keep in Sync\n");
+        for rf in pending_related.iter().take(10) {
+            resp.push_str(&format!("- `{}`\n", rf));
+        }
+    }
+
     resp
 }

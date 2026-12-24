@@ -80,9 +80,17 @@ mod tests {
         state.workflow_stage = "Build".to_string();
         state.plan_approved = true;
         let res_one = handle_subgraph_bundle(&json!({"authorize": true}), &guard.dir, "process_data", &mut state);
-        let auth_report = res_one.split("## Direct Edit Authorization Report").nth(1).unwrap();
+        let auth_report = res_one
+            .split("## Direct Edit Authorization Report")
+            .nth(1)
+            .unwrap()
+            .split("### Related Files to Inspect / Keep in Sync")
+            .next()
+            .unwrap();
         assert!(auth_report.contains("src/service.rs"));
         assert!(!auth_report.contains("src/handler.rs") && !auth_report.contains("src/repo.rs"));
+        assert!(!state.authorized_files.contains(&"src/handler.rs".to_string()));
+        assert!(!state.authorized_files.contains(&"src/repo.rs".to_string()));
 
         // Build: authorize all
         let res_all = handle_subgraph_bundle(&json!({"authorize": true, "authorize_all": true}), &guard.dir, "process_data", &mut state);

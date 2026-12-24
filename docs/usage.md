@@ -13,9 +13,9 @@ Every coding task follows a strict 6-step execution lifecycle:
 1. **Initialize Context & Discover Skills**: Call `task_pipeline(task="...", project_path="...", phase="plan")` to initialize project boundaries, detect architecture, auto-bundle domain skill proposals, and unlock the priority gate.
 2. **Inject Skills (Auto by Default)**: Auto Skill Selection is ON by default (toggleable in Dashboard `#rules`). When ON (`SKILL_AUTO_SELECT`), the agent evaluates matched skills and calls `select_skills(skills=[...])` directly without `ask_question`; when OFF (`SKILL_PROPOSAL`), confirm via `ask_question` and call `select_skills(skills=[...], user_confirmed=true)`.
 3. **Inspect Code Graph**: Search and read symbols using function-aware token-bounded operations via `project_context(operation="search"|"read"|"symbols"|"callers"|"blast_radius", ...)` (default `400L` whole-file / up to `800L` per symbol, configurable via `.agent-guidance.toml`).
-4. **Plan & Get User Approval**: Create/update `implementation_plan.md` and obtain explicit user consensus.
-5. **Authorize Edit**: Before creating or modifying any file, call `workflow_gate(action="authorize_edit", project_path="...", relative_path="...", risk_level="LOW", justification="...")`.
-6. **Empirical Verification**: Run tests and register proof via `guidance(operation="verify", verification_command="...", expected_output_keyword="...")`.
+4. **Plan, Critique & Get User Approval**: Create/update `implementation_plan.md` with `Critical Challenge / Trade-offs`, `Cross-Feature Impact`, and `- [ ]` checklist sections (`PLAN_CRITIQUE_REQUIRED` gate), and obtain explicit user approval.
+5. **Authorize Edit & Sync Related Files**: Before creating or modifying files, call `workflow_gate(action="authorize_edit", project_path="...", relative_paths=[...], risk_level="LOW", justification="...")`. Keep surfaced `Related Files to Inspect / Keep in Sync` (dependents and co-change files) consistent.
+6. **Empirical Verification & Self-Repair**: Run tests/linters, register proof via `guidance(operation="verify", verification_command="...", expected_output_keyword="...")`, self-repair any failing code or related files, mark completed checklist items `[x]` in `implementation_plan.md` (or pass `completed_items` to `workflow_gate`), and record `pass_verification` before exiting to `Proposal`/`Review` (`PLAN_INCOMPLETE` gate).
 
 ---
 
@@ -69,7 +69,7 @@ For trivial changes (typos, comments, docs, or single-file bugfixes < 20 lines),
 }
 ```
 
-### Token-Bounded File Read (300-Line Read Cap)
+### Token-Bounded File Read (Function-Aware 400L / 800L Cap)
 
 ```json
 {
@@ -199,7 +199,7 @@ Calculate blast radius and generate Mermaid DAG:
 
 ### Approve Plan (Requires User Consent & Auto-Authorizes Plan Artifact)
 
-When user approves the plan, calling `approve_plan` automatically discovers and extracts target files from `implementation_plan.md` (or custom `artifact_path`), combines them with any `relative_paths` or queued `deferred_authorized_paths`, and batch pre-authorizes them in a single turn:
+When user approves the plan, calling `approve_plan` validates critique and cross-feature impact sections (`PLAN_CRITIQUE_REQUIRED`), extracts target files and `- [ ]` checklist items from `implementation_plan.md` (or custom `artifact_path`), tracks dependents/co-change files in `impacted_related_files`, combines targets with any `relative_paths` or queued `deferred_authorized_paths`, and batch pre-authorizes them in a single turn. Transitioning to `Proposal`/`Review` enforces `PLAN_INCOMPLETE` until checklist items are checked `[x]` on disk or passed via `completed_items`:
 
 ```json
 {

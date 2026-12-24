@@ -48,6 +48,12 @@ impl WorkflowStage {
 pub const SESSION_STALE_TIMEOUT_SECS: u64 = 300;
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlanChecklistItem {
+    pub text: String,
+    pub done: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerState {
     #[serde(default = "generate_session_id")]
@@ -108,6 +114,12 @@ pub struct ServerState {
     pub is_fast_path: bool,
     #[serde(default)]
     pub fast_path_files: Vec<String>,
+    #[serde(default)]
+    pub plan_artifact_path: Option<String>,
+    #[serde(default)]
+    pub plan_checklist: Vec<PlanChecklistItem>,
+    #[serde(default)]
+    pub impacted_related_files: Vec<String>,
     #[serde(skip, default)]
     pub pending_skill_proposals: Vec<(String, String, f32)>,
     #[serde(skip, default)]
@@ -170,6 +182,9 @@ impl Default for ServerState {
             deferred_authorized_paths: Vec::new(),
             is_fast_path: false,
             fast_path_files: Vec::new(),
+            plan_artifact_path: None,
+            plan_checklist: Vec::new(),
+            impacted_related_files: Vec::new(),
             pending_skill_proposals: Vec::new(),
             cancellation: None,
             ast_cache: crate::mcp::tools::context_cache::AstResponseCache::default(),
@@ -286,6 +301,7 @@ impl ServerState {
             if !self.authorized_files.contains(&clean) {
                 self.authorized_files.push(clean.clone());
             }
+            self.impacted_related_files.retain(|f| f != &clean);
             if !self.dirty_files.contains(&clean) {
                 self.dirty_files.push(clean);
             }
@@ -304,6 +320,7 @@ impl ServerState {
             if !self.modified_files.contains(&clean) {
                 self.modified_files.push(clean.clone());
             }
+            self.impacted_related_files.retain(|f| f != &clean);
             if !self.dirty_files.contains(&clean) {
                 self.dirty_files.push(clean);
             }
@@ -332,6 +349,39 @@ impl ServerState {
             self.ast_cache.invalidate_file(f);
         }
         dirty
+    }
+
+    pub fn record_impacted_related_files(&mut self, files: &[String]) {
+        for raw in files {
+            let clean = raw
+                .trim()
+                .trim_start_matches("./")
+                .trim_start_matches(".\\")
+                .trim_start_matches(['/', '\\'])
+                .replace('\\', "/");
+            if clean.is_empty()
+                || self.authorized_files.contains(&clean)
+                || self.modified_files.contains(&clean)
+                || self.impacted_related_files.contains(&clean)
+            {
+                continue;
+            }
+            self.impacted_related_files.push(clean);
+        }
+    }
+
+    pub fn pending_checklist_items(&self) -> Vec<&str> {
+        self.plan_checklist
+            .iter()
+            .filter(|item| !item.done)
+            .map(|item| item.text.as_str())
+            .collect()
+    }
+
+    pub fn clear_plan_tracking(&mut self) {
+        self.plan_artifact_path = None;
+        self.plan_checklist.clear();
+        self.impacted_related_files.clear();
     }
     pub fn is_edit_allowed(&self) -> bool {
         WorkflowStage::parse(&self.workflow_stage).is_some_and(WorkflowStage::is_edit_stage)

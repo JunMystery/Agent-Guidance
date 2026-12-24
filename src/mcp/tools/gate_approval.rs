@@ -48,6 +48,18 @@ pub(crate) fn validate_approval_not_question_response(
     None
 }
 
+fn format_checklist_note(state: &ServerState) -> String {
+    if state.plan_checklist.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nPlan Checklist Tracked: {} item(s) ({} pending).",
+            state.plan_checklist.len(),
+            state.pending_checklist_items().len()
+        )
+    }
+}
+
 pub(crate) fn handle_approve_plan(
     arguments: &Value,
     state: &mut ServerState,
@@ -100,8 +112,33 @@ pub(crate) fn handle_approve_plan(
         }
     }
 
-    let (auto_paths, plan_source) =
-        super::gate_plan_parser::auto_discover_plan_paths(proj_path, arguments, state);
+    let plan_analysis =
+        super::gate_plan_parser::analyze_plan_artifact(proj_path, arguments, state);
+    if let Some((ref analysis, ref plan_path)) = plan_analysis
+        && crate::context::quality::config::load_project_config(proj_path)
+            .effective_require_plan_critique()
+        && (!analysis.has_critique_section || !analysis.has_impact_section)
+    {
+        let mut missing = Vec::new();
+        if !analysis.has_critique_section {
+            missing.push("Critical Challenge / Trade-offs (e.g. `## Critical Challenge & Trade-offs`)");
+        }
+        if !analysis.has_impact_section {
+            missing.push("Cross-Feature Impact Analysis (e.g. `## Cross-Feature Impact Analysis`)");
+        }
+        state.plan_approved = false;
+        let _ = state.auto_checkpoint(proj_path);
+        return format!(
+            "# Workflow Gate: [approve_plan]\n\nStatus: BLOCKED (PLAN_CRITIQUE_REQUIRED)\n- Plan Artifact: `{}`\n- Missing Section(s): {}\n\nAdd concrete content under the missing section(s) before approving this plan (or set `[workflow] require_plan_critique = false` in `.agent-guidance.toml`).",
+            plan_path.display(),
+            missing.join("; ")
+        );
+    }
+
+    let (auto_paths, plan_source) = match &plan_analysis {
+        Some((analysis, path)) => (analysis.target_paths.clone(), Some(path.clone())),
+        None => (Vec::new(), None),
+    };
     let mut auto_count = 0;
     for ap in auto_paths {
         if !paths.contains(&ap) {
@@ -134,6 +171,13 @@ pub(crate) fn handle_approve_plan(
 
         state.approve_plan();
         state.clear_deferred_authorized_paths();
+        if let Some((ref analysis, ref plan_path)) = plan_analysis {
+            state.plan_artifact_path = Some(plan_path.to_string_lossy().to_string());
+            state.plan_checklist = analysis.checklist_items.clone();
+        }
+        let related_on_approve =
+            super::gate_edit_single::collect_related_files_for_paths(proj_path, &paths);
+        state.record_impacted_related_files(&related_on_approve);
         let _ = state.set_stage("Build");
         let justification = arguments
             .get("justification")
@@ -161,26 +205,33 @@ pub(crate) fn handle_approve_plan(
         } else {
             String::new()
         };
+        let checklist_note = format_checklist_note(state);
 
         return format!(
-            "# Workflow Gate: [approve_plan & pre-authorized]\n\nStatus: PASSED | Plan Approved: true | Stage: {}\nBatch Pre-Authorization: {} file(s) processed.{}\n\n{}",
+            "# Workflow Gate: [approve_plan & pre-authorized]\n\nStatus: PASSED | Plan Approved: true | Stage: {}\nBatch Pre-Authorization: {} file(s) processed.{}{}\n\n{}",
             state.workflow_stage,
             paths.len(),
             auto_note,
+            checklist_note,
             batch_report
         );
     }
 
     state.approve_plan();
     state.clear_deferred_authorized_paths();
+    if let Some((ref analysis, ref plan_path)) = plan_analysis {
+        state.plan_artifact_path = Some(plan_path.to_string_lossy().to_string());
+        state.plan_checklist = analysis.checklist_items.clone();
+    }
     let _ = state.set_stage("Build");
     if has_explicit_arch && is_valid_architecture_pattern(&arch_pattern) {
         state.active_architecture_pattern = Some(arch_pattern);
     }
     let _ = state.auto_checkpoint(proj_path);
+    let checklist_note = format_checklist_note(state);
     format!(
-        "# Workflow Gate: [approve_plan]\n\nStatus: PASSED | Plan Approved: true | Stage: {}",
-        state.workflow_stage
+        "# Workflow Gate: [approve_plan]\n\nStatus: PASSED | Plan Approved: true | Stage: {}{}",
+        state.workflow_stage, checklist_note
     )
 }
 
@@ -321,11 +372,35 @@ pub(crate) fn output_indicates_failure(output: &str) -> bool {
     false
 }
 
+fn format_self_repair_directive(state: &ServerState) -> String {
+    let pending: Vec<&String> = state
+        .impacted_related_files
+        .iter()
+        .filter(|f| !state.authorized_files.contains(*f) && !state.modified_files.contains(*f))
+        .take(8)
+        .collect();
+    if pending.is_empty() {
+        return "\n\n**Self-Repair Directive**: Trace the root cause across failing files and their callers/dependents, authorize & fix all affected files together, and re-run verification until green before reporting back.".to_string();
+    }
+    let list = pending
+        .iter()
+        .map(|f| format!("`{}`", f))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "\n\n**Self-Repair Directive**: Inspect the failing files and related dependent/co-change files ({}), authorize & fix all affected files together, and re-run verification until green before reporting back.",
+        list
+    )
+}
+
 pub(crate) fn handle_pass_verification(
     arguments: &Value,
     state: &mut ServerState,
     proj_path: &Path,
 ) -> String {
+    super::gate_plan_parser::sync_checklist_from_disk(state);
+    super::gate_plan_parser::apply_completed_items(state, arguments);
+
     let output = arguments
         .get("verification_output")
         .or_else(|| arguments.get("command_output"))
@@ -341,8 +416,9 @@ pub(crate) fn handle_pass_verification(
             state.verification_passed = false;
             let _ = state.auto_checkpoint(proj_path);
             return format!(
-                "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_EXIT_CODE_NONZERO) | Exit Code: {}\n\nVerification command exited with non-zero status. Fix failing checks and re-run verification before calling `pass_verification`.",
-                code
+                "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_EXIT_CODE_NONZERO) | Exit Code: {}\n\nVerification command exited with non-zero status. Fix failing checks and re-run verification before calling `pass_verification`.{}",
+                code,
+                format_self_repair_directive(state)
             );
         }
     }
@@ -375,15 +451,50 @@ pub(crate) fn handle_pass_verification(
     {
         state.verification_passed = false;
         let _ = state.auto_checkpoint(proj_path);
-        return "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_OUTPUT_FAILED)\n\nVerification output contains failure indicators (`0 passed`, `failed`, `failures:`, `error[E`, or `FAIL`). Fix the failing checks and re-run verification before calling `pass_verification`.".to_string();
+        return format!(
+            "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_OUTPUT_FAILED)\n\nVerification output contains failure indicators (`0 passed`, `failed`, `failures:`, `error[E`, or `FAIL`). Fix the failing checks and re-run verification before calling `pass_verification`.{}",
+            format_self_repair_directive(state)
+        );
     }
 
     state.verification_passed = true;
     state.fix_attempts = 0;
     let _ = state.auto_checkpoint(proj_path);
+    let pending_related: Vec<&String> = state
+        .impacted_related_files
+        .iter()
+        .filter(|f| !state.authorized_files.contains(*f) && !state.modified_files.contains(*f))
+        .take(10)
+        .collect();
+    let related_note = if pending_related.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\n### Impacted Related Files Review\nConfirm these dependent/co-change files remain compatible before finishing:\n{}",
+            pending_related
+                .iter()
+                .map(|f| format!("- `{}`", f))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    };
+    let pending_plan = state.pending_checklist_items();
+    let plan_note = if pending_plan.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\n### Pending Plan Checklist ({})\nComplete and mark `[x]` in `implementation_plan.md` (or pass `completed_items`) before exiting to Proposal/Review:\n{}",
+            pending_plan.len(),
+            pending_plan
+                .iter()
+                .map(|t| format!("- [ ] {}", t))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    };
     format!(
-        "# Workflow Gate: [pass_verification]\n\nStatus: PASSED | Plan Approved: {} | Stage: {} | Verification Passed: true | Fix Attempts: 0\n\nVerification passed and recorded in session checkpoint.",
-        state.plan_approved, state.workflow_stage
+        "# Workflow Gate: [pass_verification]\n\nStatus: PASSED | Plan Approved: {} | Stage: {} | Verification Passed: true | Fix Attempts: 0\n\nVerification passed and recorded in session checkpoint.{}{}",
+        state.plan_approved, state.workflow_stage, related_note, plan_note
     )
 }
 
