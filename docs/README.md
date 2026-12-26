@@ -10,8 +10,9 @@ Agent Guidance MCP documentation — organized by topic.
 |---|---|
 | [Installation](installation.md) | Automatic and manual setup |
 | [Getting Started](getting-started.md) | First-time walkthrough |
-| [Usage Guide](usage.md) | Recommended agent workflows and examples |
-| [Dashboard & GraphRAG](dashboard.md) | Embedded telemetry dashboard, invocation charts, and visual code graph |
+| [Usage Guide](usage.md) | Recommended agent workflows and multi-week patterns |
+| [Production Case Studies](case-studies.md) | Anonymized multi-week telemetry, vector DB scale, and code-read accounting scope |
+| [Dashboard & 3 Code Graphs](dashboard.md) | Embedded HTML Command Deck, 3 interactive code graphs, and REST API |
 
 ## Client Setup
 
@@ -58,4 +59,5 @@ Guides for configuring the MCP server with specific AI coding clients.
 | Doc | Summary |
 |---|---|
 | [Architecture](ARCHITECTURE.md) | Daemon topology, GraphRAG, ML pipeline, and CLI reference |
+| [Visual Assets & Image Prompts](images/IMAGE_PROMPTS.md) | Light-paper sketch style guide and reproducible prompts for README diagrams |
 | [Development Guide](development.md) | Tests, project structure, maintainer notes |

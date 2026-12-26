@@ -109,7 +109,7 @@ Read code context and simultaneously authorize file modifications in **1 turn**,
 
 ### Clustered Read & Universal Target Path Spec
 
-Inspect multiple related files, exact AST symbols, and line slices in a single turn under a 1,000-line budget:
+Inspect multiple related files, exact AST symbols, and line slices in a single turn under a `1,600`-line cluster budget (configurable via `.agent-guidance.toml`):
 
 ```json
 {
@@ -152,6 +152,10 @@ To prevent redundant Tree-sitter AST parsing and filesystem stat roundtrips when
 - **Dual Invalidation Strategy**: Validates TTL alongside zero-cost filesystem `mtime` checks (`fs::metadata(path).modified()`). If any external process, IDE editor, or Git command modifies the file on disk, the cache is instantly bypassed.
 - **Event-Driven Eviction**: File modification signals within the agent workflow (`record_modified_file`, `drain_dirty_files`) immediately evict cached slices for affected files.
 - **Transparent Telemetry**: Cache hits are transparently annotated with `[ag: AST Response Cache Hit (freshness: Xs/30s)]` while always executing fresh edit authorizations (`helpers_auth`) and updating rollback snapshots.
+
+### Live OS File Watcher & Write-Through Sync
+
+An OS `notify` filesystem watcher automatically re-indexes modified source files into `.agent-context/code_graph.db` in real time, so you rarely need manual `--reindex` runs. When an agent edits a file and needs immediate graph freshness before the next lookup, `workflow_gate(action="sync_file" | "invalidate", project_path="...", relative_path="...")` triggers an instant write-through AST re-index.
 
 ### Call Graph & Blast Radius Analysis
 
@@ -234,6 +238,33 @@ Authorize single files or batch related domain files together; when a file excee
 }
 ```
 
+### Test-Safety Blocker, Empirical Verification & CI Guard
+
+Register verification expectations with `guidance(operation="verify")` and record real command output with `workflow_gate(action="pass_verification")`:
+
+```json
+{
+  "operation": "verify",
+  "project_path": "/absolute/path/to/project",
+  "verification_command": "cargo test",
+  "expected_output_keyword": "test result: ok"
+}
+```
+
+- **Blocking checks (`TEST_SAFETY_VIOLATION`)**:
+  - `VERIFY_COMMAND_PROD_TARGET`: blocks production or destructive targets in verification commands (`NODE_ENV=production`, `APP_ENV=production`, `DROP DATABASE`, `TRUNCATE TABLE`, `rm -rf /`, etc.).
+  - `TEST_MOCK_NAMESPACE_MISMATCH`: catches Python `patch("...")` and JS `jest.mock`/`vi.mock` path mismatches that silently execute live code instead of the mock.
+- **Safety advisories** (opt out intentionally via `test-safety-allow: <tag>`): flags `TEST_UNVERIFIED_SIDE_EFFECT_MOCK` (mocks without call assertions), `TEST_UNSANDBOXED_REAL_STATE` (direct references to `APPDATA`, `HOME`, `~/.config`, `DATABASE_URL`, etc. without a temp/in-memory sandbox), `TEST_UNSANDBOXED_APP_INIT`, and persistence write-boundary risks.
+- **Empirical proof enforcement**: `pass_verification` rejects non-zero `exit_code`, missing `expected_output_keyword`, and `0 passed` / failure output patterns so agents cannot report unverified passes.
+- **Standalone CI guard**: run `agent-guidance --check` (blockers only) or `agent-guidance --check --strict` (blockers + advisories) in local scripts or CI pipelines.
+
+### Pre-Edit Snapshot Diff & 1-Command Rollback
+
+Every edit authorization stores pre-edit file snapshots under `.agent-context/snapshots/{session_id}/`:
+
+- **Inspect changes**: `session_continuity(operation="diff", project_path="...")` reports modified files and line deltas against session snapshots.
+- **Restore cleanly**: `workflow_gate(action="rollback", project_path="...")` restores the pre-edit session snapshot in one command before touching Git.
+
 ---
 
 ## Example 4: Session Memory & Continuity (`session_continuity`)
@@ -271,6 +302,20 @@ Generate cross-agent session handoff summary (resolves pre-edit snapshots from `
 
 ---
 
+## Multi-Week & Loop-Free Session Patterns
+
+To sustain week-long tasks across 40k-227k+ LOC repositories without context collapse, drift, or retry loops:
+
+1. **Ground searches in the per-project Vector DB & Code Graph**: Call `project_context(operation="search", ...)` with natural-language queries (hybrid FTS5 + Int8 ONNX vectors + learned aliases) and `subgraph_bundle` (`< 250 LOC`) instead of scanning directories or dumping full files.
+2. **Record architectural rules early**: Save persistent invariants with `session_continuity(operation="learn", ..., pinned=true)` so every new `task_pipeline` turn re-injects them automatically.
+3. **Checkpoint across restarts**: Use `session_continuity(operation="save")` and `session_continuity(operation="handoff", next_action="...")` to resume cleanly with pre-edit snapshot diffs intact.
+4. **Close every plan item before finishing**: Keep `implementation_plan.md` updated (`[x]`) or pass `completed_items` to `workflow_gate` so the `PLAN_INCOMPLETE` gate verifies 100% completion.
+5. **Respect `impacted_related_files` & the 3-Attempt Circuit Breaker**: When verification fails, inspect the surfaced Self-Repair Directives and dependent/co-change files together before retrying. After 3 consecutive failed fixes, stop editing, inspect snapshot diffs or roll back, and reassess the root cause.
+
+See [Production Case Studies](case-studies.md) for anonymized telemetry from multi-week runs.
+
+---
+
 ## Security Verification & Binary Provenance
 
 Verify binary integrity, publisher identity, and platform digital signatures directly from the CLI:
@@ -286,20 +331,27 @@ Outputs a structured provenance report:
 - **Target & Commit**: Build architecture and Git commit hash
 - **Signature Status**: Platform digital signature validity (Windows Authenticode, macOS codesign, Linux GPG)
 
+### 100% Local-First Privacy
+
+- **Zero cloud code uploads**: `.agent-context/code_graph.db`, skill vectors, Int8 ONNX inference, and `~/.agent-guidance/usage.db` stay strictly on your local machine (or your private LAN ML worker protected by Bearer authentication).
+- **No external telemetry**: Usage metrics and session snapshots are written solely to local SQLite/JSON files; nothing phones home to third-party SaaS services.
+
 ---
 
 ## Token Guidance & Best Practices
 
 - **Project-Adaptive Cohesion & Function Complexity**: File-size thresholds adapt to the repository (`code_graph.db` + `.agent-guidance.toml`) with no hard 300/150 LOC file cap. Keep cohesive files intact, keep functions focused (`<= 60 LOC`, cyclomatic `<= 10`, cognitive `<= 15`, nesting `<= 4`), organize by domain/feature, and run language static linters (`cargo clippy`, `eslint`, `ruff`, `golangci-lint`); tests, docs, data, configs, assets, and `.mdc` files are exempt.
 - **Reusability-First & DRY**: Prefer reusable UI components, design tokens/assets, parameterized functions/helpers, and data-driven configs/constants over hardcoded code across all GUIs and languages (search existing shared code first; avoid premature over-abstraction).
+- **Code-Read Token Savings Scope**: Measured token savings (`99.7% - 99.8%` in [Production Case Studies](case-studies.md)) come from ML + FTS5 discovery followed by AST-sliced reads (`target_symbol`, Structural Skeletons, Zoom Reads, `400L`/`800L` caps, `1,600L` cluster budget). `compress_markdown` is intentionally skipped on source code reads (`skip_compression`) so returned code is never modified; user prompts, reasoning tokens, and generated code output are unchanged.
 - **Rule Precedence Hierarchy**: User's main rules (`AGENTS.md`, `RULES.md`, system prompt) always take precedence over injected MCP tool micro-rules.
 - **Targeted Reads**: Prefer `target_symbol` or `start_line`/`end_line` ranges over whole-file dumps.
 - **Tree Scans**: Use `max_depth=3` (default) for balanced project overview.
-- **Avoid Duplication**: Search for existing utilities with `project_context(operation="reusable")` before adding new helper logic.
+- **Avoid Duplication**: Search for existing utilities and ML semantic clones (`cosine >= 0.88`) with `project_context(operation="reusable")` before adding new helper logic.
 
 ## Related Docs
 
+- [Production Case Studies](case-studies.md)
 - [MCP Surface Reference](reference/mcp-surface.md)
-- [Dashboard Guide](dashboard.md)
+- [Dashboard & 3 Code Graphs](dashboard.md)
 - [Client Configuration](setup/client-configuration.md)
 - [Architecture](ARCHITECTURE.md)

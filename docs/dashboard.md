@@ -38,6 +38,8 @@ agent-guidance --dashboard -p "e:\Github\MyProject"
 
 ## Views & Features
 
+![Embedded HTML Command Deck and 3 Interactive Code Graphs](images/html-dashboard-3-graphs.png)
+
 The web dashboard is organized into primary views accessible via the responsive sidebar:
 
 ### Performance & Zero-Freeze Telemetry Loop
@@ -50,7 +52,7 @@ The web dashboard is organized into primary views accessible via the responsive 
 - **Agent Invocations & Latency Wave**: Dual-axis spline chart displaying hourly tool invocations (left Y-axis) correlated with average execution latency in milliseconds (right Y-axis), tracking activity against the user's system timezone across the past 24 hours.
 - **Executive Metric Cards & KPI Header**:
   - Total Operations / Tool Invocations executed across sessions.
-  - Context Shielded (Avoided tokens vs. baseline density multiplier, strictly clamped $\ge 0$).
+  - Context Shielded (Avoided MCP payload tokens vs. baseline density multiplier, strictly clamped >= 0. Predominantly reflects code-read savings where `tokens_original` is the full-file baseline and `tokens_optimized` is the AST-sliced/skeletonized MCP payload — not total LLM conversation tokens; see [Production Case Studies](case-studies.md)).
   - Graph Precision (% AST noise filtered against the function-aware token read budget, strictly clamped $\ge 0\%$).
   - Average execution latency (ms).
   - Context reduction percentage (typically 30–50% savings).
@@ -161,7 +163,9 @@ curl "http://127.0.0.1:11997/api/logs?page=1&limit=20&search=workflow_gate"
 
 ## Related Documentation
 
+- [Production Case Studies](case-studies.md)
 - [Getting Started](getting-started.md)
 - [Architecture & Daemon Design](ARCHITECTURE.md)
+- [Visual Assets & Image Prompts](images/IMAGE_PROMPTS.md)
 - [Client Configuration](setup/client-configuration.md)
 - [MCP Surface Reference](reference/mcp-surface.md)

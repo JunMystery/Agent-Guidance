@@ -39,8 +39,8 @@ IDE 3 → agent-guidance (PROXY) ── stdin/stdout ──┘
 
 | Component | Shared? | Notes |
 |---|---|---|
-| BERT embedding model | Shared (`OnceLock`) | `intfloat/multilingual-e5-small` (384-dim), ~118 MB RSS, loaded in background |
-| Cross-encoder | Shared (`OnceLock`) | `cross-encoder/ms-marco-MiniLM-L-6-v2` (512-token truncation, pair encoding), ~80 MB RSS |
+| Embedding model | Shared (`OnceLock`) | `Snowflake/snowflake-arctic-embed-s` Int8 ONNX (~34 MB, 384-dim; Candle FP32 fallback), loaded in background |
+| Cross-encoder | Shared (`OnceLock`) | `cross-encoder/ms-marco-MiniLM-L-6-v2` Int8 ONNX (~23 MB, 512-token truncation, pair encoding) |
 | Passage embeddings (629 embedded skills) | Shared (`OnceLock<RwLock<...>>`) | Instant ~0.1ms load from precomputed binary; local warmup persisted to `~/.agent-guidance/passage_vectors.bin` |
 | ServerState (workflow stage, plan) | Per connection | Each IDE session has isolated state |
 | Usage telemetry | Centralized | `~/.agent-guidance/usage.db` (SQLite WAL + `busy_timeout`) |
@@ -69,6 +69,15 @@ MCP `initialize` returns immediately (< 2ms) while models warm up on a backgroun
 - **Instant reconnect**: Subsequent IDEs connect in ~0.1ms with zero cold start
 - **Zero fate-sharing**: Closing one IDE never tears down the shared daemon for other open IDEs
 - **IDE-aware idle cleanup**: 60s idle cooldown (only after all 26 monitored IDE binaries exit) prevents premature model eviction and zombie processes
+
+## Cross-IDE Session Handoff & Live Workspace Sync
+
+- **Switch IDEs mid-task**: Call `session_continuity(operation="handoff", project_path="...", next_action="...")` to generate a structured handoff summary referencing pinned project rules (`.agent-context/learnings.md`) and shared pre-edit snapshots (`.agent-context/snapshots/{session_id}/`).
+- **Live OS file watcher**: The daemon's OS `notify` watcher automatically updates `.agent-context/code_graph.db` whenever files change on disk from any open editor, avoiding stale graph edges or manual `--reindex` runs.
+
+## 100% Local-First Privacy
+
+- All IPC traffic (`\\.\pipe\agent-guidance-mcp` or `~/.cache/agent-guidance/mcp.sock`), per-project code graphs, Int8 ONNX inference, and `~/.agent-guidance/usage.db` telemetry remain strictly local — or on your private LAN ML worker protected by Bearer auth — with zero cloud source uploads.
 
 ## RAM Usage Estimates (Local Standalone Mode)
 

@@ -1,14 +1,21 @@
 # Getting Started with Agent Guidance MCP
 
-Agent Guidance MCP is a 100% Native Rust MCP server that gives AI coding agents standards guidance, skill references, workflow prompts, bounded project code context, and token optimization — all over Stdio transport.
+[Back to README](../README.md) | [Docs Hub](README.md)
+
+Agent Guidance MCP is a **100% Native Rust 2024 Edition** MCP server that keeps AI coding agents grounded, critical, and loop-free across multi-week sessions on real repositories. It provides a per-project Code Graph + Vector DB, local Int8 ONNX ML discovery, AST-sliced code reads, upfront plan critique and completion gates, and an embedded HTML Command Deck with 3 interactive code graphs.
 
 ## Quick Start
 
 ### 1. Install
 
-**Windows (PowerShell / CMD):**
+**Universal NPX (Windows, macOS, Linux):**
+```bash
+npx -y github:JunMystery/Agent-Guidance --setup
+```
+
+**Windows (PowerShell In-Memory):**
 ```powershell
-powershell -ExecutionPolicy Bypass -Command "iwr https://raw.githubusercontent.com/JunMystery/Agent-Guidance/main/scripts/install.ps1 -OutFile $env:TEMP\i.ps1; & $env:TEMP\i.ps1"
+irm https://raw.githubusercontent.com/JunMystery/Agent-Guidance/main/scripts/install.ps1 | iex
 ```
 
 **Linux / macOS:**
@@ -16,55 +23,69 @@ powershell -ExecutionPolicy Bypass -Command "iwr https://raw.githubusercontent.c
 curl -fsSL https://raw.githubusercontent.com/JunMystery/Agent-Guidance/main/scripts/install.sh | bash
 ```
 
-See [Installation](installation.md) for manual setup.
-
-### 2. Verify
-
-Test the server with MCP Inspector:
-
+**macOS Homebrew:**
 ```bash
-DANGEROUSLY_OMIT_AUTH=true npx @modelcontextprotocol/inspector target/release/agent-guidance
+brew install JunMystery/tap/agent-guidance
 ```
 
-### 3. Use in your workflow
+Verify installation and binary integrity:
+```bash
+agent-guidance --verify-setup
+agent-guidance --fingerprint
+```
 
-Every session starts with a single call:
+See [Installation](installation.md) for source builds and troubleshooting.
+
+### 2. Use in Your Workflow
+
+Every coding session starts with a single call:
 
 ```python
 task_pipeline(task="Describe what you're building", project_path=".", phase="plan")
 ```
 
-This returns skill recommendations, project tree, and code search — all in one optimized call.
-
-Then use the other tools as needed:
+This initializes project boundaries, detects architecture, runs Turn 1 hybrid skill discovery, injects pinned learnings, and unlocks gated tools.
 
 | Tool | When to call | Mandatory Parameters |
-|---|---|---|
-| `select_skills(skills=[...])` | Inject selected skills into conversation context | `skills` |
-| `guidance(operation="search", query=...)` | Find relevant skills, blueprints, and standards | `operation`, `query` |
-| `project_context(operation="read", ...)` | Read exact symbols and inspect code graphs (300-line token read cap) | `operation`, `project_path`, `relative_path` |
-| `workflow_gate(action="authorize_edit", ...)` | Authorize file edits with AST complexity & domain cohesion advisories | `action`, `project_path`, `relative_path` |
-| `workflow_gate(action="set_stage", ...)` | Transition workflow stages (`Context → Plan → Build...`) | `action`, `target_stage` |
-| `session_continuity(operation="save", ...)` | Save session memory across restarts | `operation`, `project_path` |
+| :--- | :--- | :--- |
+| `select_skills(skills=[...])` | Load matched skills (auto-selected by default when Auto Skill Selection is ON) | `skills` |
+| `guidance(operation="search"\|"verify", ...)` | Search skills/standards or register empirical verification contracts | `operation`, `query` or `verification_command` |
+| `project_context(operation="search"\|"read"\|"subgraph_bundle", ...)` | Hybrid ML + FTS5 discovery and function-aware AST-sliced reads (`400L` default / up to `800L` per symbol, configurable via `.agent-guidance.toml`) | `operation`, `project_path` |
+| `workflow_gate(action="approve_plan"\|"authorize_edit"\|"pass_verification", ...)` | Enforce critique & completion gates, authorize edits with snapshots, sync related files, and record verification | `action`, `project_path` |
+| `session_continuity(operation="save"\|"load"\|"learn"\|"handoff", ...)` | Persist multi-week checkpoints, pinned learnings, and snapshot diffs | `operation`, `project_path` |
 
 ## Key Concepts
 
-### Priority Gate
-`task_pipeline` must be called before code inspection or edit tools. This ensures the agent always has project context before acting.
+### Per-Project Code Graph & Local Vector DB
+Each repository maintains `.agent-context/code_graph.db` storing Tree-sitter AST symbols, call/import edges, intra-procedural data-flow edges, co-change edges, learned aliases, 3-level Leiden communities, and per-project `symbol_vectors` / `chunk_vectors`. Local Int8 ONNX ML powers natural-language code search, GraphRAG context-gated skill matching, semantic clone detection (`cosine >= 0.88`), and optional per-project code-specialized embedding models under `.agent-guidance.toml` `[ml]`.
 
-### Workflow Stages & Edit Governance
-The server enforces a 7-stage lifecycle: `Context → Plan → Ask_Revise → Build → Test_Recheck → Fix → Proposal / Review`. Use `workflow_gate` to manage transitions. Edits are only allowed in `Build` stage with `plan_approved=true`, authorized per-file via `workflow_gate(action="authorize_edit")`.
+### Honest Code-Read Payload Shield
+Token savings happen predominantly (`99.7% - 99.8%` in production telemetry) at the **Code Inspection & Retrieval layer** (`project_context read` / `cluster_read`): ML + FTS5 discovery pinpoints the right file/symbol first, then AST extraction, Structural Skeletons, Zoom Reads, and function-aware caps (`400L` default / up to `800L` per symbol, `1,600L` cluster budget) avoid full-file dumps. Returned source code intentionally skips `compress_markdown` (`skip_compression`) so code is never altered; user prompts, reasoning tokens, and generated output are outside MCP scope.
 
-### Token Optimization & Context Shield
-Every MCP response is filtered through a language-aware compressor that strips redundant comments, collapses whitespace, and caps reads at 300 lines per request to protect token budgets — shielding your prompt context from token bloat.
+### Auto Skill Selection, Critique & End-to-End Persistence
+- **AI + ML Skill Selection (Auto & Manual)**: Natural-language prompts are analyzed by local Int8 ONNX ML (vector search + GraphRAG code-vector context gating + project tech/language filter + MiniLM Cross-Encoder reranking) and then evaluated by the AI coding agent to auto-select only genuinely relevant matches when **Auto Skill Selection** is ON (`SKILL_AUTO_SELECT`, default — no extra LLM API key needed inside the MCP server). Users can take manual control anytime by toggling Auto OFF globally or per project in Dashboard `#rules` (`SKILL_PROPOSAL` + `ask_question` confirmation), naming or `/<skill>`-mentioning skills directly in the prompt (pinned first at score `1.0`), or invoking `select_skills` / browsing `#skills` directly.
+- **`PLAN_CRITIQUE_REQUIRED`**: When a plan artifact exists, `approve_plan` requires non-empty critique/trade-off and cross-feature impact sections plus explicit human approval.
+- **`PLAN_INCOMPLETE`**: Blocks exiting `Proposal`/`Review` until every `- [ ]` checklist item in `implementation_plan.md` is completed.
 
-### Skill Catalog
-629 embedded skills with precomputed semantic passage vectors covering backend, frontend, testing, security (OWASP), Cloudflare platform & Workers, DevOps, data, research, UI/UX, and 12+ language ecosystems. Loaded via `select_skills` or `guidance(operation="get", topic="<name>")` (alias: `identifier`) — no context wasted on unused skills.
+### Edit Risk Assessment, Self-Repair & 3-Attempt Fix Circuit Breaker
+Edit authorizations score target files from `code_graph.db` (**Low** `< 3`, **Medium** `3-8`, **High / Critical Hub** `> 8` incoming dependents, blocking unapproved core edits without test-mitigation justification via `HIGH_RISK_JUSTIFICATION_REQUIRED`), enforce concurrent file-lease locks (`CONCURRENT_EDIT_CONFLICT`), surface `dependent_files` and co-change alerts (`impacted_related_files`), and capture pre-edit rollback snapshots. Verification failures emit Self-Repair Directives, and **3 consecutive failed fix attempts** trip the Fix Circuit Breaker to halt blind retry loops.
+
+### Test-Safety Blocker, Empirical Verification & Standalone CI Guard
+Before running verification, `TEST_SAFETY_VIOLATION` blocks destructive/prod targets (`NODE_ENV=production`, `DROP DATABASE`, `TRUNCATE TABLE`, `rm -rf /`) and mock namespace mismatches (`TEST_MOCK_NAMESPACE_MISMATCH`), while flagging unsandboxed live-state writes. `pass_verification` checks real `exit_code == 0`, `expected_output_keyword`, and rejects `0 passed` false positives; run the same checks standalone via `agent-guidance --check --strict`. See [Usage Guide](usage.md#test-safety-blocker-empirical-verification--ci-guard).
+
+### Fast-Path, Live File Watcher, Rollback & Local-First Privacy
+- **Minor Task Fast-Path (`is_minor=true`)**: Trivial typo, doc, or small bug fixes skip planning and skill prompts while staying capped at 1 code file or 3 doc files.
+- **Live OS File Watcher & 1-Command Rollback**: An OS `notify` watcher keeps `.agent-context/code_graph.db` fresh automatically, while `session_continuity(operation="diff")` and `workflow_gate(action="rollback")` inspect or restore pre-edit snapshots in one command.
+- **Shared Multi-IDE Daemon & Cross-IDE Handoff**: One singleton daemon serves all open IDEs (auto-sleeps after 60s idle), and `session_continuity(operation="handoff")` transfers context cleanly between agents ([Multi-IDE Guide](integrations/multi-ide.md)).
+- **100% Local-First Privacy**: Code graphs, Int8 ONNX inference, and telemetry stay strictly local (or on your private LAN worker with Bearer auth) with zero cloud uploads and verifiable `--fingerprint` binary provenance.
+
+### Embedded HTML Command Deck (`http://127.0.0.1:11997`)
+Run `agent-guidance --dashboard` to inspect telemetry and **3 interactive code graphs** (File Dependencies 3D/2D, File Functions Drill-Down Pods, and Symbol Graph Radial Edge Bundling), edit micro-rules, and manage all 629 skills.
 
 ## Next Steps
 
-- [Usage Guide](usage.md) — detailed workflow examples
+- [Production Case Studies](case-studies.md) — anonymized multi-week evidence and accounting scope
+- [Usage Guide](usage.md) — multi-week session patterns and detailed examples
+- [Dashboard & 3 Code Graphs](dashboard.md) — embedded HTML Command Deck guide
 - [MCP Surface](reference/mcp-surface.md) — all 6 tools, resources, and error codes
-- [Dashboard Guide](dashboard.md) — real-time web telemetry and architecture graph
-- [Installation](installation.md) — manual setup and configuration
-- [Architecture](ARCHITECTURE.md) — how the server works internally
+- [Architecture](ARCHITECTURE.md) — internals, daemon lifecycle, and ML pipeline

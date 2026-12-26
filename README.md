@@ -1,58 +1,112 @@
 # Agent Guidance MCP Server
 
-[![Releases](https://img.shields.io/github/v/release/JunMystery/Agent-Guidance?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases)
 [![Version](https://img.shields.io/badge/Version-v2.1.1-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.1.1)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Rust 2024](https://img.shields.io/badge/Rust-2024_Edition-0D9488.svg?style=flat-square)](Cargo.toml)
+[![MCP](https://img.shields.io/badge/Protocol-MCP-1E242B.svg?style=flat-square)](docs/reference/mcp-surface.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-64748B.svg?style=flat-square)](LICENSE)
 
-![Agent Guidance Hero Banner](docs/images/hero-banner.png)
+![Agent Guidance Sketch Hero](docs/images/hero-sketch.png)
 
-> **The Architectural Conductor and Context Engine for AI Coding Agents.**
-> Built in Rust for speed and low memory overhead, Agent Guidance supervises autonomous coding agents across **Claude Code, Cursor, Windsurf, Gemini CLI, GitHub Copilot, OpenCode, Codex, and Antigravity**. It combines a **Hierarchical Leiden GraphRAG** code index, **Tree-Sitter AST complexity analysis**, **LSP & Data-Flow tracing**, **629 embedded domain skills** via two-stage neural retrieval, **session-deduplicated MCP token compaction**, and a **real-time Web Command Deck**.
+> **Keep AI Coding Agents Grounded for Weeks, Not Minutes.**
+> Built in Rust 2024 for speed and low memory overhead, Agent Guidance supervises autonomous coding agents across **Antigravity, Claude Code, Cursor, Windsurf, Gemini CLI, GitHub Copilot, OpenCode, and Codex**. It pairs a **per-project Code Graph + Vector DB** (`.agent-context/code_graph.db`) and **local Int8 ONNX ML** with **upfront critical challenge & plan-completion gates**, **loop-free self-repair & pre-edit snapshots**, **629 embedded domain skills**, and an **embedded HTML Command Deck featuring 3 interactive code graphs**. Everything runs **100% local-first** (or on your private LAN worker) with zero cloud code uploads and SHA-256 signed binary provenance (`--fingerprint`).
 
 ---
 
 ## Table of Contents
 
-- [Why Agent Guidance?](#why-agent-guidance)
+- [Proven in Production](#proven-in-production)
+- [What Token Savings Cover (and Do Not Cover)](#what-token-savings-cover-and-do-not-cover)
+- [Why Long AI Sessions Drift — And How Agent Guidance Stays On Track](#why-long-ai-sessions-drift--and-how-agent-guidance-stays-on-track)
 - [Quickstart & Installation](#quickstart--installation)
 - [Supported IDEs & Setup Guides](#supported-ides--setup-guides)
-- [Hierarchical GraphRAG, LSP & Data-Flow Engine](#hierarchical-graphrag-lsp--data-flow-engine)
-- [Guardrail Lifecycle, AST Quality & Test Safety](#guardrail-lifecycle-ast-quality--test-safety)
-- [MCP Token Compaction & Hybrid Skill Retrieval](#mcp-token-compaction--hybrid-skill-retrieval)
-- [Dual-Role Topology (Local Client & Remote ML Worker)](#dual-role-topology-local-client--remote-ml-worker)
-- [MCP Tool Suite Reference](#mcp-tool-suite-reference)
-- [CLI Reference](#cli-reference)
-- [Web Command Deck & Telemetry](#web-command-deck--telemetry)
+- [Per-Project Code Graph, Local ML & Code-Read Payload Shield](#per-project-code-graph-local-ml--code-read-payload-shield)
+- [Embedded HTML Command Deck & 3 Interactive Code Graphs](#embedded-html-command-deck--3-interactive-code-graphs)
+- [Thin Local Daemon & Optional Remote ML Worker](#thin-local-daemon--optional-remote-ml-worker)
+- [MCP Tool Suite & CLI Reference](#mcp-tool-suite--cli-reference)
 - [Documentation Index](#documentation-index)
-- [Contributing & License](#contributing--license)
 
 ---
 
-## Why Agent Guidance?
+## Proven in Production
 
-AI coding agents frequently struggle on real repositories (5k–50k+ LOC): they dump huge source files into context, generate sprawling monolithic modules, repeat verbose boilerplate across turns, and get stuck in blind edit-fail loops. Agent Guidance replaces ad-hoc prompting with structural engineering guardrails:
+Anonymized real-world telemetry from `~/.agent-guidance/usage.db`, `.agent-context/code_graph.db`, and `.agent-context/sessions/*.json` across multi-week engineering work:
+
+| Scope | Codebase & Graph + Vector DB | Endurance | Code-Read Payload Reduction | Loop-Free Reliability |
+| :--- | :--- | :--- | :--- | :--- |
+| **Case Study A** (227k-LOC Polyglot Enterprise Monorepo) | `786` files (`~227k LOC`); `9,588` symbols & `symbol_vectors`, `7,271` `chunk_vectors`, `60,566` cached embeddings, `35,851` call edges, `34,749` data-flow edges, `2,473` co-change edges, `1,317` Leiden communities | `5+ weeks` (`25` active days), `54` sessions (`30` multi-task), `131` tracked tasks, up to `154` files modified in 1 session | `read`: `43.7M -> 18.5M` (**57.7%** smaller; `97.0%` of savings). `cluster_read`: `3.58M -> 2.87M` (`19.6%`; `2.7%`). Paired total: `48.7%` (`28.8M` cumulative over `18,234` calls). | `51/54` sessions with `0` fix retries, `3/54` with `1` retry, **`0` Circuit Breaker trips**, `99.67%` clean calls (`29` errors / `8,823` detailed calls) |
+| **Case Study B** (40k-LOC Rust & Web ETL Data Pipeline) | `76` files (`~40.6k LOC`); `1,540` symbols & `symbol_vectors`, `1,543` `chunk_vectors`, `7,736` cached embeddings, `3,732` call edges, `4,193` data-flow edges, `165` Leiden communities | `3+ weeks` (`10` active days), `11` sessions (`5` multi-task), up to `27` files modified in 1 session with snapshots | `read`: `6.82M -> 0.96M` (**85.9%** smaller; `98.7%` of savings). `cluster_read`: `116k -> 52.5k` (`54.7%`; `1.1%`). Paired total: `82.8%` (`7.6M` cumulative over `1,500` calls). | `9/11` sessions with `0` fix retries, `1/11` with `1` retry, `1/11` tripped the **3-Attempt Circuit Breaker** stopping blind retry loops, `99.64%` clean calls (`1` error / `277` detailed calls) |
+| **10-Repo Aggregate** | Multi-ecosystem local repos (including self-hosting `Agent-Guidance`: `1,219` calls, `1.42M` saved) | Multi-week active usage | `22,188` MCP invocations; `39.0M+` cumulative MCP payload tokens avoided (predominantly code reads) | Consistent low-error execution and bounded repair loops |
+
+> Full methodology, per-tool breakdowns, and attribution: [Production Case Studies](docs/case-studies.md).
+
+---
+
+## What Token Savings Cover (and Do Not Cover)
+
+- **What IS reduced (`99.7% - 99.8%` of recorded savings) — Code Inspection & Retrieval payloads**: ML vector + FTS5 discovery pinpoints the target anchor from natural language, traverses Code Graph links (`symbol_edges`, `data_flow_edges`, `co_change_edges`) to surface connected related code, and then uses AST extraction (`target_symbol`), Structural Skeletons, Zoom Reads, `400L`/`800L` caps, and 1-hop `subgraph_bundle` (`< 250 LOC`) to return only the needed code instead of dumping full files.
+- **Secondary savings (`~0.2% - 0.3%`)**: Oversized skill markdown is task-sliced (~800-token cap), non-code MCP responses strip HTML comments/badges/blank lines (`compress_markdown`), and `[Rule:...]` banners are emitted once per session. **Source code reads intentionally bypass `compress_markdown` (`skip_compression`)** so returned code is never altered.
+- **What is NOT reduced**: User prompts, LLM reasoning/thinking tokens, generated code output, terminal/build logs, or overall multi-turn conversation billing.
+
+---
+
+## Why Long AI Sessions Drift — And How Agent Guidance Stays On Track
+
+On multi-day or multi-week work across 40k-227k+ LOC repos, unguarded agents dump entire files, forget prior decisions, hallucinate symbols, nod along without pushing back, stop halfway through plans, and spin in edit-fail loops. Agent Guidance replaces ad-hoc prompting with runtime-enforced engineering gates:
+
+![Drift and Fix Loops vs Agent Guidance Guardrail Lifecycle](docs/images/anti-hallucination-lifecycle.png)
 
 | Capability | Without Agent Guidance | With Agent Guidance (v2.1.1) |
 | :--- | :--- | :--- |
-| **Modularity & Function Quality** | Agents write 800–1,500 LOC monoliths mixing persistence, routing, and UI logic in one file. | **Project-Adaptive Soft Cohesion & Polyglot AST Analyzer** (calibrated P80/P85 from `code_graph.db`, role multipliers, `.agent-guidance.toml` overrides, cohesion-first suppression, and repo-native split targets). |
-| **Domain & Feature Cohesion** | Junk-drawer files (`utils.ts`, `helpers.py`, `services.go`) accumulate unrelated logic. | **Domain Cohesion Advisories** (`DOMAIN_COHESION_ADVISORY`) respect established directory conventions and suggest feature/domain colocation matching sibling layout. |
-| **Codebase Onboarding** | Agents spend dozens of turns reading files linearly to guess call chains. | **Hierarchical GraphRAG + LSP + Data-Flow**: Level 0/1/2 community summaries, 1-hop `subgraph_bundle` (< 250 LOC), symbol definitions, and intra-procedural taint/dispatch tracing. |
-| **MCP Token Budget & Compaction** | Tool responses repeat static rules, raw JSON templates, and full 500-line skill docs every turn. | **Token Compaction Engine + Function-Aware Reads**: Session-deduped `[Rule:...]` banners, telegraphic templates, AST skeleton folding (`400L` default / up to `800L` per symbol), and token-aware skill slicing. |
-| **Skill Precision** | Unrelated checklists crowd the system prompt or dilute task instructions. | **Two-Stage Int8 ONNX Vector + Cross-Encoder Retrieval** (`Snowflake/snowflake-arctic-embed-s` + `ms-marco-MiniLM-L-6-v2`, 57 MB total, configurable `max_length` default `256`) over **629 embedded skills** + local/staged overrides with Auto Skill Selection toggle. |
-| **Test & Data Safety** | Blind test commands touch live user configs or production databases; repair loops spin indefinitely. | **Empirical Verification Contracts (`guidance verify`)**, `TEST_SAFETY_VIOLATION` blockers, pre-edit rollback snapshots, and a **3-attempt Fix Circuit Breaker**. |
-| **Runtime Footprint** | Running local neural models in every IDE window consumes gigabytes of RAM. | **Dual-Role Topology**: Thin local MCP client with SQLite FTS5 fallback + optional shared **Remote ML Worker** (`--server`, port `11998`) and shared **Daemon/Proxy** mode. |
-| **Observability & Customization** | Hidden prompt rules and opaque token spend across agent sessions. | **Web Command Deck** (`http://127.0.0.1:11997`): live telemetry charts, interactive 3D/2D and radial edge-bundling code graph explorer, micro-rule editor, and staging skill registry. |
+| **Long-Session Context & Hallucination** | Agents guess symbol names and drop architectural context across long threads. | **Per-Project Code Graph + Vector DB** (`.agent-context/code_graph.db`): AST symbols, call/data-flow/co-change edges, Leiden communities, LSP `definition`/`references`, and `session_continuity` pinned learnings. |
+| **Upfront Critique & End-to-End Task Adherence** | Agents blindly agree to flawed specs, skip trade-off analysis, or report done mid-plan. | **`PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE` Gates**: Enforces non-empty critique & cross-feature impact sections at `approve_plan`, rejects false approvals, and blocks `Proposal`/`Review` exit while `- [ ]` items remain. Small fixes take **Minor Task Fast-Path (`is_minor=true`)** to skip ceremony (capped at 1 code / 3 doc files). |
+| **Fix Loops & Related-File Self-Repair** | Broken edits trigger blind retry loops that leave callers out of sync. | **Pre-Edit Risk Scoring + `impacted_related_files` + 3-Attempt Circuit Breaker**: Scores edit risk from `code_graph.db` (`Low <3`, `Medium 3-8`, `High >8` Critical Hub requiring test-mitigation justification via `HIGH_RISK_JUSTIFICATION_REQUIRED`), enforces file leases (`CONCURRENT_EDIT_CONFLICT`), surfaces `dependent_files` and co-change alerts, saves pre-edit snapshots with **1-command rollback** (`workflow_gate rollback` / `session_continuity diff`), emits Self-Repair Directives on test failure, and halts thrashing after 3 failed fixes. |
+| **Test Safety & Proof-Backed Verification** | Agents claim "tests passed" without proof, mock wrong modules, or mutate live user/prod state. | **`TEST_SAFETY_VIOLATION` + Empirical Proof + `--check` CI Guard**: Blocks destructive/prod commands (`DROP DATABASE`, `NODE_ENV=production`, `rm -rf /`), flags mock namespace mismatches (`TEST_MOCK_NAMESPACE_MISMATCH`) & unsandboxed live-state writes, verifies `exit_code == 0` + `expected_output_keyword` (rejecting `0 passed`), and runs standalone in CI (`agent-guidance --check --strict`). |
+| **Natural-Language Discovery & Read Payload Shield** | Linear directory scans and repeated full-file dumps crowd the context window. | **6-Stage Hybrid ML Search + AST Sliced Reads**: Int8 ONNX vectors + FTS5 RRF locate symbols quickly; skeletons, zoom reads, and bounded caps cut code-read payloads by `57.7% - 85.9%` (`skip_compression` preserves code). |
+| **AI + ML Skill Selection (Auto & Manual)** | Static mega-prompts bloat context or miss domain rules; users must manually paste guidelines. | **ML + AI Hybrid Skill Routing + Manual Control**: Local Int8 ONNX ML (vector recall, GraphRAG context gating, MiniLM Cross-Encoder) ranks 629+ skills from natural-language prompts, then the AI agent evaluates and auto-loads relevant matches (`SKILL_AUTO_SELECT`). Users stay in full control: toggle Auto OFF in Dashboard `#rules` (`SKILL_PROPOSAL` confirmation), mention skills/`/<skill>` directly to pin first, or select/override manually. |
+| **Modularity & Code Quality** | Monolithic files and duplicate helpers accumulate silently across sprints. | **Project-Adaptive P80/P85 Cohesion + ML Clone Detection**: Calibrated thresholds from `code_graph.db`, role multipliers, 10 Tier-1 Tree-sitter AST parsers, and cross-file semantic clone checks (`cosine >= 0.88`). |
+| **Visual Observability & Runtime Footprint** | Hidden prompt rules and heavy per-window local ML processes. | **Embedded HTML Command Deck (`:11997`) with 3 Interactive Code Graphs**, **live OS file watcher** (realtime graph sync), **shared multi-IDE singleton daemon** (1 instance across open IDEs, 60s idle auto-sleep, `~15 MB` thin client), **cross-IDE `handoff`**, optional shared LAN ML worker (`:11998`), and **100% local-first privacy**. |
+
+### Optional Project Configuration (`.agent-guidance.toml`)
+
+```toml
+[quality]
+soft_file_loc = 400
+max_fn_loc = 70
+
+[quality.roles.ui_component]
+soft_file_loc = 480
+
+[[quality.overrides]]
+glob = "src/dashboard_src/js/**"
+soft_file_loc = 520
+
+[read]
+default_read_cap = 400
+max_symbol_read_cap = 800
+cluster_line_budget = 1600
+
+[workflow]
+max_fix_attempts = 3
+require_plan_critique = true
+require_plan_completion = true
+
+[ml]
+# Optional code-specialized ONNX model for code_graph.db (default: Snowflake/snowflake-arctic-embed-s)
+code_embedding_repo = "nijaru/jina-code-int8"
+code_embedding_pooling = "mean"
+code_embedding_prefix = false
+```
 
 ---
 
 ## Quickstart & Installation
 
-Installers automatically detect and configure MCP client entries across supported IDEs and CLI coding agents.
+Installers download prebuilt signed release binaries and automatically detect/configure MCP client entries across supported IDEs and CLI agents.
 
 ### Universal NPX / GitHub Runner (Windows, macOS, Linux)
 
 ```bash
-# Run directly from GitHub (fetches latest release/main):
+# Run directly from GitHub:
 npx -y github:JunMystery/Agent-Guidance
 
 # Run interactive IDE setup wizard:
@@ -98,13 +152,11 @@ agent-guidance --verify-setup
 agent-guidance --fingerprint
 ```
 
-> See [Installation Guide](docs/installation.md) and [Getting Started](docs/getting-started.md) for detailed post-install checks and troubleshooting.
+> See [Installation Guide](docs/installation.md) and [Getting Started](docs/getting-started.md).
 
 ---
 
 ## Supported IDEs & Setup Guides
-
-Agent Guidance exposes a standard MCP stdio JSON-RPC server (with optional shared background `--daemon` / `--proxy` mode) compatible with all major AI coding environments:
 
 | Client / Agent | Auto-Configured by `--setup` | Dedicated Guide |
 | :--- | :--- | :--- |
@@ -119,215 +171,99 @@ Agent Guidance exposes a standard MCP stdio JSON-RPC server (with optional share
 
 ---
 
-## Hierarchical GraphRAG, LSP & Data-Flow Engine
+## Per-Project Code Graph, Local ML & Code-Read Payload Shield
 
-Traditional coding agents waste large portions of their context window scanning directories and reading entire files to understand dependencies. Agent Guidance indexes repositories into a local SQLite code graph (`.agent-context/code_graph.db`) backed by Tree-sitter AST parsing and optional Language Server Protocol (LSP) queries:
+Every repository maintains its own isolated SQLite database (`.agent-context/code_graph.db`) combining Tree-sitter AST parsing (10 Tier-1 languages plus Tier-2 Kotlin/polyglot), call/data-flow/co-change edges, 3-level Leiden communities, and per-project vector tables (`symbol_vectors`, `chunk_vectors`, `embedding_cache`).
 
-![Hierarchical GraphRAG Architecture](docs/images/graphrag-architecture.png)
+![Per-Project Vector DB, Code Graph and AST Sliced Reads](docs/images/ml-graphrag-read-shield.png)
 
-```text
-+-------------------------------------------------------------------------------+
-| LEVEL 0: MACRO SUBSYSTEMS (Detected Architecture Layer)                       |
-|   [ Entrypoint / UI ]        [ Domain / Usecase ]        [ Infrastructure ]   |
-+-----------+---------------------------+-----------------------------+---------+
-            |                           |                             |
-            v                           v                             v
-+-------------------------------------------------------------------------------+
-| LEVEL 1: FEATURE MODULES (Leiden Community Clusters)                          |
-|   [ Auth Module ]            [ Workflow Gates ]          [ Graph DB Store ]   |
-+-----------+-------------------------------------------------------------------+
-            |
-            v
-+-------------------------------------------------------------------------------+
-| LEVEL 2: MICRO CALL & DATA-FLOW GRAPH (AST Directed Edges + LSP)              |
-|   handle_tool_call() ---> evaluate_read_authorization() ---> SQLite / FS      |
-+-------------------------------------------------------------------------------+
-```
+### Four Concrete Jobs Powered by Local Int8 ONNX ML
 
-### Key Context Capabilities (`project_context`)
+Using lightweight Int8 ONNX models (`Snowflake/snowflake-arctic-embed-s`, ~34 MB + `ms-marco-MiniLM-L-6-v2`, ~23 MB; Candle FP32 fallback):
 
-- **Hierarchical Leiden GraphRAG (`operation="graph_rag"`)**:
-  - `drift` *(default)*: Blends macro community summaries with micro AST symbol signatures.
-  - `global`: High-level cross-module architectural reasoning.
-  - `local`: Targeted symbol search with 1-hop and 2-hop dependency fan-out.
-- **Subgraph Bundling (`operation="subgraph_bundle"`)**: Packs the target symbol definition together with its 1-hop inbound callers and 1-hop outbound callees into a single LOC-bounded snippet (default `loc_budget=250`, clamped `50..500`).
-- **Bounded & Clustered Reads (`read`, `cluster_read`, `read_and_authorize`)**: Reads up to 8 files and 1,600 total lines in one turn (`400L` default cap; expands up to `800L` for `target_symbol`/`#symbol` and ranges covering a single enclosing AST function, configurable in `.agent-guidance.toml`). Whole-file reads exceeding the read cap switch to an **AST Structural Skeleton** unless a symbol or range is requested, backed by a session-scoped AST response cache (30s TTL).
-- **6-Stage Search Cascade (`operation="search"`)**: Queries file matches, natural-language aliases (`learn_alias` / auto-learn), BM25 symbol FTS, vector symbols, full-text/RAG content, and **linked multi-project workspaces** (`linked:<project>/<path>`).
-- **Intra-Procedural Data-Flow & Trait Dispatch (`operation="data_flow"`)**: Traces forward variable sinks, backward parameter sources, `implements_trait`, `implements_method`, and `dynamic_dispatch` edges.
-- **LSP Precision (`definition`, `type_definition`, `references`)**: Delegates symbol lookup to a **persistent per-project LSP client pool** (`MAX_POOLED_SERVERS = 4`, `300s` idle TTL, live `didOpen`/`didChange`/`didClose` sync, `AGENT_GUIDANCE_LSP_TIMEOUT_MS`), with automatic fallback to Tree-sitter + FTS5.
+1. **Natural-Language Code Search & Linked Traversal (`src/context/search/`, `src/context/db/vectors/`)**: 6-stage hybrid RRF cascade combining file matches, auto-learned aliases, BM25 symbol/content FTS5, and Rayon-parallel SIMD/SQ8 vector scans over per-project `symbol_vectors` & `chunk_vectors` — locate code by intent even when symbol or file names are unknown. Once ML pinpoints the semantic anchor, Agent Guidance follows Code Graph links (`navigate` DAG edges, `subgraph_bundle` 1-hop callers/callees, `graph_rag`, `data_flow`, `co_change_edges`, and `linked:` cross-workspace references) to pull connected related code together instead of blind file-by-file hunting.
+2. **AI + ML Natural-Language Skill Selection (Auto & Manual) (`guidance_intent.rs`, `guidance_search_stages.rs`, `skill_graphrag_gate.rs`, `llm_selector.rs`, `skills.rs`)**: Parses natural-language prompts (stripping IDE slash commands, bypassing pure Q&A, pinning directly mentioned or `/<skill>` names at score `1.0`), runs local Int8 ONNX vector recall, GraphRAG top-10 code-vector max-pooling, language/framework compatibility filtering, MiniLM Cross-Encoder reranking (`>= 0.65` cutoff), and project usage boosts across **629 embedded + local/staged skills**. By default (`SKILL_AUTO_SELECT`), the AI coding agent evaluates the ML shortlist and auto-loads only relevant matches (with zero extra LLM API keys in the MCP binary). Users retain full manual control: toggle **Auto Skill Selection** OFF in Dashboard `#rules` (requiring `ask_question` confirmation via `SKILL_PROPOSAL`), mention skills directly in prompts, or invoke `select_skills` / manage overrides in `#skills`.
+3. **Semantic Clone & Reusability Detection (`src/context/graph_rag/reusability.rs`)**: Compares cross-file function/method vectors (`cosine >= 0.88`) alongside call-graph fan-in to surface reusable helpers and prevent duplicate rewrites.
+4. **Optional Per-Project Code-Specialized ONNX Model (`src/ml/embeddings/code_model.rs`)**: Override the code-graph embedding model per repository under `.agent-guidance.toml` `[ml]` with model-version-isolated vectors and caching.
 
-> Full parameter reference in [Project Context Tools](docs/reference/project-context-tools.md).
+### Key `project_context` Operations
+
+- **Hierarchical Leiden GraphRAG (`graph_rag`)**: `drift` (default), `global`, and `local` modes across Level 0 subsystems, Level 1 feature modules, and Level 2 call/data-flow edges.
+- **1-Hop Subgraph Bundling (`subgraph_bundle`)**: Packs a target symbol with its 1-hop inbound callers and outbound callees (`loc_budget=250`, clamped `50..500`).
+- **Function-Aware Bounded & Clustered Reads (`read`, `cluster_read`, `read_and_authorize`)**: Up to 8 files / `1,600L` cluster budget (`400L` default / up to `800L` per symbol or single enclosing function), AST Structural Skeletons, Zoom Reads, URI specs (`#symbol`, `:start-end`), and 30s mtime-validated AST caching.
+- **LSP Precision & Data-Flow (`definition`, `type_definition`, `references`, `data_flow`)**: Persistent per-project LSP pool (`MAX_POOLED_SERVERS = 4`, `300s` TTL) with Tree-sitter + FTS5 fallback, plus forward/backward taint and trait-dispatch tracing.
+
+> Detailed specs: [Project Context Tools](docs/reference/project-context-tools.md) and [Auto Skill Discovery](docs/reference/auto-skill-discovery.md).
 
 ---
 
-## Guardrail Lifecycle, AST Quality & Test Safety
+## Embedded HTML Command Deck & 3 Interactive Code Graphs
 
-Agent Guidance enforces an explicit, recoverable engineering lifecycle rather than letting agents mutate code unchecked:
+Launch the zero-dependency local dashboard at **`http://127.0.0.1:11997`** (`agent-guidance --dashboard`):
 
-![Orchestrator Workflow & Safety Gates](docs/images/orchestrator-workflow.png)
+![Embedded HTML Command Deck and 3 Interactive Code Graphs](docs/images/html-dashboard-3-graphs.png)
 
-```text
-  [ User Request ]
-         |
-         v
-  +---------------+     Minor task (is_minor / docs / typo)
-  | task_pipeline | -----------------------------------------+
-  +------+--------+                                          |
-         | Standard flow                                     v
-         v                                            [ Fast-Path Build ]
-  +---------------+                                   (max 1 code / 3 doc)
-  |  Plan Stage   | ---> Architecture Blueprint + Skill Proposal Gate
-  +------+--------+
-         | Explicit human approval required
-         | (SIMULTANEOUS_PLAN_AND_QUESTION_PROHIBITED)
-         v
-  +---------------+
-  |  Build Stage  | ---> Batch authorize_edit + Pre-Edit Snapshots
-  | workflow_gate | ---> Project-Adaptive Cohesion & AST Complexity Alerts
-  +------+--------+
-         |
-         v
-  +---------------+
-  | Test & Verify | ---> Empirical Verification Contract + Test-Safety Gate
-  +------+--------+
-         |
-         +---- Pass ----------------------> [ Review / Handoff ]
-         |
-         +---- Fail (<= 3 attempts) ------> [ Fix Stage Loop ]
-         |
-         +---- Fail (> 3 attempts) -------> [ Circuit Breaker + Rollback ]
-```
+### Three Interactive Code Graphs (Directly From `.agent-context/code_graph.db`)
 
-### Guardrails Enforced by the Server
+1. **File Dependencies (`view=files`)**: Filled **3D Cluster Globes** & non-overlapping **2D Cluster Islands** with 1-N / N-1 isolation and animated directional pulses.
+2. **File Functions Drill-Down (`view=file_functions`)**: 2D 3-column flow (`Incoming -> File -> Outgoing`) with directory-grouped File Group Pods & **3D Style A Satellite Pods** (with `Show all` 2D/3D parity).
+3. **Symbol Graph (`view=symbols`)**: **Radial Edge Bundling** across outer Leiden community / directory arcs highlighting cross-folder Outgoing, Incoming, and dashed Semantic edges with radial LOC bars.
 
-1. **Plan Approval Integrity & Completion Gates**: `workflow_gate(action="approve_plan")` rejects unconfirmed self-approvals, explicit user negations, and `ask_question` survey answers mistaken for plan approvals (`FALSE_PLAN_APPROVAL_PROHIBITED`). When a plan artifact exists, it enforces non-empty critique/trade-off and cross-feature impact sections (`PLAN_CRITIQUE_REQUIRED`), automatically parses target files and `- [ ]` checklist items from `implementation_plan.md`, drains queued deferred read authorizations in a single turn, and blocks `Proposal`/`Review` exit until all checklist items are marked complete (`PLAN_INCOMPLETE`). Both gates are configurable under `[workflow]` in `.agent-guidance.toml`.
-2. **Project-Adaptive Cohesion & Polyglot AST Metrics**: Auto-calibrates soft file/function thresholds from `code_graph.db` (P80/P85) with language cold-start defaults, file-role multipliers (`UiComponent`, `RouterOrDispatch`, `SchemaOrTypes`, `Entrypoint`), and optional `.agent-guidance.toml` overrides. Cohesive files with clean functions skip noisy LOC-only warnings, while mixed-responsibility or complex modules (`cyclomatic`, `cognitive`, `nesting`) receive split suggestions grounded in real repo directories and sibling conventions across 10 Tier-1 Tree-Sitter languages (**Rust, TypeScript, TSX, JavaScript, Python, Go, Java, C, C++, C#**) plus Tier-2 Kotlin/polyglot parsers:
+### Command Deck Utilities & Security
 
-```toml
-# Optional project-root .agent-guidance.toml
-[quality]
-soft_file_loc = 400
-max_fn_loc = 70
+- **Live Telemetry & Actions Log**: Tracks invocation latency, per-tool call distributions, and MCP payload savings (`tokens_original` vs. `tokens_optimized`, dominated by code reads) with 5s dirty-checked zero-freeze polling.
+- **Micro-Rules (`/#rules`) & Skill Registry (`/#skills`)**: Toggle Auto Skill Selection, customize tool banners, browse/stage/delete across all **629 skills**, and switch effortlessly between **English and Vietnamese** (`i18n` parity).
+- **Security Hardening**: Strict loopback `Host`/Origin validation (`403`), Bearer auth for non-loopback requests, SSRF checks on `/api/config/test`, security headers, and 1 MB body caps.
 
-[quality.roles.ui_component]
-soft_file_loc = 480
-
-[[quality.overrides]]
-glob = "src/dashboard_src/js/**"
-soft_file_loc = 520
-
-[read]
-default_read_cap = 400
-max_symbol_read_cap = 800
-cluster_line_budget = 1600
-
-[workflow]
-max_fix_attempts = 3
-require_plan_critique = true
-require_plan_completion = true
-
-[ml]
-# Optional code-specialized ONNX model for code_graph.db (default uses Snowflake/snowflake-arctic-embed-s)
-code_embedding_repo = "nijaru/jina-code-int8"
-code_embedding_pooling = "mean"
-code_embedding_prefix = false
-```
-3. **Workspace & Blast-Radius Protection**: Blocks path traversal (`..`, NUL bytes), protects cross-workspace paths unless `allow_cross_workspace=true`, warns on Critical Hub files (`> 8` callers), auto-tracks incoming `dependent_files` and co-change coupling alerts in `impacted_related_files` (surfacing `Related Files to Inspect / Keep in Sync` on edit auth and **Self-Repair Directives** on verification failure), and creates rollback snapshots under `.agent-context/snapshots/`.
-4. **Test-Safety & Empirical Verification**: `guidance(operation="verify")` registers a command + expected output keyword, blocks `TEST_SAFETY_VIOLATION` issues (such as mock target mismatches or production-mutating test commands), reminds agents to run static linters (`cargo clippy`, `eslint`, `ruff`, `golangci-lint`), and emits live-data sandboxing advisories.
-5. **Fix Circuit Breaker**: After 3 consecutive failed fix attempts, `workflow_gate` locks further edits and prompts rollback/human review.
+> Full dashboard walkthrough: [Dashboard & 3 Code Graphs Guide](docs/dashboard.md).
 
 ---
 
-## MCP Token Compaction & Hybrid Skill Retrieval
+## Thin Local Daemon & Optional Remote ML Worker
 
-As agent conversations grow, repeated tool footers, pretty-printed schema templates, and oversized markdown skills quickly exhaust context windows. Since **v2.0.4**, Agent Guidance includes a dedicated output compaction layer alongside hybrid skill retrieval:
+Run local inference standalone, or offload Int8 ONNX embeddings and cross-encoder reranking onto a shared local/LAN worker so every IDE stays thin (`~15 MB` RAM):
 
-### Built-In Token Compaction Pipeline (`src/mcp/tools/`, `src/optimizer/`, `src/catalog/`)
-
-- **Session-Scoped Footer Deduplication (`ServerState`)**: Tracks emitted `[Rule:<tool>]` micro-rules (`emitted_micro_rules`) and `One-Turn Edit Authorization` tips (`auth_tip_shown`) in memory so identical banners are delivered **once per session** (automatically re-emitting only if project `tool_rules.toml` changes or a new task resets the state).
-- **Zero-Redundancy Tool Templates**:
-  - `task_pipeline` suppresses duplicate `[Rule:task_pipeline]` footers, collapses architecture blueprints into single-line summaries, and removes repeated JSON `ask_question` example dumps (`Options` are listed once).
-  - `workflow_gate` (`authorize_edit` / `approve_plan`), `guidance(verify)`, and `project_context(search)` replace multi-column Markdown tables and static cascade debug lines with compact status headers and per-item lines.
-- **Markdown Compressor (`compress_markdown`)**: Strips HTML comments, shields.io/badge clutter, trailing spaces, and consecutive blank lines across tool responses while preserving fenced code blocks and line-numbered source reads (`L<n>:`).
-- **Token-Aware Skill Slicing (`slice_skill_markdown`)**: Standard concise skills (`<= 250` lines and `<= 2,400` tokens) preserve full instructions; oversized or prose-heavy skills are automatically ranked by task keyword relevance and sliced within an ~800-token budget.
-
-### Two-Stage Hybrid Skill Catalog (629 Embedded Skills)
-
-- **Stage 1 (Fast Vector Recall)**: Uses precomputed 384-dimensional `Snowflake/snowflake-arctic-embed-s` embeddings (`src/ml/precomputed_vectors.bin`, CLS pooling, 34 MB Int8 ONNX) with bounded `PASSAGE_CACHE`, GPU matrix preservation, language/framework heuristics, and Stage 1.5 GraphRAG vector reuse without duplicate query embedding.
-- **Stage 2 (Int8 ONNX Cross-Encoder Reranking & Auto Skill Selection Policy)**: Reranks top candidates via batched `CrossEncoder::score_batch()` (`cross-encoder/ms-marco-MiniLM-L-6-v2`, 23 MB Int8 ONNX with non-ASCII safety guard and Candle BERT fallback, synced with Remote ML Worker `to_search_passage()` scoring), prioritizes explicitly mentioned skills (`(Recommended)`), and respects `/generative_ui` and Q&A fast-path exemptions. **Auto Skill Selection is ON by default** (toggleable globally or per-project on the HTML Dashboard `#rules` tab): when ON (`SKILL_AUTO_SELECT`), agents evaluate matched skills and call `select_skills` directly without `ask_question`; when OFF (`SKILL_PROPOSAL`), explicit `user_confirmed=true` is required (unless `autonomous=true` is set for headless subagents).
-- **Workspace & Staging Precedence**: Project-local `.agents/skills/` and user staging `~/.agent-guidance/staging/skills/` override embedded skills with matching names; deleted/unwanted skills can be tombstoned via `--delete-skill` or the Dashboard UI.
-
-> See [Auto Skill Discovery](docs/reference/auto-skill-discovery.md) and [Skills Overview](docs/skills/SKILLS_OVERVIEW.md).
-
----
-
-## Dual-Role Topology (Local Client & Remote ML Worker)
-
-Running BERT + Cross-Encoder models inside every IDE subprocess wastes memory and slows editor startup. Agent Guidance supports splitting inference onto a shared local or LAN worker:
-
-![Dual-Role Client and Remote ML Worker Topology](docs/images/dual-role-topology.png)
-
-```text
-+-----------------------------------+        HTTPS / Bearer Auth        +--------------------------------------+
-| IDE MCP Clients (Thin Mode ~15MB) |  ------------------------------>  | Dedicated ML Worker (--server :11998)|
-| - Antigravity / Cursor / Claude   |  POST /api/search-skills          | - Candle BERT & Cross-Encoder        |
-| - Bounded AST & GraphRAG (SQLite) |  POST /api/slice-skill            | - 629 Embedded + Staging Skills      |
-| - Auto FTS5 Fallback if Offline   |  POST /api/embed                  | - Optional Shared Dashboard (:11997) |
-+-----------------------------------+                                   +--------------------------------------+
-```
-
-### Quick Remote Worker Setup
-
-On your server or workstation host:
+![Thin Local Rust MCP Daemon and Optional Shared ML Worker](docs/images/dual-role-ml-topology.png)
 
 ```bash
-# Interactive setup wizard (generates systemd / launchd / Windows service configs):
+# On host server (generate systemd / launchd / Windows service configs):
 agent-guidance --setup-server
 
-# Or start directly using AGENT_GUIDANCE_API_KEY env var for non-loopback binds:
+# Or start directly with Bearer auth for non-loopback binds:
 export AGENT_GUIDANCE_API_KEY="your-secret-token"
 agent-guidance --server --bind 0.0.0.0 --worker-port 11998
-```
 
-On developer client machines:
-
-```bash
+# On developer client machines:
 agent-guidance --set-server http://192.168.1.50:11998
 agent-guidance --test-server
 agent-guidance --stats
 ```
 
-Switch back to standalone mode anytime with `agent-guidance --set-server local`. If the remote worker is offline, clients fall back automatically to local SQLite FTS5 keyword search (while strictly propagating `401`/`403` authentication errors).
+If the remote worker is unreachable, clients automatically fall back to local SQLite FTS5 keyword search (while strictly propagating `401`/`403` authentication errors). Reset anytime via `agent-guidance --set-server local`.
 
-> Detailed security and architecture notes: [Remote ML Worker Architecture](docs/upgrade-plans/remote-ml-worker-architecture.md).
+> Architecture notes: [Remote ML Worker Architecture](docs/upgrade-plans/remote-ml-worker-architecture.md).
 
 ---
 
-## MCP Tool Suite Reference
+## MCP Tool Suite & CLI Reference
 
-Agent Guidance exposes **6 focused MCP tools** (`src/mcp/router/tools.rs`) with standard MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and live `notifications/progress` streaming for `_meta.progressToken` on `reindex` operations:
+### 6 Focused MCP Tools (`src/mcp/router/tools.rs`)
 
-| Tool | Primary Operations & Parameters | Purpose |
+| Tool | Key Operations | Purpose |
 | :--- | :--- | :--- |
-| **`task_pipeline`** | `task`, `project_path`, `phase` (`plan`, `build`, `implement`, `fix`, `test`, `debug`, `review`, `refactor`), `is_minor`, `conversation_id` | Mandatory first call. Resets phase state, detects architecture, runs Turn 1 skill discovery, injects pinned learnings, and enables Minor Task Fast-Path when eligible. |
-| **`select_skills`** | `skills`, `task`, `project_path`, `user_confirmed`, `autonomous`, `user_message` | Auto-loads relevant matched skills when Auto Skill Selection is ON (default, toggleable in Dashboard `#rules`); requires `user_confirmed=true` when OFF. Slices large skills by `task` relevance and appends language safety rules. |
-| **`guidance`** | `operation`: `search`, `list`, `get`, `docs`, `workflow`, `ui_ux`, `precode`, `verify`, `analytics`, `reindex` | Hybrid skill search, framework docs, workflow playbooks, pre-code checklists, empirical verification contracts, and local passage vector reindexing. |
-| **`project_context`** | `operation`: `search`, `graph_rag`, `read`, `cluster_read`, `read_and_authorize`, `symbols`, `references`, `callers`, `callees`, `blast_radius`, `definition`, `type_definition`, `tree`, `architecture`, `reindex`, `reusable`, `learn_alias`, `enrich_graph`, `semantic_query`, `navigate`, `subgraph_bundle`, `data_flow` | Token-bounded file/clustered reads, AST skeletons, Hierarchical GraphRAG (`drift`/`global`/`local`), 1-hop subgraph bundling, LSP lookups, semantic enrichment, and data-flow tracing. |
-| **`workflow_gate`** | `action`: `check`, `status`, `set_stage`, `set_architecture`, `authorize_edit`, `advance`, `rollback`, `approve_plan`, `approve`, `pass_verification`, `invalidate`, `sync_file` | Stage transitions, single/batch edit authorization (`relative_paths`), plan artifact path auto-discovery, rollback snapshots, AST/co-change advisories, and verification gating. |
-| **`session_continuity`** | `operation`: `save`, `load`, `clear`, `learn`, `handoff`, `diff`, `changes`, `list`, `sessions`, `switch` | Session persistence and switching, `.agent-context/learnings.md` recording (`pinned`), git co-change recording, real snapshot diffs, and cross-agent handoff briefs. |
+| **`task_pipeline`** | `task`, `project_path`, `phase`, `is_minor`, `conversation_id` | Mandatory first call. Resets phase state, detects architecture, runs Turn 1 skill discovery, injects pinned learnings, and enables Minor Task Fast-Path when eligible. |
+| **`select_skills`** | `skills`, `task`, `project_path`, `user_confirmed`, `autonomous` | Pairs with local ML ranking: AI auto-evaluates & loads relevant skills when Auto Skill Selection is ON (default), or waits for explicit manual user confirmation (`user_confirmed=true`) when toggled OFF; also supports direct manual selection/skip and slices oversized skills by task relevance. |
+| **`guidance`** | `search`, `list`, `get`, `docs`, `workflow`, `ui_ux`, `precode`, `verify`, `analytics`, `reindex` | Hybrid skill search, playbooks, pre-code checklists, empirical verification contracts (`TEST_SAFETY_VIOLATION` blockers), and vector reindexing. |
+| **`project_context`** | `search`, `graph_rag`, `read`, `cluster_read`, `read_and_authorize`, `symbols`, `references`, `callers`, `callees`, `blast_radius`, `definition`, `type_definition`, `tree`, `architecture`, `reindex`, `reusable`, `learn_alias`, `enrich_graph`, `semantic_query`, `navigate`, `subgraph_bundle`, `data_flow` | ML + FTS5 discovery, AST-sliced/skeleton/zoom reads, Hierarchical GraphRAG, 1-hop subgraph bundling, LSP lookups, clone detection, and data-flow tracing. |
+| **`workflow_gate`** | `check`, `status`, `set_stage`, `set_architecture`, `authorize_edit`, `advance`, `rollback`, `approve_plan`, `pass_verification`, `invalidate`, `sync_file` | Enforces `PLAN_CRITIQUE_REQUIRED`, `PLAN_INCOMPLETE`, batch edit auth, Low/Medium/High edit risk scoring (`HIGH_RISK_JUSTIFICATION_REQUIRED`), file-lease conflict guards (`CONCURRENT_EDIT_CONFLICT`), `impacted_related_files` sync, pre-edit snapshots, Self-Repair Directives, and the 3-attempt Circuit Breaker. |
+| **`session_continuity`** | `save`, `load`, `clear`, `learn`, `handoff`, `diff`, `changes`, `list`, `sessions`, `switch` | Multi-week session persistence, `.agent-context/learnings.md` (`pinned`), snapshot diffs, co-change tracking, and cross-agent handoff briefs. |
 
-> Complete JSON schemas and resource URIs (`standards://...`, `docs://...`): [MCP Surface Reference](docs/reference/mcp-surface.md).
-
----
-
-## CLI Reference
-
-When invoked without flags, `agent-guidance` starts as a standard MCP stdio server. All administrative and worker subcommands (`src/main.rs`, `src/cli/mod.rs`):
+### Common CLI Flags
 
 ```text
 agent-guidance [OPTIONS]
 
-Client & IDE Management:
+Setup & Integrity:
   --setup                     Auto-configure MCP server across detected IDEs
   --verify-setup              Verify IDE MCP config paths and binary permissions
   --uninstall                 Remove MCP server configurations from all IDEs
@@ -335,54 +271,28 @@ Client & IDE Management:
   --fingerprint               Print binary provenance, SHA-256 hash, and signature report
   --version, -v               Print current binary version
 
-Remote ML Worker & Telemetry:
+Dashboard, Graph & Quality:
+  --dashboard                 Launch HTML Command Deck at http://127.0.0.1:11997
+  --port, --dashboard-port <P> Custom dashboard HTTP port (default: 11997)
+  --project <PATH>            Filter initial dashboard view to a specific workspace
+  --reindex                   Rebuild SQLite Code Graph, vectors & Leiden communities
+  --reindex-skills            Rebuild precomputed skill vector cache
+  --check [--strict]          Run project-adaptive AST quality & test-safety CI guard
+  --sync-rules [--check]      Check or sync GEMINI.md and CLAUDE.md from AGENTS.md
+  --cleanup                   Prune expired logs, dead projects, and vacuum SQLite DB
+
+Remote ML Worker & Runtime:
   --server                    Start remote ML worker daemon (default port: 11998)
-  --worker-port <PORT>        Override ML worker HTTP port
-  --bind <ADDR>               Bind address (e.g. 127.0.0.1 or 0.0.0.0)
-  --api-key <KEY>             Bearer auth token (prefer AGENT_GUIDANCE_API_KEY env var)
   --setup-server              Generate systemd / launchd / Windows service configs
   --set-server <URL|local>    Point client to a remote worker URL or reset to 'local'
   --test-server               Measure connectivity and latency to configured ML worker
+  --download-models           Download Int8 ONNX ML models without modifying IDE configs
+  --setup-runtime             Download & verify ONNX Runtime shared library
   --stats, --status           Show client mode, DB size, and remote skill catalog stats
-
-Dashboard, Daemon & Maintenance:
-  --dashboard                 Launch Web Command Deck at http://127.0.0.1:11997
-  --port, --dashboard-port <P> Custom dashboard HTTP port (default: 11997)
-  --project <PATH>            Filter initial dashboard view to a specific workspace
-  --no-dashboard              Disable background dashboard when running --server
-  --daemon, --force-daemon    Run in shared background daemon mode
-  --proxy, --force-client     Run as lightweight proxy connected to existing daemon
-  --reindex                   Rebuild SQLite Code Graph & GraphRAG communities
-  --reindex-skills            Rebuild precomputed skill vector cache / warmup cache
-  --download-models           Download lightweight Int8 ONNX ML models without modifying IDE configs
-  --setup-runtime             Download & verify ONNX Runtime shared library (--force, --cpu-only, --url, --sha256)
-  --build-manifest            Regenerate semantic skill index manifest only
-  --delete-skill <NAME...>    Tombstone skills and compact binary skill bundle
-  --check [--strict]          Run project-adaptive AST quality & test-safety CI guard
-  --benchmark                 Measure FTS5 search latency and SQLite fragmentation
-  --sync-rules [--check]      Check or sync GEMINI.md and CLAUDE.md from canonical AGENTS.md
-  --prune-missing             Remove deleted/moved project entries from registry
-  --cleanup                   Prune expired logs, dead projects, and vacuum SQLite DB
-  --retention-days <N>        Detail log retention window for --cleanup (default: 7, min: 1)
-  --session-start, --re-gate  Initialize session gate and emit status JSON
   --help, -h                  Print full CLI help
 ```
 
----
-
-## Web Command Deck & Telemetry
-
-Launch the built-in local dashboard at **`http://127.0.0.1:11997`** (`agent-guidance --dashboard`):
-
-![Agent Guidance Web Command Deck](docs/images/command-deck-dashboard.png)
-
-- **Telemetry & Token Savings**: Tracks invocation latency, per-tool call distributions, and original vs. compacted token counts across `24H`, `7D`, `30D`, and `ALL` timeframes.
-- **Interactive Code Graph Explorer**: Inspect file dependencies (filled 3D Cluster Globes + non-overlapping 2D Cluster Islands), function drill-downs (2D File Group Pods + 3D Satellite Pods with All-Files 2D/3D parity), and cross-folder AST symbol communities (Radial Edge Bundling) directly from `.agent-context/code_graph.db`.
-- **Tool Micro-Rules Editor (`/#rules`)**: Customize per-project or global tool banners without editing code (subordinate to `AGENTS.md` / `RULES.md`).
-- **In-Browser Skill Registry (`/#skills`)**: Browse, test, create, and stage custom domain skills (`~/.agent-guidance/staging/skills/`) or delete unwanted skills.
-- **Security Hardening**: Strict loopback `Host`/Origin validation blocks DNS rebinding and cross-origin requests (`403`), non-loopback API requests require Bearer authentication (`server.api_key` / `AGENT_GUIDANCE_API_KEY`), SSRF guards protect `/api/config/test`, security headers (`nosniff`, `DENY`, `no-referrer`) are applied, and request bodies are strictly bounded to 1 MB.
-
-> Full dashboard walkthrough: [Dashboard & GraphRAG Guide](docs/dashboard.md).
+> Full schemas and resource URIs (`standards://...`, `docs://...`): [MCP Surface Reference](docs/reference/mcp-surface.md).
 
 ---
 
@@ -390,18 +300,13 @@ Launch the built-in local dashboard at **`http://127.0.0.1:11997`** (`agent-guid
 
 | Category | Document | Description |
 | :--- | :--- | :--- |
+| **Proof** | [Production Case Studies](docs/case-studies.md) | Anonymized multi-week telemetry, vector DB scale, and per-tool accounting scope |
 | **Overview** | [Docs Hub](docs/README.md) | Master documentation index by topic |
 | **Setup** | [Installation](docs/installation.md) & [Getting Started](docs/getting-started.md) | Installers, first-time checks, and onboarding walkthrough |
-| **Workflow** | [Usage Guide](docs/usage.md) | Practical multi-turn examples and guardrail workflows |
+| **Workflow** | [Usage Guide](docs/usage.md) | Multi-week session patterns, AST read specs, and guardrail workflows |
+| **Dashboard** | [Dashboard & 3 Code Graphs](docs/dashboard.md) | HTML Command Deck, 3D/2D graphs, micro-rules, and REST API |
+| **Visuals** | [Image Prompts](docs/images/IMAGE_PROMPTS.md) | Shared light-paper sketch style guide and reproducible prompts for all 5 diagrams |
 | **Architecture** | [System Architecture](docs/ARCHITECTURE.md) | Daemon topology, GraphRAG, ML pipeline, and data layer |
-| **Reference** | [MCP Surface](docs/reference/mcp-surface.md) & [Context Tools](docs/reference/project-context-tools.md) | MCP `2025-11-25`, `prompts/*`, `structuredContent`, tools, LSP & data-flow specs |
+| **Reference** | [MCP Surface](docs/reference/mcp-surface.md) & [Context Tools](docs/reference/project-context-tools.md) | Complete tool, LSP, GraphRAG, and data-flow specifications |
 | **Skills** | [Skills Overview](docs/skills/SKILLS_OVERVIEW.md) & [Skill Anatomy](docs/skills/skill-anatomy.md) | Full catalog of 629 skills and authoring guidelines |
 | **Maintainers** | [Development Guide](docs/development.md) & [Changelog](CHANGELOG.md) | Test suites, repo layout, and release history |
-
----
-
-## Contributing & License
-
-Contributions, bug reports, and skill additions are welcome. Before opening a pull request, please review [Development Guide](docs/development.md) and [Skill Merge Policy](docs/skills/skill-merge-policy.md), and ensure `cargo clippy --bin agent-guidance --tests` and `cargo test --bin agent-guidance` pass cleanly.
-
-Distributed under the MIT License. See [LICENSE](LICENSE) for details.
