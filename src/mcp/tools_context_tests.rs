@@ -426,3 +426,110 @@ fn test_symbols_ast_modifiers_and_dataflow_escaping() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_authorized_file_stays_fresh_after_drain_dirty_files() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "ag_auth_fresh_{}_{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+    let target = temp_dir.join("src").join("demo.rs");
+    std::fs::write(&target, "pub fn initial_symbol() {}\n").unwrap();
+
+    let mut state = ServerState::new();
+    let _ = handle_tool_call(
+        "project_context",
+        json!({
+            "operation": "search",
+            "query": "initial_symbol",
+            "project_path": temp_dir.to_str().unwrap()
+        }),
+        &mut state,
+    )
+    .unwrap();
+
+    state.record_authorized_file("src/demo.rs");
+    // Query before editing drains dirty_files while authorized_files keeps src/demo.rs.
+    let _ = handle_tool_call(
+        "project_context",
+        json!({
+            "operation": "read",
+            "relative_path": "src/demo.rs",
+            "project_path": temp_dir.to_str().unwrap()
+        }),
+        &mut state,
+    )
+    .unwrap();
+
+    std::fs::write(
+        &target,
+        "pub fn initial_symbol() {}\npub fn post_drain_symbol() {}\n",
+    )
+    .unwrap();
+
+    // Immediately search within the 3s debounce window.
+    let search_res = handle_tool_call(
+        "project_context",
+        json!({
+            "operation": "search",
+            "query": "post_drain_symbol",
+            "project_path": temp_dir.to_str().unwrap()
+        }),
+        &mut state,
+    )
+    .unwrap();
+    let text = search_res["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("post_drain_symbol"),
+        "expected authorized file synced after drain_dirty_files, got: {}",
+        text
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_handle_rollback_resyncs_code_graph_db() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "ag_rollback_sync_{}_{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+    let rev_path = temp_dir.join("src").join("rev.rs");
+    std::fs::write(&rev_path, "pub fn original_fn() {}\n").unwrap();
+
+    let mut state = ServerState::new();
+    let _ = crate::mcp::impact::create_file_snapshot(&temp_dir, "src/rev.rs", &state.session_id)
+        .unwrap();
+
+    std::fs::write(&rev_path, "pub fn mutated_fn() {}\n").unwrap();
+    let _ = crate::context::indexer::invalidator::sync_dirty_files(
+        &temp_dir,
+        &["src/rev.rs".to_string()],
+    )
+    .unwrap();
+    let db = crate::context::db::CodeGraphDb::open_for_project(&temp_dir).unwrap();
+    assert!(
+        db.search_symbols("mutated_fn", 5)
+            .unwrap()
+            .iter()
+            .any(|(_, n, _)| n == "mutated_fn")
+    );
+    drop(db);
+
+    let out = crate::mcp::tools::gate_approval::handle_rollback(&mut state, &temp_dir);
+    assert!(out.contains("SUCCESS"), "rollback failed: {}", out);
+
+    let db = crate::context::db::CodeGraphDb::open_for_project(&temp_dir).unwrap();
+    let orig_hits = db.search_symbols("original_fn", 5).unwrap();
+    let mutated_hits = db.search_symbols("mutated_fn", 5).unwrap();
+    assert!(orig_hits.iter().any(|(_, n, _)| n == "original_fn"));
+    assert!(!mutated_hits.iter().any(|(_, n, _)| n == "mutated_fn"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

@@ -8,7 +8,7 @@ Please take a moment to review this document before submitting your contribution
 
 ## Code of Conduct
 
-This project adheres to the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md). By participating, you are expected to uphold this code. Please report unacceptable behavior to [contact@junmystery.com](mailto:contact@junmystery.com).
+This project adheres to the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md). By participating, you are expected to uphold this code. Please see [CODE_OF_CONDUCT.md#enforcement](CODE_OF_CONDUCT.md#enforcement) for how to report unacceptable behavior.
 
 ---
 
@@ -19,7 +19,7 @@ This project adheres to the [Contributor Covenant Code of Conduct](CODE_OF_CONDU
 - Use our [Bug Report Template](.github/ISSUE_TEMPLATE/bug_report.yml) and include:
   - Agent Guidance version (`agent-guidance --version`)
   - OS and deployment profile (Standalone, Client, Server)
-  - IDE / AI client (Claude Code, Cursor, Windsurf, etc.)
+  - IDE / AI client (Antigravity, Claude Code, Cursor, Windsurf, GitHub Copilot, Gemini CLI, OpenCode, Codex, etc.)
   - Clear steps to reproduce and terminal/stderr output
 
 ### 2. Suggesting Enhancements
@@ -27,7 +27,7 @@ This project adheres to the [Contributor Covenant Code of Conduct](CODE_OF_CONDU
 - Describe the motivation, concrete use-case, and architectural trade-offs.
 
 ### 3. Adding or Updating Skills
-Agent Guidance embeds a catalog of 279+ domain skills under `skills/`:
+Agent Guidance embeds a catalog of 629 domain skills under `skills/`:
 - Each skill directory must contain a valid `SKILL.md` with YAML frontmatter:
   ```markdown
   ---
@@ -43,19 +43,19 @@ Agent Guidance embeds a catalog of 279+ domain skills under `skills/`:
   ...
   ```
 - Use `##` header delimiters so our **Surgical Section RAG Slicer** can extract targeted passages.
-- Run `agent-guidance --reindex-skills` to verify indexing and precomputed vector generation.
+- Run `agent-guidance --reindex-skills` to verify indexing and precomputed vector generation, and commit the updated `src/ml/precomputed_vectors.bin` and `src/ml/precomputed_manifest.json` because CI fails if the manifest skill count differs from `skills/`.
 
 ---
 
 ## Development Setup
 
 ### Prerequisites
-- **Rust Toolchain**: Rust 1.80+ (2024 edition). Install via [rustup](https://rustup.rs/):
+- **Rust Toolchain**: Rust 1.85+ (2024 edition). Install via [rustup](https://rustup.rs/):
   ```bash
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
   ```
 - **Platform Dependencies**:
-  - **Linux**: `sudo apt-get install -y libdbus-1-dev pkg-config`
+  - **Linux**: Standard C/C++ build toolchain (e.g., `build-essential`) for bundled SQLite and Tree-sitter grammars.
   - **Windows / macOS**: Standard OS build tools (Visual Studio C++ / Xcode command line tools).
 
 ### Building the Project
@@ -71,9 +71,13 @@ cargo build --release
 ```
 
 ### Running Tests
-All contributions must pass the test suite:
+All contributions must pass the check and test suites:
 ```bash
+cargo check --all-targets
 cargo test --bin agent-guidance
+cargo test --tests
+npm test --prefix packaging/npm
+npm test --prefix src/dashboard_src
 ```
 
 ---
@@ -109,8 +113,12 @@ Agent Guidance enforces strict internal code quality gates that all pull request
 3. **Verify Locally**:
    ```bash
    cargo fmt --check
-   cargo clippy -- -D warnings
+   cargo check --all-targets
+   cargo clippy --all-targets -- -D warnings
    cargo test --bin agent-guidance
+   cargo test --tests
+   npm test --prefix packaging/npm
+npm test --prefix src/dashboard_src
    ```
 4. **Commit Convention**:
    Follow [Conventional Commits](https://www.conventionalcommits.org/):
@@ -127,4 +135,4 @@ Agent Guidance enforces strict internal code quality gates that all pull request
 ## Community & Questions
 
 - Join discussions and ask questions on [GitHub Discussions](https://github.com/JunMystery/Agent-Guidance/discussions).
-- Check the [Documentation Index](README.md#-documentation-index) for architecture deep dives and tool specs.
+- Check the [Documentation Index](README.md#documentation-index) for architecture deep dives and tool specs.

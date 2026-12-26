@@ -1,4 +1,5 @@
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -13,6 +14,7 @@ pub(crate) struct PlanAnalysis {
     pub has_critique_section: bool,
     pub has_impact_section: bool,
     pub checklist_items: Vec<PlanChecklistItem>,
+    pub checklist_hash: String,
 }
 
 const KNOWN_EXTS: &[&str] = &[
@@ -447,7 +449,26 @@ pub(crate) fn analyze_plan_content(content: &str, proj_path: &Path) -> PlanAnaly
         }
     }
 
+    analysis.checklist_hash = compute_checklist_hash(&analysis.checklist_items);
     analysis
+}
+
+pub(crate) fn short_lock_hash(hash: &str) -> String {
+    hash.chars().take(12).collect()
+}
+
+pub(crate) fn compute_checklist_hash(items: &[PlanChecklistItem]) -> String {
+    if items.is_empty() {
+        return String::new();
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(items.len().to_string().as_bytes());
+    hasher.update(b"\0");
+    for item in items {
+        hasher.update(item.text.trim().to_lowercase().as_bytes());
+        hasher.update(b"\0");
+    }
+    super::gate_failure::hex_digest(&hasher.finalize())
 }
 
 pub(crate) fn analyze_plan_artifact(
@@ -464,48 +485,122 @@ pub(crate) fn analyze_plan_artifact(
     Some((analyze_plan_content(&content, proj_path), found))
 }
 
-pub(crate) fn sync_checklist_from_disk(state: &mut ServerState) {
-    let Some(path_str) = state.plan_artifact_path.clone() else {
-        return;
+fn format_checklist_mismatch(
+    expected: &[PlanChecklistItem],
+    actual: &[PlanChecklistItem],
+    expected_hash: &str,
+    actual_hash: &str,
+) -> String {
+    let missing: Vec<&str> = expected
+        .iter()
+        .filter(|e| {
+            let e_norm = e.text.trim().to_lowercase();
+            !actual.iter().any(|a| a.text.trim().to_lowercase() == e_norm)
+        })
+        .map(|e| e.text.as_str())
+        .take(6)
+        .collect();
+    let altered: Vec<&str> = actual
+        .iter()
+        .filter(|a| {
+            let a_norm = a.text.trim().to_lowercase();
+            !expected.iter().any(|e| e.text.trim().to_lowercase() == a_norm)
+        })
+        .map(|a| a.text.as_str())
+        .take(6)
+        .collect();
+    let exp_short = short_lock_hash(expected_hash);
+    let act_short = if actual_hash.is_empty() {
+        "empty".to_string()
+    } else {
+        short_lock_hash(actual_hash)
     };
-    let path = Path::new(&path_str);
-    let Ok(content) = fs::read_to_string(path) else {
-        return;
-    };
-    let mut disk_items = Vec::new();
-    let mut fence_marker: Option<&str> = None;
-    for raw_line in content.lines() {
-        let trimmed = raw_line.trim();
-        if update_fence_state(trimmed, &mut fence_marker) {
-            continue;
-        }
-        if let Some(item) = parse_checklist_line(trimmed) {
-            disk_items.push(item);
-        }
+    let mut msg = format!(
+        "Approved plan checklist hash mismatch (Expected Lock: `{}`, Actual: `{}`).",
+        exp_short, act_short
+    );
+    if !missing.is_empty() {
+        msg.push_str(&format!("\n- Missing/Reworded: {}", missing.join("; ")));
     }
-    if disk_items.is_empty() {
-        return;
+    if !altered.is_empty() {
+        msg.push_str(&format!("\n- Added/Altered: {}", altered.join("; ")));
+    }
+    if missing.is_empty() && altered.is_empty() {
+        msg.push_str("\n- Checklist item ordering was changed on disk.");
+    }
+    msg
+}
+
+pub(crate) fn verify_and_sync_plan_from_disk(
+    state: &mut ServerState,
+    proj_path: &Path,
+) -> Result<(), String> {
+    let Some(path_str) = state.plan_artifact_path.clone() else {
+        return Ok(());
+    };
+    let has_lock = state
+        .plan_checklist_hash
+        .as_deref()
+        .is_some_and(|h| !h.is_empty());
+    let path = Path::new(&path_str);
+    let content = match fs::read_to_string(path) {
+        Ok(c) => c,
+        Err(_) if has_lock => {
+            return Err(format!(
+                "Approved plan artifact `{}` is missing or unreadable on disk. Restore it or re-approve an updated plan with `workflow_gate(action=\"approve_plan\", user_confirmed=true)`.",
+                path_str
+            ));
+        }
+        Err(_) => return Ok(()),
+    };
+    let disk = analyze_plan_content(&content, proj_path);
+    if let Some(expected_hash) = state
+        .plan_checklist_hash
+        .as_deref()
+        .filter(|h| !h.is_empty())
+        && disk.checklist_hash != expected_hash
+    {
+        return Err(format_checklist_mismatch(
+            &state.plan_checklist,
+            &disk.checklist_items,
+            expected_hash,
+            &disk.checklist_hash,
+        ));
     }
     if state.plan_checklist.is_empty() {
-        state.plan_checklist = disk_items;
-        return;
+        state.plan_checklist = disk.checklist_items;
+        return Ok(());
     }
-    for disk_item in disk_items {
-        if let Some(existing) = state
+    let same_positions = state.plan_checklist.len() == disk.checklist_items.len()
+        && state
             .plan_checklist
-            .iter_mut()
-            .find(|e| e.text.eq_ignore_ascii_case(&disk_item.text))
+            .iter()
+            .zip(&disk.checklist_items)
+            .all(|(e, d)| e.text.trim().to_lowercase() == d.text.trim().to_lowercase());
+    if same_positions {
+        for (existing, disk_item) in state.plan_checklist.iter_mut().zip(&disk.checklist_items) {
+            existing.done = disk_item.done;
+        }
+        return Ok(());
+    }
+    for existing in &mut state.plan_checklist {
+        let e_norm = existing.text.trim().to_lowercase();
+        if let Some(disk_item) = disk
+            .checklist_items
+            .iter()
+            .find(|d| d.text.trim().to_lowercase() == e_norm)
         {
-            if disk_item.done {
-                existing.done = true;
-            }
-        } else {
-            state.plan_checklist.push(disk_item);
+            existing.done = disk_item.done;
         }
     }
+    Ok(())
 }
 
 pub(crate) fn apply_completed_items(state: &mut ServerState, arguments: &Value) {
+    // Disk is the single source of truth when a plan artifact is tracked.
+    if state.plan_artifact_path.is_some() {
+        return;
+    }
     let Some(arr) = arguments.get("completed_items").and_then(|v| v.as_array()) else {
         return;
     };
@@ -514,10 +609,31 @@ pub(crate) fn apply_completed_items(state: &mut ServerState, arguments: &Value) 
         if needle.is_empty() {
             continue;
         }
-        for item in &mut state.plan_checklist {
-            if item.text.to_lowercase().contains(&needle) {
-                item.done = true;
+        let exact_matches: Vec<usize> = state
+            .plan_checklist
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.text.trim().to_lowercase() == needle)
+            .map(|(i, _)| i)
+            .collect();
+        if !exact_matches.is_empty() {
+            for idx in exact_matches {
+                state.plan_checklist[idx].done = true;
             }
+            continue;
+        }
+        if needle.chars().count() < 4 {
+            continue;
+        }
+        let partial_matches: Vec<usize> = state
+            .plan_checklist
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.text.to_lowercase().contains(&needle))
+            .map(|(i, _)| i)
+            .collect();
+        if partial_matches.len() == 1 {
+            state.plan_checklist[partial_matches[0]].done = true;
         }
     }
 }
@@ -559,5 +675,64 @@ mod tests {
         let empty_parsed = analyze_plan_content(empty_headings, proj);
         assert!(!empty_parsed.has_critique_section);
         assert!(!empty_parsed.has_impact_section);
+    }
+
+    #[test]
+    fn test_checklist_hash_stability_and_completed_items_rules() {
+        let items_a = vec![
+            PlanChecklistItem { text: "Task Alpha".into(), done: false },
+            PlanChecklistItem { text: "Task Beta".into(), done: false },
+        ];
+        let items_a_checked = vec![
+            PlanChecklistItem { text: "Task Alpha".into(), done: true },
+            PlanChecklistItem { text: "Task Beta".into(), done: true },
+        ];
+        let items_reordered = vec![
+            PlanChecklistItem { text: "Task Beta".into(), done: false },
+            PlanChecklistItem { text: "Task Alpha".into(), done: false },
+        ];
+        let items_deleted = vec![PlanChecklistItem { text: "Task Alpha".into(), done: false }];
+        assert_eq!(compute_checklist_hash(&items_a), compute_checklist_hash(&items_a_checked));
+        assert_ne!(compute_checklist_hash(&items_a), compute_checklist_hash(&items_reordered));
+        assert_ne!(compute_checklist_hash(&items_a), compute_checklist_hash(&items_deleted));
+
+        // When a disk plan artifact is tracked, completed_items is ignored.
+        let mut s_disk = ServerState::new();
+        s_disk.plan_artifact_path = Some("implementation_plan.md".into());
+        s_disk.plan_checklist = items_a.clone();
+        apply_completed_items(&mut s_disk, &serde_json::json!({ "completed_items": ["Task Alpha"] }));
+        assert!(!s_disk.plan_checklist[0].done);
+
+        // Without a disk artifact: reject <4-char wildcards and ambiguous substrings.
+        let mut s_mem = ServerState::new();
+        s_mem.plan_checklist = items_a;
+        apply_completed_items(&mut s_mem, &serde_json::json!({ "completed_items": ["a", "Task"] }));
+        assert!(s_mem.plan_checklist.iter().all(|i| !i.done));
+        apply_completed_items(&mut s_mem, &serde_json::json!({ "completed_items": ["Beta"] }));
+        assert!(!s_mem.plan_checklist[0].done && s_mem.plan_checklist[1].done);
+
+        // Unicode case folding (Vietnamese) + duplicate-item positional sync
+        let vi_upper = vec![PlanChecklistItem { text: "Sửa Lỗi".into(), done: false }];
+        let vi_lower = vec![PlanChecklistItem { text: "sửa lỗi".into(), done: true }];
+        assert_eq!(compute_checklist_hash(&vi_upper), compute_checklist_hash(&vi_lower));
+
+        let dup_dir = std::env::temp_dir().join(format!("ag_dup_chk_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dup_dir);
+        fs::create_dir_all(&dup_dir).unwrap();
+        let dup_plan = dup_dir.join("implementation_plan.md");
+        let dup_md = "# Plan\n## Checklist\n- [x] Sửa lỗi\n- [ ] Sửa lỗi\n";
+        fs::write(&dup_plan, dup_md).unwrap();
+        let parsed = analyze_plan_content(dup_md, &dup_dir);
+        let mut s_dup = ServerState::new();
+        s_dup.plan_artifact_path = Some(dup_plan.to_string_lossy().to_string());
+        s_dup.plan_checklist = vec![
+            PlanChecklistItem { text: "Sửa lỗi".into(), done: false },
+            PlanChecklistItem { text: "Sửa lỗi".into(), done: false },
+        ];
+        s_dup.plan_checklist_hash = Some(parsed.checklist_hash);
+        verify_and_sync_plan_from_disk(&mut s_dup, &dup_dir).unwrap();
+        assert!(s_dup.plan_checklist[0].done);
+        assert!(!s_dup.plan_checklist[1].done);
+        let _ = fs::remove_dir_all(&dup_dir);
     }
 }

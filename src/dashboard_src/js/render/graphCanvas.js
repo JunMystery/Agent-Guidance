@@ -127,7 +127,7 @@ function drawSymbolHoverTooltip(ctx, hoverNode, state, W, H) {
 }
 
 function drawBundlingNodes(ctx, nodeArr, state) {
-  const { activeTargetId, activeCommKey, neighborIds, selectedId, hoverId, animTime, isNodeMatched } = state;
+  const { activeTargetId, activeCommKey, neighborIds, selectedId, hoverId, pulseEnabled, animTime, isNodeMatched } = state;
 
   for (const n of nodeArr) {
     const matchFilter = isNodeMatched(n);
@@ -153,7 +153,7 @@ function drawBundlingNodes(ctx, nodeArr, state) {
     ctx.stroke();
 
     if (n.isHub && matchFilter && isHigh) {
-      const pulseR = n.radius + 2.6 + Math.sin(animTime * 3) * 0.9;
+      const pulseR = n.radius + 2.6 + (pulseEnabled ? Math.sin(animTime * 3) * 0.9 : 0);
       ctx.beginPath();
       ctx.arc(n.x, n.y, pulseR, 0, Math.PI * 2);
       ctx.strokeStyle = '#f59e0b';
@@ -311,7 +311,7 @@ export function initGraphCanvas(canvasId, nodes, edges, communities, onSelect, o
     hoverCommKey: null,
     filter: 'all',
     langFilter: 'all',
-    pulseEnabled: true,
+    pulseEnabled: false,
     animTime: 0
   };
   let running = true;
@@ -383,6 +383,7 @@ export function initGraphCanvas(canvasId, nodes, edges, communities, onSelect, o
       neighborIds,
       selectedId: state.selectedId,
       hoverId: state.hoverId,
+      pulseEnabled: state.pulseEnabled,
       animTime: state.animTime,
       isNodeMatched
     });

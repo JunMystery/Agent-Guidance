@@ -18,7 +18,7 @@ struct LeaseEntry {
 
 /// `(namespace, canonical project root, normalized relative path)`.
 /// The namespace is always empty in production; tests use it to isolate parallel test threads
-/// while still allowing explicit cross-thread contention tests via [`set_test_lease_namespace`].
+/// while still allowing explicit cross-thread contention tests via `set_test_lease_namespace`.
 type LeaseKey = (String, PathBuf, String);
 
 static FILE_LEASES: OnceLock<Mutex<HashMap<LeaseKey, LeaseEntry>>> = OnceLock::new();

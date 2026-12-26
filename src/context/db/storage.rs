@@ -31,7 +31,7 @@ impl CodeGraphDb {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
-            .as_secs() as i64;
+            .as_millis() as i64;
 
         self.conn.execute(
             "INSERT INTO files (path, content_hash, size, modified_at, indexed_at)
@@ -44,6 +44,27 @@ impl CodeGraphDb {
             params![path, content_hash, size as i64, modified_at, now],
         )?;
         Ok(())
+    }
+
+    pub fn get_incoming_edge_files(&self, target_file: &str) -> Result<Vec<String>> {
+        let lower = format!("{}::", target_file);
+        let upper = format!("{}:;", target_file);
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT source_id FROM symbol_edges WHERE target_id >= ?1 AND target_id < ?2",
+        )?;
+        let rows = stmt.query_map(params![lower, upper], |row| row.get::<_, String>(0))?;
+        let mut seen = std::collections::HashSet::new();
+        let mut files = Vec::new();
+        for src_id in rows.flatten() {
+            if let Some(file) = src_id.split("::").next()
+                && !file.is_empty()
+                && file != target_file
+                && seen.insert(file.to_string())
+            {
+                files.push(file.to_string());
+            }
+        }
+        Ok(files)
     }
 
     pub fn clear_file_data(&self, file_path: &str) -> Result<()> {

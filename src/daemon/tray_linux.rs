@@ -2,7 +2,7 @@
 
 use crate::daemon::tray_platform::{open_browser, open_folder, show_about_dialog};
 use ksni::menu::{MenuItem, StandardItem};
-use ksni::{Icon, ToolTip, Tray, TrayService};
+use ksni::{Icon, ToolTip, Tray, TrayMethods};
 
 const LOGO_PNG: &[u8] = include_bytes!("../../docs/images/logo.png");
 
@@ -27,9 +27,10 @@ impl Tray for LinuxTray {
 
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
+            icon_name: String::new(),
+            icon_pixmap: Vec::new(),
             title: format!("Agent Guidance v{}", env!("CARGO_PKG_VERSION")),
             description: "Running in background".into(),
-            ..Default::default()
         }
     }
 
@@ -119,44 +120,46 @@ impl Tray for LinuxTray {
 }
 
 pub fn run_linux_tray(port: u16) {
-    let mut backoff = std::time::Duration::from_secs(2);
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            tracing::warn!("Linux system tray failed to create Tokio runtime: {e}");
+            return;
+        }
+    };
 
-    loop {
-        let start = std::time::Instant::now();
-        let tray = LinuxTray { port };
-        let service = TrayService::new(tray);
+    rt.block_on(async move {
+        let mut backoff = std::time::Duration::from_secs(2);
 
-        let run_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            service.run()
-        }));
+        loop {
+            let start = std::time::Instant::now();
+            let tray = LinuxTray { port };
 
-        match run_result {
-            Ok(Ok(())) => {
-                tracing::info!("Linux system tray service stopped cleanly");
-                break;
+            match tray.spawn().await {
+                Ok(handle) => {
+                    while !handle.is_closed() {
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    }
+                    tracing::warn!(
+                        "Linux system tray D-Bus service closed; retrying in {backoff:?}"
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "Linux system tray D-Bus service exited: {e}; retrying in {backoff:?}"
+                    );
+                }
             }
-            Ok(Err(e)) => {
-                tracing::warn!("Linux system tray D-Bus service exited: {e}; retrying in {backoff:?}");
-            }
-            Err(panic_err) => {
-                let panic_msg = if let Some(s) = panic_err.downcast_ref::<&str>() {
-                    s.to_string()
-                } else if let Some(s) = panic_err.downcast_ref::<String>() {
-                    s.clone()
-                } else {
-                    "unknown panic".to_string()
-                };
-                tracing::warn!(
-                    "Linux system tray caught panic: {panic_msg}; retrying in {backoff:?}"
-                );
+
+            tokio::time::sleep(backoff).await;
+            if start.elapsed() > std::time::Duration::from_secs(30) {
+                backoff = std::time::Duration::from_secs(2);
+            } else {
+                backoff = (backoff * 2).min(std::time::Duration::from_secs(60));
             }
         }
-
-        std::thread::sleep(backoff);
-        if start.elapsed() > std::time::Duration::from_secs(30) {
-            backoff = std::time::Duration::from_secs(2);
-        } else {
-            backoff = (backoff * 2).min(std::time::Duration::from_secs(60));
-        }
-    }
+    });
 }

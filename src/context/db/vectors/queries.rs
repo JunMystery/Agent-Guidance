@@ -2,8 +2,23 @@
 
 use anyhow::Result;
 use rusqlite::{params, params_from_iter};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+fn dedup_bounded_files(files: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut unique = Vec::new();
+    for file in files {
+        let clean = file.trim();
+        if !clean.is_empty() && seen.insert(clean) {
+            unique.push(clean.to_string());
+            if unique.len() >= PHASE2_BIND_CHUNK_SIZE {
+                break;
+            }
+        }
+    }
+    unique
+}
 
 use crate::context::db::{CodeGraphDb, PHASE2_BIND_CHUNK_SIZE};
 use super::cache::{invalidate_table_cache, scan_top_k_rowids};
@@ -135,10 +150,58 @@ impl CodeGraphDb {
             "SELECT s.id, s.name, s.kind, s.file_path, s.signature, s.parent, s.receiver
              FROM symbols s
              LEFT JOIN symbol_vectors v ON s.id = v.symbol_id
+             LEFT JOIN files f ON s.file_path = f.path
              WHERE v.symbol_id IS NULL OR v.model_version != ?1
+             ORDER BY COALESCE(f.indexed_at, 0) DESC, COALESCE(f.modified_at, 0) DESC
              LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![model_version, limit as i64], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    pub fn get_symbols_without_vectors_for_files(
+        &self,
+        files: &[String],
+        limit: usize,
+        model_version: &str,
+    ) -> Result<Vec<SymbolWithContextRow>> {
+        let unique = dedup_bounded_files(files);
+        if unique.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let placeholders = (0..unique.len())
+            .map(|i| format!("?{}", i + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let limit_idx = unique.len() + 2;
+        let sql = format!(
+            "SELECT s.id, s.name, s.kind, s.file_path, s.signature, s.parent, s.receiver
+             FROM symbols s
+             LEFT JOIN symbol_vectors v ON s.id = v.symbol_id
+             LEFT JOIN files f ON s.file_path = f.path
+             WHERE s.file_path IN ({placeholders})
+               AND (v.symbol_id IS NULL OR v.model_version != ?1)
+             ORDER BY COALESCE(f.indexed_at, 0) DESC, COALESCE(f.modified_at, 0) DESC
+             LIMIT ?{limit_idx}"
+        );
+        let mut params_vec = Vec::with_capacity(unique.len() + 2);
+        params_vec.push(rusqlite::types::Value::from(model_version.to_string()));
+        for file in unique {
+            params_vec.push(rusqlite::types::Value::from(file));
+        }
+        params_vec.push(rusqlite::types::Value::from(limit as i64));
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params_from_iter(params_vec), |row| {
             Ok((
                 row.get(0)?,
                 row.get(1)?,
@@ -161,10 +224,56 @@ impl CodeGraphDb {
             "SELECT c.id, c.file_path, c.start_line, c.end_line, c.chunk_text
              FROM content_chunks c
              LEFT JOIN chunk_vectors v ON c.id = v.chunk_id
+             LEFT JOIN files f ON c.file_path = f.path
              WHERE v.chunk_id IS NULL OR v.model_version != ?1
+             ORDER BY COALESCE(f.indexed_at, 0) DESC, COALESCE(f.modified_at, 0) DESC
              LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![model_version, limit as i64], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get::<_, i64>(2)? as usize,
+                row.get::<_, i64>(3)? as usize,
+                row.get(4)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    pub fn get_chunks_without_vectors_for_files(
+        &self,
+        files: &[String],
+        limit: usize,
+        model_version: &str,
+    ) -> Result<Vec<ChunkWithoutVectorRow>> {
+        let unique = dedup_bounded_files(files);
+        if unique.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let placeholders = (0..unique.len())
+            .map(|i| format!("?{}", i + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let limit_idx = unique.len() + 2;
+        let sql = format!(
+            "SELECT c.id, c.file_path, c.start_line, c.end_line, c.chunk_text
+             FROM content_chunks c
+             LEFT JOIN chunk_vectors v ON c.id = v.chunk_id
+             LEFT JOIN files f ON c.file_path = f.path
+             WHERE c.file_path IN ({placeholders})
+               AND (v.chunk_id IS NULL OR v.model_version != ?1)
+             ORDER BY COALESCE(f.indexed_at, 0) DESC, COALESCE(f.modified_at, 0) DESC
+             LIMIT ?{limit_idx}"
+        );
+        let mut params_vec = Vec::with_capacity(unique.len() + 2);
+        params_vec.push(rusqlite::types::Value::from(model_version.to_string()));
+        for file in unique {
+            params_vec.push(rusqlite::types::Value::from(file));
+        }
+        params_vec.push(rusqlite::types::Value::from(limit as i64));
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params_from_iter(params_vec), |row| {
             Ok((
                 row.get(0)?,
                 row.get(1)?,

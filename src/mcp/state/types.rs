@@ -120,6 +120,16 @@ pub struct ServerState {
     pub plan_checklist: Vec<PlanChecklistItem>,
     #[serde(default)]
     pub impacted_related_files: Vec<String>,
+    #[serde(default)]
+    pub failure_signature_counts: std::collections::HashMap<String, u32>,
+    #[serde(default)]
+    pub last_failure_signature: Option<String>,
+    #[serde(default)]
+    pub last_failure_summary: Option<String>,
+    #[serde(default)]
+    pub last_failure_files_hash: Option<String>,
+    #[serde(default)]
+    pub plan_checklist_hash: Option<String>,
     #[serde(skip, default)]
     pub pending_skill_proposals: Vec<(String, String, f32)>,
     #[serde(skip, default)]
@@ -185,6 +195,11 @@ impl Default for ServerState {
             plan_artifact_path: None,
             plan_checklist: Vec::new(),
             impacted_related_files: Vec::new(),
+            failure_signature_counts: std::collections::HashMap::new(),
+            last_failure_signature: None,
+            last_failure_summary: None,
+            last_failure_files_hash: None,
+            plan_checklist_hash: None,
             pending_skill_proposals: Vec::new(),
             cancellation: None,
             ast_cache: crate::mcp::tools::context_cache::AstResponseCache::default(),
@@ -378,9 +393,48 @@ impl ServerState {
             .collect()
     }
 
+    pub fn clear_failure_tracking(&mut self) {
+        self.failure_signature_counts.clear();
+        self.last_failure_signature = None;
+        self.last_failure_summary = None;
+        self.last_failure_files_hash = None;
+    }
+
+    pub fn record_failure_signature(
+        &mut self,
+        sig_hash: String,
+        summary: String,
+        files_hash: String,
+    ) -> (u32, bool) {
+        let files_unchanged = !files_hash.is_empty()
+            && self.last_failure_files_hash.as_deref() == Some(files_hash.as_str());
+        if !self.failure_signature_counts.contains_key(&sig_hash)
+            && self.failure_signature_counts.len() >= 32
+            && let Some(evict_key) = self
+                .failure_signature_counts
+                .iter()
+                .min_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)))
+                .map(|(k, _)| k.clone())
+        {
+            self.failure_signature_counts.remove(&evict_key);
+        }
+        let count = self.failure_signature_counts.entry(sig_hash.clone()).or_insert(0);
+        *count += 1;
+        let new_count = *count;
+        self.last_failure_signature = Some(sig_hash);
+        self.last_failure_summary = Some(summary);
+        self.last_failure_files_hash = (!files_hash.is_empty()).then_some(files_hash);
+        (new_count, files_unchanged)
+    }
+
+    pub fn max_repeated_failure_count(&self) -> u32 {
+        self.failure_signature_counts.values().copied().max().unwrap_or(0)
+    }
+
     pub fn clear_plan_tracking(&mut self) {
         self.plan_artifact_path = None;
         self.plan_checklist.clear();
+        self.plan_checklist_hash = None;
         self.impacted_related_files.clear();
     }
     pub fn is_edit_allowed(&self) -> bool {

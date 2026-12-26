@@ -1,7 +1,18 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import assert from 'node:assert/strict';
+import { describe, it, beforeEach } from 'node:test';
 
-const mockFetch = vi.fn();
-vi.stubGlobal('fetch', mockFetch);
+const mockState = {
+  calls: [],
+  queue: [],
+};
+
+globalThis.fetch = async (url, init) => {
+  mockState.calls.push([url, init]);
+  if (mockState.queue.length === 0) {
+    throw new Error(`Unexpected fetch call: ${url}`);
+  }
+  return mockState.queue.shift();
+};
 
 const { fetchToolRules, saveToolRules, saveAutoSkillSelection } = await import('../../js/rulesApi.js');
 
@@ -16,42 +27,44 @@ function okJson(payload) {
 
 describe('rulesApi', () => {
   beforeEach(() => {
-    mockFetch.mockReset();
+    mockState.calls = [];
+    mockState.queue = [];
   });
 
   it('fetchToolRules requests global scope when project is all', async () => {
-    mockFetch.mockResolvedValueOnce(okJson({ status: 'ok', auto_select_skills: true, tools: [] }));
+    mockState.queue.push(okJson({ status: 'ok', auto_select_skills: true, tools: [] }));
     const res = await fetchToolRules('all');
-    expect(res.auto_select_skills).toBe(true);
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(mockFetch.mock.calls[0][0]).toBe('/api/tool-rules?project=all');
+    assert.equal(res.auto_select_skills, true);
+    assert.equal(mockState.calls.length, 1);
+    assert.equal(mockState.calls[0][0], '/api/tool-rules?project=all');
   });
 
   it('saveAutoSkillSelection sends partial auto_select_skills payload for project scope', async () => {
-    mockFetch.mockResolvedValueOnce(okJson({ status: 'ok', scope: 'project', auto_select_skills: false }));
+    mockState.queue.push(okJson({ status: 'ok', scope: 'project', auto_select_skills: false }));
     const res = await saveAutoSkillSelection('/repo/demo', false);
-    expect(res.auto_select_skills).toBe(false);
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    const [url, init] = mockFetch.mock.calls[0];
-    expect(url).toBe('/api/tool-rules?project=%2Frepo%2Fdemo');
-    expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body)).toEqual({ auto_select_skills: false });
+    assert.equal(res.auto_select_skills, false);
+    assert.equal(mockState.calls.length, 1);
+    const [url, init] = mockState.calls[0];
+    assert.equal(url, '/api/tool-rules?project=%2Frepo%2Fdemo');
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(JSON.parse(init.body), { auto_select_skills: false });
   });
 
   it('saveToolRules sends rules payload without overwriting auto_select_skills', async () => {
-    mockFetch.mockResolvedValueOnce(okJson({ status: 'ok', scope: 'global' }));
+    mockState.queue.push(okJson({ status: 'ok', scope: 'global' }));
     const rules = { guidance: { enabled: true, rule: 'Custom rule' } };
     await saveToolRules('all', rules);
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    const [url, init] = mockFetch.mock.calls[0];
-    expect(url).toBe('/api/tool-rules?project=all');
-    expect(JSON.parse(init.body)).toEqual({ rules });
+    assert.equal(mockState.calls.length, 1);
+    const [url, init] = mockState.calls[0];
+    assert.equal(url, '/api/tool-rules?project=all');
+    assert.deepEqual(JSON.parse(init.body), { rules });
   });
 
   it('throws readable error when response is not ok', async () => {
-    mockFetch.mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Internal Server Error' });
-    await expect(saveAutoSkillSelection('all', true)).rejects.toThrow(
-      'Failed to update auto skill selection: Internal Server Error',
+    mockState.queue.push({ ok: false, status: 500, statusText: 'Internal Server Error' });
+    await assert.rejects(
+      () => saveAutoSkillSelection('all', true),
+      /Failed to update auto skill selection: Internal Server Error/,
     );
   });
 });

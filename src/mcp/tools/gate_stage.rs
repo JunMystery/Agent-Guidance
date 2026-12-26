@@ -108,14 +108,26 @@ pub(crate) fn check_proposal_exit_gates(
         return Ok(String::new());
     }
 
-    super::gate_plan_parser::sync_checklist_from_disk(state);
+    let require_completion = crate::context::quality::config::load_project_config(proj_path)
+        .effective_require_plan_completion();
+    if require_completion {
+        if let Err(reason) =
+            super::gate_plan_parser::verify_and_sync_plan_from_disk(state, proj_path)
+        {
+            let _ = state.auto_checkpoint(proj_path);
+            return Err(format!(
+                "# Workflow Gate: [{}]\n\nStatus: BLOCKED (PLAN_TAMPERED)\n\n{}\n\nRestore the approved checklist items in `implementation_plan.md`, or re-approve the updated plan with `workflow_gate(action=\"approve_plan\", user_confirmed=true)` (or set `[workflow] require_plan_completion = false` in `.agent-guidance.toml`).",
+                action, reason
+            ));
+        }
+    } else {
+        let _ = super::gate_plan_parser::verify_and_sync_plan_from_disk(state, proj_path);
+    }
     if let Some(args) = arguments {
         super::gate_plan_parser::apply_completed_items(state, args);
     }
 
-    if crate::context::quality::config::load_project_config(proj_path)
-        .effective_require_plan_completion()
-    {
+    if require_completion {
         let pending = state.pending_checklist_items();
         if !pending.is_empty() {
             let _ = state.auto_checkpoint(proj_path);
@@ -124,12 +136,18 @@ pub(crate) fn check_proposal_exit_gates(
                 .map(|t| format!("- [ ] {}", t))
                 .collect::<Vec<_>>()
                 .join("\n");
+            let complete_hint = if state.plan_artifact_path.is_some() {
+                "Finish all items and mark them `[x]` in `implementation_plan.md`"
+            } else {
+                "Finish all items (or pass `completed_items`)"
+            };
             return Err(format!(
-                "# Workflow Gate: [{}]\n\nStatus: BLOCKED (PLAN_INCOMPLETE)\n\n{} approved plan checklist item(s) remain incomplete before advancing to `{}`:\n{}\n\nFinish all items and mark them `[x]` in `implementation_plan.md` (or pass `completed_items`), or set `[workflow] require_plan_completion = false` in `.agent-guidance.toml`.",
+                "# Workflow Gate: [{}]\n\nStatus: BLOCKED (PLAN_INCOMPLETE)\n\n{} approved plan checklist item(s) remain incomplete before advancing to `{}`:\n{}\n\n{}, or set `[workflow] require_plan_completion = false` in `.agent-guidance.toml`.",
                 action,
                 pending.len(),
                 target_stage,
-                items_list
+                items_list,
+                complete_hint
             ));
         }
     }
@@ -369,6 +387,17 @@ pub(crate) fn handle_check(state: &ServerState) -> String {
             state.pending_checklist_items().len()
         ));
     }
+    if let Some(lock) = state.plan_checklist_hash.as_deref().filter(|h| !h.is_empty()) {
+        resp.push_str(&format!(" | Plan Lock: {}", super::gate_plan_parser::short_lock_hash(lock)));
+    }
+    let repeated = state.max_repeated_failure_count();
+    if repeated > 0 {
+        resp.push_str(&format!(
+            " | Max Repeated Failure: {}/{}",
+            repeated,
+            state.effective_max_fix_attempts()
+        ));
+    }
     if state.workflow_stage == "Build" && !state.plan_approved {
         resp.push_str("\n\nPlan approval required before editing code. If user approved via GUI/chat, invoke workflow_gate with user_confirmed=true (or ask_question if interactive approval needed).");
     }
@@ -381,8 +410,16 @@ pub(crate) fn handle_check(state: &ServerState) -> String {
 pub(crate) fn handle_status(state: &ServerState) -> String {
     let edit_allowed = state.is_edit_allowed();
     let max_attempts = state.effective_max_fix_attempts();
-    format!(
+    let mut resp = format!(
         "# Workflow Stage Status\n\n- Active Stage: {}\n- Plan Approved: {}\n- Fix Attempts: {}/{}\n- Edit Authorized: {}",
         state.workflow_stage, state.plan_approved, state.fix_attempts, max_attempts, edit_allowed
-    )
+    );
+    let repeated = state.max_repeated_failure_count();
+    if repeated > 0 {
+        resp.push_str(&format!("\n- Max Repeated Failure: {}/{}", repeated, max_attempts));
+    }
+    if let Some(lock) = state.plan_checklist_hash.as_deref().filter(|h| !h.is_empty()) {
+        resp.push_str(&format!("\n- Plan Lock: `{}`", super::gate_plan_parser::short_lock_hash(lock)));
+    }
+    resp
 }

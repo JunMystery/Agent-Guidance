@@ -95,7 +95,7 @@ export function renderGraphView(data) {
   const inspBody = el('inspector-body');
   const hintEl = el('graph-canvas-hint');
   let currentZoom = activeMode === 'files' ? 1.0 : 0.82;
-  let pulseEnabled = true;
+  let pulseEnabled = false;
   const updateZoomText = (scale) => {
     currentZoom = scale;
     const zl = el('zoom-val');
@@ -304,13 +304,17 @@ export function renderGraphView(data) {
     renderGraphToolbar(toolbarWrap, {
       activeMode: 'symbols',
       data,
+      pulseEnabled,
       onSwitchMode: switchGraphMode,
       onFilterChange: (kind, lang) => activeCanvas && activeCanvas.setFilter(kind, lang),
       onToggleOrphans: (hide) => activeCanvas && activeCanvas.toggleOrphans(hide),
       onZoomIn: () => activeCanvas && activeCanvas.zoomIn(),
       onZoomOut: () => activeCanvas && activeCanvas.zoomOut(),
       onZoomFit: () => activeCanvas && activeCanvas.resetFit(),
-      onTogglePulse: (p) => activeCanvas && activeCanvas.setPulse(p),
+      onTogglePulse: (p) => {
+        pulseEnabled = p;
+        if (activeCanvas) activeCanvas.setPulse(p);
+      },
       onCopyDag: copyDag
     });
 

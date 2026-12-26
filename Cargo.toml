@@ -1,6 +1,6 @@
 [package]
 name = "agent-guidance"
-version = "2.1.1"
+version = "2.1.2"
 edition = "2024"
 authors = ["Jun Mystery <contact@junmystery.com>"]
 
@@ -14,10 +14,10 @@ anyhow = "1.0"
 ignore = "0.4"
 rayon = "1.10"
 rusqlite = { version = "0.31", features = ["bundled", "bundled-full"] }
-candle-core = "0.8"
-candle-nn = "0.8"
-candle-transformers = "0.8"
-tokenizers = "0.21"
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 ureq = "2.12"
 hf-hub = { version = "0.4", default-features = false, features = ["ureq"] }
 rust-embed = "8.4"
@@ -40,12 +40,8 @@ tree-sitter-c = "0.23"
 tree-sitter-cpp = "0.23"
 tree-sitter-c-sharp = "=0.23.1"
 [target.'cfg(target_os = "linux")'.dependencies]
-ksni = "0.2"
-dbus = { version = "0.9", features = ["vendored"] }
+ksni = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
-
-[target.'cfg(target_os = "linux")'.build-dependencies]
-dbus = { version = "0.9", features = ["vendored"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.52", features = [
@@ -70,8 +66,8 @@ directml = ["ort/directml"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-item = { version = "0.10", default-features = false }
-candle-core = { version = "0.8", features = ["accelerate"] }
-candle-nn = { version = "0.8", features = ["accelerate"] }
+candle-core = { version = "0.11", features = ["accelerate"] }
+candle-nn = { version = "0.11", features = ["accelerate"] }
 
 [[bench]]
 name = "performance"

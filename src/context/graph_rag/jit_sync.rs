@@ -197,8 +197,10 @@ pub fn ensure_fresh_graph(project_path: &Path, debounce_secs: u64) -> Result<Opt
     Ok(None)
 }
 
+#[cfg(test)]
 use crate::context::indexer::invalidator::{FileInvalidationReport, invalidate_and_sync_file};
 
+#[cfg(test)]
 pub fn ensure_fresh_targeted_file(
     project_path: &Path,
     rel_path: &str,

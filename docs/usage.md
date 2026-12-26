@@ -15,7 +15,7 @@ Every coding task follows a strict 6-step execution lifecycle:
 3. **Inspect Code Graph**: Search and read symbols using function-aware token-bounded operations via `project_context(operation="search"|"read"|"symbols"|"callers"|"blast_radius", ...)` (default `400L` whole-file / up to `800L` per symbol, configurable via `.agent-guidance.toml`).
 4. **Plan, Critique & Get User Approval**: Create/update `implementation_plan.md` with `Critical Challenge / Trade-offs`, `Cross-Feature Impact`, and `- [ ]` checklist sections (`PLAN_CRITIQUE_REQUIRED` gate), and obtain explicit user approval.
 5. **Authorize Edit & Sync Related Files**: Before creating or modifying files, call `workflow_gate(action="authorize_edit", project_path="...", relative_paths=[...], risk_level="LOW", justification="...")`. Keep surfaced `Related Files to Inspect / Keep in Sync` (dependents and co-change files) consistent.
-6. **Empirical Verification & Self-Repair**: Run tests/linters, register proof via `guidance(operation="verify", verification_command="...", expected_output_keyword="...")`, self-repair any failing code or related files, mark completed checklist items `[x]` in `implementation_plan.md` (or pass `completed_items` to `workflow_gate`), and record `pass_verification` before exiting to `Proposal`/`Review` (`PLAN_INCOMPLETE` gate).
+6. **Empirical Verification & Self-Repair**: Run tests/linters, register proof via `guidance(operation="verify", verification_command="...", expected_output_keyword="...")`, self-repair any failing code or related files, mark completed checklist items `[x]` directly in `implementation_plan.md` (`completed_items` applies only when no disk plan artifact is tracked), and record `pass_verification` before exiting to `Proposal`/`Review` (`PLAN_TAMPERED` / `PLAN_INCOMPLETE` gates).
 
 ---
 
@@ -155,7 +155,12 @@ To prevent redundant Tree-sitter AST parsing and filesystem stat roundtrips when
 
 ### Live OS File Watcher & Write-Through Sync
 
-An OS `notify` filesystem watcher automatically re-indexes modified source files into `.agent-context/code_graph.db` in real time, so you rarely need manual `--reindex` runs. When an agent edits a file and needs immediate graph freshness before the next lookup, `workflow_gate(action="sync_file" | "invalidate", project_path="...", relative_path="...")` triggers an instant write-through AST re-index.
+An OS `notify` filesystem watcher debounces edits (500ms) and automatically re-indexes modified source files into `.agent-context/code_graph.db` in real time, so you rarely need manual `--reindex` runs. On queries and explicit `workflow_gate(action="sync_file" | "invalidate", project_path="...", relative_path="...")` calls, the v2.1.2 hybrid pipeline:
+
+- **Detects same-second & same-length edits**: Uses millisecond `modified_at`/`indexed_at` timestamps plus `content_hash` comparison for indexable files (`<= 100 KB`), avoiding blind spots and skipping oversized (`> 100 KB`) files cleanly.
+- **Batches dirty sync with scoped 1-hop cross-edges**: Checks queued dirty files, active `authorized_files`, `modified_files`, and explicit query targets in one `BatchTxGuard` pass; refreshes incoming/outgoing cross-file edges synchronously when `<= 32` files are affected and defers high-fan-in hubs (`> 32`) to the coalesced background worker.
+- **Invalidates caches & preserves LSP sync**: Invalidates `ast_cache` and `ProjectSnapshot` on targeted changes while preserving LSP `didClose` notifications for deleted files.
+- **Prioritizes recently edited vectors**: Orders unembedded symbols/chunks by `indexed_at DESC, modified_at DESC` and embeds edited `priority_files` ahead of older backlog on the coalesced background worker.
 
 ### Call Graph & Blast Radius Analysis
 
@@ -203,7 +208,7 @@ Calculate blast radius and generate Mermaid DAG:
 
 ### Approve Plan (Requires User Consent & Auto-Authorizes Plan Artifact)
 
-When user approves the plan, calling `approve_plan` validates critique and cross-feature impact sections (`PLAN_CRITIQUE_REQUIRED`), extracts target files and `- [ ]` checklist items from `implementation_plan.md` (or custom `artifact_path`), tracks dependents/co-change files in `impacted_related_files`, combines targets with any `relative_paths` or queued `deferred_authorized_paths`, and batch pre-authorizes them in a single turn. Transitioning to `Proposal`/`Review` enforces `PLAN_INCOMPLETE` until checklist items are checked `[x]` on disk or passed via `completed_items`:
+When user approves the plan, calling `approve_plan` validates critique and cross-feature impact sections (`PLAN_CRITIQUE_REQUIRED`), extracts target files and `- [ ]` checklist items from `implementation_plan.md` (or custom `artifact_path`), locks a SHA-256 digest of the ordered checklist items, tracks dependents/co-change files in `impacted_related_files`, combines targets with any `relative_paths` or queued `deferred_authorized_paths`, and batch pre-authorizes them in a single turn. Transitioning to `Proposal`/`Review` checks the disk checklist hash (`PLAN_TAMPERED` if items are deleted, reworded, reordered, or the file is removed; prose edits outside the checklist stay allowed) and enforces `PLAN_INCOMPLETE` until checklist items are checked `[x]` directly on disk (with `completed_items` honored only when no disk plan artifact is tracked):
 
 ```json
 {
@@ -263,7 +268,7 @@ Register verification expectations with `guidance(operation="verify")` and recor
 Every edit authorization stores pre-edit file snapshots under `.agent-context/snapshots/{session_id}/`:
 
 - **Inspect changes**: `session_continuity(operation="diff", project_path="...")` reports modified files and line deltas against session snapshots.
-- **Restore cleanly**: `workflow_gate(action="rollback", project_path="...")` restores the pre-edit session snapshot in one command before touching Git.
+- **Restore cleanly**: `workflow_gate(action="rollback", project_path="...")` restores the pre-edit session snapshot in one command before touching Git, and immediately re-syncs restored files into `.agent-context/code_graph.db` while invalidating cached AST and project snapshots.
 
 ---
 
@@ -309,7 +314,7 @@ To sustain week-long tasks across 40k-227k+ LOC repositories without context col
 1. **Ground searches in the per-project Vector DB & Code Graph**: Call `project_context(operation="search", ...)` with natural-language queries (hybrid FTS5 + Int8 ONNX vectors + learned aliases) and `subgraph_bundle` (`< 250 LOC`) instead of scanning directories or dumping full files.
 2. **Record architectural rules early**: Save persistent invariants with `session_continuity(operation="learn", ..., pinned=true)` so every new `task_pipeline` turn re-injects them automatically.
 3. **Checkpoint across restarts**: Use `session_continuity(operation="save")` and `session_continuity(operation="handoff", next_action="...")` to resume cleanly with pre-edit snapshot diffs intact.
-4. **Close every plan item before finishing**: Keep `implementation_plan.md` updated (`[x]`) or pass `completed_items` to `workflow_gate` so the `PLAN_INCOMPLETE` gate verifies 100% completion.
+4. **Close every plan item before finishing**: Mark completed items `[x]` directly in `implementation_plan.md` (`completed_items` applies only when no disk plan artifact is tracked) so `PLAN_TAMPERED` and `PLAN_INCOMPLETE` verify 100% completion.
 5. **Respect `impacted_related_files` & the 3-Attempt Circuit Breaker**: When verification fails, inspect the surfaced Self-Repair Directives and dependent/co-change files together before retrying. After 3 consecutive failed fixes, stop editing, inspect snapshot diffs or roll back, and reassess the root cause.
 
 See [Production Case Studies](case-studies.md) for anonymized telemetry from multi-week runs.

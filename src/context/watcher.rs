@@ -7,10 +7,17 @@ use std::time::{Duration, Instant};
 
 use crate::context::indexer::IncrementalIndexer;
 
+#[derive(Default)]
+struct BgRefreshState {
+    rerun_requested: bool,
+    needs_full_cross_edges: bool,
+    priority_files: HashSet<String>,
+}
+
 /// Registry of active watchers — 1 per project
 static WATCHERS: OnceLock<Mutex<HashMap<PathBuf, WatcherHandle>>> = OnceLock::new();
-/// Tracks per-project background refreshes: `false` = running, `true` = rerun requested.
-static BG_REFRESH_IN_FLIGHT: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+/// Tracks per-project coalesced background refresh state.
+static BG_REFRESH_IN_FLIGHT: OnceLock<Mutex<HashMap<PathBuf, BgRefreshState>>> = OnceLock::new();
 
 struct WatcherHandle {
     active: Arc<AtomicBool>,
@@ -131,66 +138,110 @@ pub(crate) fn is_relevant_path(project_root: &Path, path: &Path) -> bool {
 }
 
 pub(crate) fn spawn_background_graph_refresh(project_path: &Path, active: Option<Arc<AtomicBool>>) {
-    let proj = project_path.to_path_buf();
+    spawn_background_graph_refresh_with_options(project_path, active, &[], false);
+}
+
+pub(crate) fn spawn_background_graph_refresh_with_options(
+    project_path: &Path,
+    active: Option<Arc<AtomicBool>>,
+    priority_files: &[String],
+    needs_full_cross_edges: bool,
+) {
+    let proj = canonical_watch_root(project_path);
     let inflight = BG_REFRESH_IN_FLIGHT.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(mut guard) = inflight.lock() {
-        if let Some(pending) = guard.get_mut(&proj) {
-            // Coalesce concurrent requests into a single trailing refresh.
-            *pending = true;
+        if let Some(state) = guard.get_mut(&proj) {
+            state.rerun_requested = true;
+            state.needs_full_cross_edges |= needs_full_cross_edges;
+            state.priority_files.extend(priority_files.iter().cloned());
             return;
         }
-        guard.insert(proj.clone(), false);
+        guard.insert(
+            proj.clone(),
+            BgRefreshState {
+                rerun_requested: false,
+                needs_full_cross_edges,
+                priority_files: priority_files.iter().cloned().collect(),
+            },
+        );
     }
     let spawned = std::thread::Builder::new()
         .name("ag-watcher-embed".to_string())
         .spawn(move || {
-            loop {
-                if active.as_ref().is_some_and(|a| !a.load(Ordering::Relaxed)) {
-                    break;
-                }
-                if let Ok(indexer) = IncrementalIndexer::new(&proj) {
-                    let _ = indexer.embed_symbols();
-                    let _ = indexer.embed_chunks();
-                    if active.as_ref().is_none_or(|a| a.load(Ordering::Relaxed)) {
-                        let _ = indexer.update_graph_rag("Auto");
-                    }
-                }
-                let Some(map) = BG_REFRESH_IN_FLIGHT.get() else {
-                    break;
-                };
-                let Ok(mut guard) = map.lock() else {
-                    break;
-                };
-                if guard.get(&proj).copied().unwrap_or(false)
-                    && active.as_ref().is_none_or(|a| a.load(Ordering::Relaxed))
-                {
-                    guard.insert(proj.clone(), false);
-                    continue;
-                }
-                guard.remove(&proj);
-                return;
-            }
-            if let Some(map) = BG_REFRESH_IN_FLIGHT.get()
-                && let Ok(mut guard) = map.lock()
-            {
-                guard.remove(&proj);
-            }
+            run_background_refresh_loop(&proj, active);
         });
     if spawned.is_err()
         && let Ok(mut guard) = inflight.lock()
     {
-        guard.remove(project_path);
+        guard.remove(&canonical_watch_root(project_path));
+    }
+}
+
+fn run_background_refresh_loop(proj: &Path, active: Option<Arc<AtomicBool>>) {
+    loop {
+        if active.as_ref().is_some_and(|a| !a.load(Ordering::Relaxed)) {
+            break;
+        }
+        let (run_cross_edges, prio_files) = BG_REFRESH_IN_FLIGHT
+            .get()
+            .and_then(|m| m.lock().ok())
+            .and_then(|mut guard| {
+                guard.get_mut(proj).map(|st| {
+                    let cross = std::mem::take(&mut st.needs_full_cross_edges);
+                    let files: Vec<String> = st.priority_files.drain().collect();
+                    (cross, files)
+                })
+            })
+            .unwrap_or((false, Vec::new()));
+
+        if let Ok(mut indexer) = IncrementalIndexer::new(proj) {
+            if run_cross_edges {
+                let _ = indexer.resolve_all_cross_edges();
+            }
+            if !prio_files.is_empty() {
+                let _ = indexer.embed_priority_files(&prio_files);
+            }
+            let _ = indexer.embed_symbols();
+            let _ = indexer.embed_chunks();
+            if active.as_ref().is_none_or(|a| a.load(Ordering::Relaxed)) {
+                let _ = indexer.update_graph_rag("Auto");
+            }
+        }
+
+        let Some(map) = BG_REFRESH_IN_FLIGHT.get() else {
+            break;
+        };
+        let Ok(mut guard) = map.lock() else {
+            break;
+        };
+        let should_rerun = guard
+            .get(proj)
+            .is_some_and(|st| st.rerun_requested || st.needs_full_cross_edges || !st.priority_files.is_empty());
+        if should_rerun && active.as_ref().is_none_or(|a| a.load(Ordering::Relaxed)) {
+            if let Some(st) = guard.get_mut(proj) {
+                st.rerun_requested = false;
+            }
+            continue;
+        }
+        guard.remove(proj);
+        return;
+    }
+    if let Some(map) = BG_REFRESH_IN_FLIGHT.get()
+        && let Ok(mut guard) = map.lock()
+    {
+        guard.remove(proj);
     }
 }
 
 #[cfg(test)]
 fn wait_for_bg_refresh_idle(project_path: &Path, timeout: Duration) {
+    let canonical = canonical_watch_root(project_path);
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         let busy = BG_REFRESH_IN_FLIGHT
             .get()
             .and_then(|m| m.lock().ok())
-            .is_some_and(|g| g.contains_key(project_path));
+            .is_some_and(|g| g.contains_key(&canonical));
         if !busy {
             return;
         }
@@ -208,10 +259,19 @@ fn flush_debounced_batch(
         return;
     }
     if !force_incremental && batch.len() <= TARGETED_SYNC_THRESHOLD {
-        let reports = crate::context::indexer::invalidator::sync_dirty_files_no_refresh(project_path, batch);
-        crate::context::cache::invalidate_snapshot(project_path);
-        if reports.is_ok_and(|r| !r.is_empty()) {
-            spawn_background_graph_refresh(project_path, Some(Arc::clone(active)));
+        if let Ok(outcome) =
+            crate::context::indexer::invalidator::sync_dirty_files_batch_no_refresh(
+                project_path,
+                batch,
+            )
+            && (!outcome.changed_files.is_empty() || outcome.deferred_full_cross_edges)
+        {
+            spawn_background_graph_refresh_with_options(
+                project_path,
+                Some(Arc::clone(active)),
+                &outcome.changed_files,
+                outcome.deferred_full_cross_edges,
+            );
         }
         return;
     }

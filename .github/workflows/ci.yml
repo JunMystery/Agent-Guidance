@@ -38,12 +38,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libdbus-1-dev pkg-config
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -82,6 +76,7 @@ jobs:
       - name: Run NPM tests
         run: |
           npm test --prefix packaging/npm
+          npm test --prefix src/dashboard_src
 
   lint-scripts:
     name: Validate Scripts Syntax

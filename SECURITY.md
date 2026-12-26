@@ -8,11 +8,10 @@ The Agent Guidance team takes security and responsible disclosure seriously. We 
 
 We provide security updates and patches for the following versions of **Agent Guidance**:
 
-| Version | Supported          |
-| :---    | :---               |
-| 1.8.x   | :white_check_mark: |
-| 1.7.x   | :x:                |
-| < 1.7.0 | :x:                |
+| Version | Supported |
+| :---    | :---      |
+| 2.1.x   | Yes       |
+| < 2.1.0 | No        |
 
 We strongly recommend always upgrading to the latest release (`agent-guidance --upgrade`) to ensure you have the latest security protections and safety patches.
 
@@ -22,17 +21,13 @@ We strongly recommend always upgrading to the latest release (`agent-guidance --
 
 **Please do NOT report security vulnerabilities through public GitHub issues, pull requests, or discussions.**
 
-Instead, please report security issues through one of the following private channels:
+Instead, please report security issues privately through GitHub:
 
-### 1. GitHub Private Vulnerability Reporting (Preferred)
+### GitHub Private Vulnerability Reporting
 You can report a vulnerability directly on GitHub by navigating to:
-**[Security Tab $\rightarrow$ Report a vulnerability](https://github.com/JunMystery/Agent-Guidance/security/advisories/new)**
+**[Security Tab > Report a vulnerability](https://github.com/JunMystery/Agent-Guidance/security/advisories/new)**
 
 This opens a private advisory workspace between you and the maintainers to discuss, verify, and resolve the issue confidentially before public disclosure.
-
-### 2. Direct Security Email
-If you prefer email or cannot use GitHub Advisories, email:
-**[contact@junmystery.com](mailto:contact@junmystery.com)**
 
 Please include:
 - A clear description of the vulnerability and attack vector.
@@ -54,6 +49,7 @@ Please include:
 
 ## Security Best Practices for Users
 
-- **Bearer Token Protection**: When binding the remote server worker to `0.0.0.0`, always configure a strong `--api-key` to prevent unauthorized network access.
+- **Bearer Token Protection**: Binding the remote ML worker to any non-loopback address (e.g., `0.0.0.0`) is refused unless an API key is configured. Set a strong token via the `AGENT_GUIDANCE_API_KEY` environment variable (or use `--setup-server` service templates) rather than passing `--api-key` on the command line so credentials do not leak in process lists or shell history.
+- **Binary Provenance**: After downloading a release binary, verify its integrity with `agent-guidance --fingerprint` and the published `.sha256` checksum files.
 - **Stdio Isolation**: Keep your IDE client MCP configurations scoped to trusted environments.
 - **Workflow State Enforcement**: Do not bypass `workflow_gate` stage checks or adaptive cohesion/complexity advisories with unverified scripts.

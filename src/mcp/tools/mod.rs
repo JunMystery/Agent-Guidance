@@ -42,6 +42,7 @@ mod continuity_sessions;
 mod gate;
 mod gate_stage;
 pub(crate) mod gate_approval;
+pub(crate) mod gate_failure;
 pub(crate) mod gate_plan_parser;
 pub(crate) mod gate_exemptions;
 pub(crate) mod gate_edit;

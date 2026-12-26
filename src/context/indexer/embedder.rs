@@ -116,11 +116,22 @@ fn embed_symbols_batched_inner(
     explicit_model: Option<&str>,
 ) -> Result<usize> {
     let lookup_version = resolve_lookup_version(proj_path, explicit_model);
-    let unindexed = if proj_path.is_some() {
+    let unindexed = if proj_path.is_some() || explicit_model.is_some() {
         db.get_symbols_without_vectors_for_model(limit, &lookup_version)?
     } else {
         db.get_symbols_without_vectors_with_context(limit)?
     };
+    embed_symbol_rows(db, proj_path, unindexed, &lookup_version, batch_size, explicit_model)
+}
+
+fn embed_symbol_rows(
+    db: &CodeGraphDb,
+    proj_path: Option<&Path>,
+    unindexed: Vec<crate::context::db::vectors::SymbolWithContextRow>,
+    lookup_version: &str,
+    batch_size: usize,
+    explicit_model: Option<&str>,
+) -> Result<usize> {
     if unindexed.is_empty() {
         return Ok(0);
     }
@@ -140,8 +151,8 @@ fn embed_symbols_batched_inner(
         );
         let p_hash = compute_hash(&passage);
 
-        if let Ok(Some(cached_vec)) = db.get_cached_embedding_for_model(&p_hash, &lookup_version) {
-            if db.store_symbol_vector_no_invalidate(&id, &cached_vec, &lookup_version).is_ok() {
+        if let Ok(Some(cached_vec)) = db.get_cached_embedding_for_model(&p_hash, lookup_version) {
+            if db.store_symbol_vector_no_invalidate(&id, &cached_vec, lookup_version).is_ok() {
                 wrote_any = true;
             }
             cache_hits += 1;
@@ -216,11 +227,22 @@ fn embed_chunks_batched_inner(
     explicit_model: Option<&str>,
 ) -> Result<usize> {
     let lookup_version = resolve_lookup_version(proj_path, explicit_model);
-    let unindexed = if proj_path.is_some() {
+    let unindexed = if proj_path.is_some() || explicit_model.is_some() {
         db.get_chunks_without_vectors_for_model(limit, &lookup_version)?
     } else {
         db.get_chunks_without_vectors(limit)?
     };
+    embed_chunk_rows(db, proj_path, unindexed, &lookup_version, batch_size, explicit_model)
+}
+
+fn embed_chunk_rows(
+    db: &CodeGraphDb,
+    proj_path: Option<&Path>,
+    unindexed: Vec<crate::context::db::vectors::ChunkWithoutVectorRow>,
+    lookup_version: &str,
+    batch_size: usize,
+    explicit_model: Option<&str>,
+) -> Result<usize> {
     if unindexed.is_empty() {
         return Ok(0);
     }
@@ -233,8 +255,8 @@ fn embed_chunks_batched_inner(
         let passage = format_chunk_passage(&file_path, start, end, &text);
         let p_hash = compute_hash(&passage);
 
-        if let Ok(Some(cached_vec)) = db.get_cached_embedding_for_model(&p_hash, &lookup_version) {
-            if db.store_chunk_vector_no_invalidate(chunk_id, &cached_vec, &lookup_version).is_ok() {
+        if let Ok(Some(cached_vec)) = db.get_cached_embedding_for_model(&p_hash, lookup_version) {
+            if db.store_chunk_vector_no_invalidate(chunk_id, &cached_vec, lookup_version).is_ok() {
                 wrote_any = true;
             }
             cache_hits += 1;
@@ -272,4 +294,43 @@ fn embed_chunks_batched_inner(
     }
 
     Ok(cache_hits + fresh_embedded)
+}
+
+/// Embeds symbols and chunks for recently modified priority files before general backlog.
+pub fn embed_priority_files_for_project(
+    db: &CodeGraphDb,
+    proj_path: &Path,
+    files: &[String],
+    batch_size: usize,
+) -> Result<usize> {
+    embed_priority_files_inner(db, Some(proj_path), files, batch_size, None)
+}
+
+/// Embeds symbols and chunks for priority files using an explicit model version.
+#[cfg(test)]
+pub fn embed_priority_files_with_model(
+    db: &CodeGraphDb,
+    files: &[String],
+    batch_size: usize,
+    model_version: &str,
+) -> Result<usize> {
+    embed_priority_files_inner(db, None, files, batch_size, Some(model_version))
+}
+
+fn embed_priority_files_inner(
+    db: &CodeGraphDb,
+    proj_path: Option<&Path>,
+    files: &[String],
+    batch_size: usize,
+    explicit_model: Option<&str>,
+) -> Result<usize> {
+    if files.is_empty() {
+        return Ok(0);
+    }
+    let lookup_version = resolve_lookup_version(proj_path, explicit_model);
+    let syms = db.get_symbols_without_vectors_for_files(files, 512, &lookup_version)?;
+    let sym_count = embed_symbol_rows(db, proj_path, syms, &lookup_version, batch_size, explicit_model)?;
+    let chunks = db.get_chunks_without_vectors_for_files(files, 512, &lookup_version)?;
+    let chunk_count = embed_chunk_rows(db, proj_path, chunks, &lookup_version, batch_size, explicit_model)?;
+    Ok(sym_count + chunk_count)
 }

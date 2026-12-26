@@ -59,8 +59,11 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-[contact@junmystery.com](mailto:contact@junmystery.com).
+reported privately to the maintainer via
+[GitHub Security Advisories](https://github.com/JunMystery/Agent-Guidance/security/advisories/new)
+(please mark it as a Code of Conduct incident). For non-sensitive community
+questions, use
+[GitHub Discussions](https://github.com/JunMystery/Agent-Guidance/discussions).
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the

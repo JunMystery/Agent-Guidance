@@ -385,14 +385,26 @@ fn test_plan_critique_completion_and_self_repair_gates() {
     ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(incomplete.contains("PLAN_INCOMPLETE") && incomplete.contains("Task A"));
 
-    // 3. Completing via disk edit + completed_items unlocks Proposal
+    // 3. completed_items cannot bypass disk plan; prose edits outside checklist are allowed,
+    //    and marking both [x] on disk unlocks Proposal.
     std::fs::write(
         &plan_path,
         "# Plan\n## Critical Challenge & Trade-offs\n- Keep backwards compatibility\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [x] Task A\n- [ ] Task B\n",
     ).unwrap();
-    let passed = handle_tool_call(
+    let still_blocked = handle_tool_call(
         "workflow_gate",
         json!({ "action": "advance", "target_stage": "Proposal", "completed_items": ["Task B"], "project_path": proj }),
+        &mut s,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(still_blocked.contains("PLAN_INCOMPLETE") && still_blocked.contains("Task B"));
+
+    std::fs::write(
+        &plan_path,
+        "# Plan\n## Critical Challenge & Trade-offs\n- Keep backwards compatibility\n- Added follow-up note outside checklist\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [x] Task A\n- [x] Task B\n",
+    ).unwrap();
+    let passed = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "advance", "target_stage": "Proposal", "project_path": proj }),
         &mut s,
     ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(!passed.contains("BLOCKED") && s.workflow_stage == "Proposal");
@@ -421,6 +433,133 @@ fn test_plan_critique_completion_and_self_repair_gates() {
         &mut s_off,
     ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(!off_prop.contains("PLAN_INCOMPLETE") && s_off.workflow_stage == "Proposal");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_failure_fingerprint_circuit_breaker_shifts_and_ping_pong() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_fp_cb_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+    std::fs::write(temp_dir.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
+    let proj = temp_dir.to_str().unwrap();
+
+    // 1. Same compiler error across shifting line numbers trips CIRCUIT_BREAKER_TRIPPED on 3rd attempt
+    let mut s = ServerState::new();
+    s.plan_approved = true;
+    s.set_stage("Build").unwrap();
+    s.authorized_files.push("src/lib.rs".to_string());
+
+    let errs = [
+        "error[E0425]: cannot find value `x` at src/lib.rs:10:5",
+        "error[E0425]: cannot find value `x` at src/lib.rs:42:9",
+        "error[E0425]: cannot find value `x` at src/lib.rs:88:2",
+    ];
+    let r1 = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": errs[0], "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(r1.contains("VERIFICATION_OUTPUT_FAILED") && r1.contains("1/3"));
+    let r2 = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": errs[1], "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(r2.contains("VERIFICATION_OUTPUT_FAILED") && r2.contains("2/3") && r2.contains("files unchanged"));
+    let r3 = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": errs[2], "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(r3.contains("CIRCUIT_BREAKER_TRIPPED") && s.workflow_stage == "Ask_Revise" && !s.plan_approved);
+
+    // 2. Ping-pong oscillation (A -> B -> A -> B -> A) trips on 3rd occurrence of A
+    let mut sp = ServerState::new();
+    sp.plan_approved = true;
+    sp.set_stage("Build").unwrap();
+    let test_a = "test suite::test_alpha ... FAILED\ntest result: FAILED.";
+    let test_b = "test suite::test_beta ... FAILED\ntest result: FAILED.";
+    for out in [test_a, test_b, test_a, test_b] {
+        let resp = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": out, "project_path": proj }), &mut sp)
+            .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(!resp.contains("CIRCUIT_BREAKER_TRIPPED"));
+    }
+    let tripped = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": test_a, "project_path": proj }), &mut sp)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(
+        tripped.contains("CIRCUIT_BREAKER_TRIPPED")
+            && tripped.contains("No tracked code edits recorded between attempts.")
+            && sp.workflow_stage == "Ask_Revise"
+    );
+
+    // 3. Passing verification clears failure tracking
+    let mut sc = ServerState::new();
+    sc.plan_approved = true;
+    sc.set_stage("Build").unwrap();
+    handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": test_a, "project_path": proj }), &mut sc).unwrap();
+    assert_eq!(sc.max_repeated_failure_count(), 1);
+    handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": "test result: ok. 2 passed; 0 failed", "project_path": proj }), &mut sc).unwrap();
+    assert_eq!(sc.max_repeated_failure_count(), 0);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_plan_checklist_hash_lock_tamper_and_uncheck() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_plan_lock_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+    std::fs::write(temp_dir.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+    let plan_path = temp_dir.join("implementation_plan.md");
+    let proj = temp_dir.to_str().unwrap();
+
+    let base_plan = "# Plan\n## Critical Challenge & Trade-offs\n- Keep API stable\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [ ] Task Alpha\n- [ ] Task Beta\n";
+    std::fs::write(&plan_path, base_plan).unwrap();
+
+    let mut s = ServerState::new();
+    let approved = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "approve_plan", "user_confirmed": true, "project_path": proj, "artifact_path": plan_path.to_str().unwrap() }),
+        &mut s,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(approved.contains("[Lock:") && s.plan_checklist_hash.is_some());
+    handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": "test result: ok. 1 passed; 0 failed", "project_path": proj }), &mut s).unwrap();
+
+    // Deleting a checklist item triggers PLAN_TAMPERED
+    std::fs::write(&plan_path, base_plan.replace("- [ ] Task Beta\n", "")).unwrap();
+    let deleted_item = handle_tool_call("workflow_gate", json!({ "action": "advance", "target_stage": "Proposal", "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(deleted_item.contains("PLAN_TAMPERED") && deleted_item.contains("Task Beta"));
+
+    // Rewording a checklist item triggers PLAN_TAMPERED
+    std::fs::write(&plan_path, base_plan.replace("Task Beta", "Task Gamma")).unwrap();
+    let reworded = handle_tool_call("workflow_gate", json!({ "action": "advance", "target_stage": "Proposal", "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(reworded.contains("PLAN_TAMPERED"));
+
+    // Deleting the plan file triggers PLAN_TAMPERED
+    std::fs::remove_file(&plan_path).unwrap();
+    let missing_file = handle_tool_call("workflow_gate", json!({ "action": "advance", "target_stage": "Proposal", "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(missing_file.contains("PLAN_TAMPERED"));
+
+    // Unchecking [x] -> [ ] re-blocks PLAN_INCOMPLETE
+    std::fs::write(&plan_path, base_plan.replace("- [ ]", "- [x]")).unwrap();
+    handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": "test result: ok. 1 passed; 0 failed", "project_path": proj }), &mut s).unwrap();
+    assert!(s.pending_checklist_items().is_empty());
+    std::fs::write(&plan_path, base_plan.replace("- [ ] Task Alpha", "- [x] Task Alpha")).unwrap();
+    let unchecked = handle_tool_call("workflow_gate", json!({ "action": "advance", "target_stage": "Proposal", "project_path": proj }), &mut s)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(unchecked.contains("PLAN_INCOMPLETE") && s.pending_checklist_items() == vec!["Task Beta"]);
+
+    // In-memory checklist (no file): reject 1-char wildcard and ambiguous substring
+    let mut sm = ServerState::new();
+    sm.plan_approved = true;
+    sm.set_stage("Build").unwrap();
+    sm.plan_checklist = vec![
+        crate::mcp::state::types::PlanChecklistItem { text: "Task Alpha".into(), done: false },
+        crate::mcp::state::types::PlanChecklistItem { text: "Task Beta".into(), done: false },
+    ];
+    handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": "test result: ok. 1 passed; 0 failed", "project_path": proj }), &mut sm).unwrap();
+    let wc = handle_tool_call("workflow_gate", json!({ "action": "advance", "target_stage": "Proposal", "completed_items": ["a", "Task"], "project_path": proj }), &mut sm)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(wc.contains("PLAN_INCOMPLETE"));
+    let exact_ok = handle_tool_call("workflow_gate", json!({ "action": "advance", "target_stage": "Proposal", "completed_items": ["Task Alpha", "Beta"], "project_path": proj }), &mut sm)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(!exact_ok.contains("BLOCKED") && sm.workflow_stage == "Proposal");
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

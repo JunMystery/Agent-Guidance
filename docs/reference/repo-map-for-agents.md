@@ -15,7 +15,7 @@ Use this map before changing the repository. Prefer the smallest relevant source
 
 | Path | Description |
 |---|---|
-| `src/` | Rust 2024 source code for the MCP server (v2.1.1) |
+| `src/` | Rust 2024 source code for the MCP server (v2.1.2) |
 | `src/main.rs` | Binary entrypoint — daemon/proxy auto-detection, CLI flags |
 | `src/cli/` | CLI handlers (`cleanup.rs`, `check.rs`, `benchmark.rs`, `sync_rules.rs`, `setup_runtime.rs`, `setup_server.rs`, server/stats/delete-skill commands) |
 | `src/client/` | Remote ML worker HTTP client (`ureq`) and SQLite cache |
@@ -29,9 +29,9 @@ Use this map before changing the repository. Prefer the smallest relevant source
 | `src/dashboard/` | Embedded `tiny_http` dashboard backend, strict loopback `Host`/Origin/Bearer auth, security headers, REST APIs |
 | `src/dashboard_src/` | Dashboard SPA frontend (HTML5, Vanilla ES Modules, CSS) |
 | `packaging/npm/` | Cross-platform NPX/NPM runner and launcher tests |
-| `Cargo.toml` | Rust package metadata (v2.1.1; pure `candle`/`ort` tensors, no `ndarray`) |
+| `Cargo.toml` | Rust package metadata (v2.1.2; pure `candle`/`ort` tensors, no `ndarray`) |
 | `skills/` | 629 embedded on-demand skill capsules (`skills/<name>/SKILL.md`) |
-| `scripts/` | Installers, uninstallers, binary signing, and `sync-version.py` |
+| `scripts/` | Installers (with uninstall support), binary signing, and `sync-version.py` |
 | `docs/` | User, setup, architecture, and maintainer documentation |
 | `tests/` | Rust integration tests and frontend adversarial tests (`tier5_adversarial_frontend_test.mjs`) |
 

@@ -25,15 +25,30 @@ pub use parsers::{
     extract_symbols_from_content,
 };
 
+pub(crate) const MAX_INDEXABLE_BYTES: usize = 100 * 1024;
+const SCOPED_CROSS_EDGE_LIMIT: usize = 32;
+
+pub(crate) fn file_mtime_ms(metadata: &std::fs::Metadata) -> i64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct IndexReport {
     pub files_scanned: usize,
     pub files_indexed: usize,
+    pub indexed_paths: Vec<String>,
+    pub files_deleted: usize,
     pub files_skipped: usize,
     pub symbols_extracted: usize,
     pub edges_created: usize,
     pub chunks_created: usize,
     pub duration_ms: u64,
+    pub deferred_full_cross_edges: bool,
 }
 
 pub struct IncrementalIndexer {
@@ -139,12 +154,7 @@ impl IncrementalIndexer {
                     Err(_) => continue,
                 };
                 let disk_size = metadata.len();
-                let disk_modified = metadata
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
+                let disk_modified = file_mtime_ms(&metadata);
 
                 // Fast path: if size and modified_at match cached SQLite record, skip reading disk!
                 if let Ok(Some((_cached_hash, cached_size, cached_mod))) =
@@ -191,48 +201,97 @@ impl IncrementalIndexer {
         Ok(report)
     }
 
-    /// Index a specific list of relative file paths (used by Watcher debounce)
+    /// Index a specific list of relative file paths in one transaction with scoped cross-edge refresh.
     pub fn index_specific_files(&mut self, paths: &[PathBuf]) -> Result<IndexReport> {
         let start = Instant::now();
-        let mut report = IndexReport {
-            files_scanned: paths.len(),
-            ..Default::default()
-        };
-
+        let mut unique_paths = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for path in paths {
-            let clean_str = path
+            let clean = path
                 .to_string_lossy()
                 .replace('\\', "/")
+                .trim_start_matches("./")
                 .trim_start_matches('/')
                 .to_string();
-            if crate::context::exclusion::is_excluded_path(&clean_str) {
-                let _ = self.db.delete_file(&clean_str);
-                report.files_skipped += 1;
-                continue;
-            }
-            let full_path = self.project_path.join(&clean_str);
-            if !full_path.exists() {
-                // File or parent directory was deleted
-                let _ = self.db.delete_file_or_dir_prefix(&clean_str);
-                continue;
-            }
-
-            if self.index_file(&clean_str, &mut report)? {
-                report.files_indexed += 1;
-            } else {
-                report.files_skipped += 1;
+            if !clean.is_empty() && seen.insert(clean.clone()) {
+                unique_paths.push(clean);
             }
         }
 
-        if report.files_indexed > 0
-            && let Ok(cross_count) =
-                cross_edges::resolve_all_cross_edges(&mut self.db.conn, &self.project_path)
+        let mut report = IndexReport {
+            files_scanned: unique_paths.len(),
+            ..Default::default()
+        };
+        let mut incoming_files = std::collections::HashSet::new();
+        for clean_str in &unique_paths {
+            if let Ok(incoming) = self.db.get_incoming_edge_files(clean_str) {
+                incoming_files.extend(incoming);
+            }
+        }
+
+        let mut indexed_files = std::collections::HashSet::new();
         {
-            report.edges_created += cross_count;
+            let tx = BatchTxGuard::new(&self.db.conn);
+            for clean_str in &unique_paths {
+                if crate::context::exclusion::is_excluded_path(clean_str) {
+                    if self.db.get_file_metadata(clean_str).ok().flatten().is_some()
+                        && self.db.delete_file(clean_str).is_ok()
+                    {
+                        report.files_deleted += 1;
+                    }
+                    report.files_skipped += 1;
+                    continue;
+                }
+                let full_path = self.project_path.join(clean_str);
+                if !full_path.exists() {
+                    if let Ok(removed) = self.db.delete_file_or_dir_prefix(clean_str) {
+                        report.files_deleted += removed;
+                    }
+                    continue;
+                }
+
+                if self.index_file(clean_str, &mut report)? {
+                    report.files_indexed += 1;
+                    indexed_files.insert(clean_str.clone());
+                } else {
+                    report.files_skipped += 1;
+                }
+            }
+            tx.commit();
+        }
+
+        if report.files_indexed > 0 || report.files_deleted > 0 {
+            report.indexed_paths = indexed_files.iter().cloned().collect();
+            let affected: std::collections::HashSet<String> = indexed_files
+                .into_iter()
+                .chain(incoming_files)
+                .filter(|f| self.project_path.join(f).exists())
+                .collect();
+            if !affected.is_empty() {
+                if affected.len() <= SCOPED_CROSS_EDGE_LIMIT {
+                    if let Ok(cross_count) = cross_edges::resolve_scoped_cross_edges(
+                        &mut self.db.conn,
+                        &self.project_path,
+                        &affected,
+                    ) {
+                        report.edges_created += cross_count;
+                    }
+                } else {
+                    report.deferred_full_cross_edges = true;
+                }
+            }
         }
 
         report.duration_ms = start.elapsed().as_millis() as u64;
         Ok(report)
+    }
+
+    pub fn resolve_all_cross_edges(&mut self) -> Result<usize> {
+        cross_edges::resolve_all_cross_edges(&mut self.db.conn, &self.project_path)
+    }
+
+    pub fn embed_priority_files(&self, files: &[String]) -> Result<usize> {
+        embedder::embed_priority_files_for_project(&self.db, &self.project_path, files, 32)
     }
 
     fn index_file(&self, rel_path: &str, report: &mut IndexReport) -> Result<bool> {
@@ -253,7 +312,7 @@ impl IncrementalIndexer {
         current_hash: String,
         report: &mut IndexReport,
     ) -> Result<bool> {
-        if content.len() > 100 * 1024
+        if content.len() > MAX_INDEXABLE_BYTES
             || rel_path.ends_with(".min.js")
             || rel_path.ends_with(".lock")
             || crate::context::exclusion::is_excluded_path(rel_path)
@@ -265,12 +324,7 @@ impl IncrementalIndexer {
 
         let metadata = std::fs::metadata(self.project_path.join(rel_path));
         let size = metadata.as_ref().map(|m| m.len()).unwrap_or(content.len() as u64);
-        let modified = metadata
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
+        let modified = metadata.as_ref().map(file_mtime_ms).unwrap_or(0);
 
         self.db.upsert_file(rel_path, &current_hash, size, modified)?;
 

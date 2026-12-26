@@ -62,7 +62,7 @@ impl GpuSkillMatrix {
         }
     }
 
-    /// Computes batch cosine similarity on the matrix's active device: [1, dim] @ [N, dim]^T -> [N]
+    /// Computes batch cosine similarity on the matrix's active device: `[1, dim] @ [N, dim]^T -> [N]`
     pub fn score_query(&self, query_vec: &[f32], _device: &Device) -> Result<Vec<f32>> {
         let target_device = self.matrix.device();
         let q_tensor = Tensor::from_vec(query_vec.to_vec(), (1, self.dim), target_device)?;

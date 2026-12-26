@@ -116,6 +116,7 @@ fn apply_zero_trust_reset(state: &mut ServerState, reset_session_scope: bool) {
     state.verification_command = None;
     state.expected_output_keyword = None;
     state.fix_attempts = 0;
+    state.clear_failure_tracking();
     state.clear_fast_path();
     state.clear_deferred_authorized_paths();
     state.pending_skill_proposals.clear();

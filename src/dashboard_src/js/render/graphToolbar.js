@@ -28,7 +28,7 @@ export function renderGraphToolbar(container, options = {}) {
     onToggleOrphans = () => {},
     onToggleDimension = () => {},
     viewMode = '3d',
-    pulseEnabled = true,
+    pulseEnabled = false,
     zoomScale = 0.82,
     onCopyDag = () => {}
   } = options;

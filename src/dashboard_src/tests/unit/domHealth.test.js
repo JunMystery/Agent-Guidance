@@ -21,6 +21,7 @@ globalThis.localStorage = {
 
 const { escapeHtml } = await import('../../js/dom.js');
 const { renderHealthPanel } = await import('../../js/render/health.js');
+const { renderGraphToolbar } = await import('../../js/render/graphToolbar.js');
 
 test('escapeHtml neutralizes HTML metacharacters and quotes', () => {
   assert.equal(escapeHtml(''), '');
@@ -53,4 +54,14 @@ test('renderHealthPanel displays reported engine/backend without stale candle-be
   assert.notEqual(nodes.get('out-engine').textContent, 'candle-bert');
   assert.equal(nodes.get('sys-daemon').className, 'hud-node-status status-err');
   assert.equal(nodes.get('sys-model').className, 'hud-node-status status-warn');
+});
+
+test('renderGraphToolbar defaults pulse checkbox to unchecked and respects explicit true', () => {
+  const container = { innerHTML: '', querySelector() { return null; } };
+  renderGraphToolbar(container, { activeMode: 'files', data: { nodes: [], edges: [] } });
+  assert.ok(container.innerHTML.includes('id="toggle-pulse"'));
+  assert.ok(!container.innerHTML.includes('id="toggle-pulse" checked'));
+
+  renderGraphToolbar(container, { activeMode: 'files', data: { nodes: [], edges: [] }, pulseEnabled: true });
+  assert.ok(container.innerHTML.includes('id="toggle-pulse" checked'));
 });

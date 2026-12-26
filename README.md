@@ -1,6 +1,6 @@
 # Agent Guidance MCP Server
 
-[![Version](https://img.shields.io/badge/Version-v2.1.1-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.1.1)
+[![Version](https://img.shields.io/badge/Version-v2.1.2-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.1.2)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024_Edition-0D9488.svg?style=flat-square)](Cargo.toml)
 [![MCP](https://img.shields.io/badge/Protocol-MCP-1E242B.svg?style=flat-square)](docs/reference/mcp-surface.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B.svg?style=flat-square)](LICENSE)
@@ -55,16 +55,16 @@ On multi-day or multi-week work across 40k-227k+ LOC repos, unguarded agents dum
 
 ![Drift and Fix Loops vs Agent Guidance Guardrail Lifecycle](docs/images/anti-hallucination-lifecycle.png)
 
-| Capability | Without Agent Guidance | With Agent Guidance (v2.1.1) |
+| Capability | Without Agent Guidance | With Agent Guidance (v2.1.2) |
 | :--- | :--- | :--- |
 | **Long-Session Context & Hallucination** | Agents guess symbol names and drop architectural context across long threads. | **Per-Project Code Graph + Vector DB** (`.agent-context/code_graph.db`): AST symbols, call/data-flow/co-change edges, Leiden communities, LSP `definition`/`references`, and `session_continuity` pinned learnings. |
-| **Upfront Critique & End-to-End Task Adherence** | Agents blindly agree to flawed specs, skip trade-off analysis, or report done mid-plan. | **`PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE` Gates**: Enforces non-empty critique & cross-feature impact sections at `approve_plan`, rejects false approvals, and blocks `Proposal`/`Review` exit while `- [ ]` items remain. Small fixes take **Minor Task Fast-Path (`is_minor=true`)** to skip ceremony (capped at 1 code / 3 doc files). |
-| **Fix Loops & Related-File Self-Repair** | Broken edits trigger blind retry loops that leave callers out of sync. | **Pre-Edit Risk Scoring + `impacted_related_files` + 3-Attempt Circuit Breaker**: Scores edit risk from `code_graph.db` (`Low <3`, `Medium 3-8`, `High >8` Critical Hub requiring test-mitigation justification via `HIGH_RISK_JUSTIFICATION_REQUIRED`), enforces file leases (`CONCURRENT_EDIT_CONFLICT`), surfaces `dependent_files` and co-change alerts, saves pre-edit snapshots with **1-command rollback** (`workflow_gate rollback` / `session_continuity diff`), emits Self-Repair Directives on test failure, and halts thrashing after 3 failed fixes. |
+| **Upfront Critique & End-to-End Task Adherence** | Agents blindly agree to flawed specs, skip trade-off analysis, or report done mid-plan. | **`PLAN_CRITIQUE_REQUIRED`, `PLAN_TAMPERED` & `PLAN_INCOMPLETE` Gates**: Enforces non-empty critique & cross-feature impact sections at `approve_plan`, rejects false approvals, SHA-256 locks approved checklist items on disk (allowing prose notes outside the checklist), and blocks `Proposal`/`Review` exit until every `[x]` item is checked on disk. Small fixes take **Minor Task Fast-Path (`is_minor=true`)** to skip ceremony (capped at 1 code / 3 doc files). |
+| **Fix Loops & Related-File Self-Repair** | Broken edits trigger blind retry loops that leave callers out of sync. | **Pre-Edit Risk Scoring + `impacted_related_files` + Failure-Fingerprinted Circuit Breaker**: Scores edit risk from `code_graph.db` (`Low <3`, `Medium 3-8`, `High >8` Critical Hub requiring test-mitigation justification via `HIGH_RISK_JUSTIFICATION_REQUIRED`), enforces file leases (`CONCURRENT_EDIT_CONFLICT`), surfaces `dependent_files` and co-change alerts, saves pre-edit snapshots with **1-command rollback** (`workflow_gate rollback` / `session_continuity diff`), emits Self-Repair Directives on test failure, and trips `CIRCUIT_BREAKER_TRIPPED` via the 3-attempt `Fix` ceiling or line-number-immune test/error fingerprinting (catching `A -> B -> A` ping-pong loops and tracking workspace file SHA-256 hashes). |
 | **Test Safety & Proof-Backed Verification** | Agents claim "tests passed" without proof, mock wrong modules, or mutate live user/prod state. | **`TEST_SAFETY_VIOLATION` + Empirical Proof + `--check` CI Guard**: Blocks destructive/prod commands (`DROP DATABASE`, `NODE_ENV=production`, `rm -rf /`), flags mock namespace mismatches (`TEST_MOCK_NAMESPACE_MISMATCH`) & unsandboxed live-state writes, verifies `exit_code == 0` + `expected_output_keyword` (rejecting `0 passed`), and runs standalone in CI (`agent-guidance --check --strict`). |
 | **Natural-Language Discovery & Read Payload Shield** | Linear directory scans and repeated full-file dumps crowd the context window. | **6-Stage Hybrid ML Search + AST Sliced Reads**: Int8 ONNX vectors + FTS5 RRF locate symbols quickly; skeletons, zoom reads, and bounded caps cut code-read payloads by `57.7% - 85.9%` (`skip_compression` preserves code). |
 | **AI + ML Skill Selection (Auto & Manual)** | Static mega-prompts bloat context or miss domain rules; users must manually paste guidelines. | **ML + AI Hybrid Skill Routing + Manual Control**: Local Int8 ONNX ML (vector recall, GraphRAG context gating, MiniLM Cross-Encoder) ranks 629+ skills from natural-language prompts, then the AI agent evaluates and auto-loads relevant matches (`SKILL_AUTO_SELECT`). Users stay in full control: toggle Auto OFF in Dashboard `#rules` (`SKILL_PROPOSAL` confirmation), mention skills/`/<skill>` directly to pin first, or select/override manually. |
 | **Modularity & Code Quality** | Monolithic files and duplicate helpers accumulate silently across sprints. | **Project-Adaptive P80/P85 Cohesion + ML Clone Detection**: Calibrated thresholds from `code_graph.db`, role multipliers, 10 Tier-1 Tree-sitter AST parsers, and cross-file semantic clone checks (`cosine >= 0.88`). |
-| **Visual Observability & Runtime Footprint** | Hidden prompt rules and heavy per-window local ML processes. | **Embedded HTML Command Deck (`:11997`) with 3 Interactive Code Graphs**, **live OS file watcher** (realtime graph sync), **shared multi-IDE singleton daemon** (1 instance across open IDEs, 60s idle auto-sleep, `~15 MB` thin client), **cross-IDE `handoff`**, optional shared LAN ML worker (`:11998`), and **100% local-first privacy**. |
+| **Visual Observability & Runtime Footprint** | Hidden prompt rules and heavy per-window local ML processes. | **Embedded HTML Command Deck (`:11997`) with 3 Interactive Code Graphs**, **live OS file watcher & batched JIT sync** (realtime graph sync), **shared multi-IDE singleton daemon** (1 instance across open IDEs, 60s idle auto-sleep, `~15 MB` thin client), **cross-IDE `handoff`**, optional shared LAN ML worker (`:11998`), and **100% local-first privacy**. |
 
 ### Optional Project Configuration (`.agent-guidance.toml`)
 
@@ -158,15 +158,15 @@ agent-guidance --fingerprint
 
 ## Supported IDEs & Setup Guides
 
-| Client / Agent | Auto-Configured by `--setup` | Dedicated Guide |
+| Client / Agent | Auto-Configured by `--setup` | Setup Guide |
 | :--- | :--- | :--- |
-| **Antigravity IDE** | Yes | [Antigravity Setup](docs/setup/antigravity-setup.md) |
-| **Claude Code & Claude Desktop** | Yes | [Client Configuration](docs/setup/client-configuration.md) |
-| **Cursor** | Yes | [Cursor Setup](docs/setup/cursor-setup.md) |
-| **GitHub Copilot (VS Code)** | Yes | [Copilot Setup](docs/setup/copilot-setup.md) |
-| **Google Gemini CLI** | Yes | [Gemini CLI Setup](docs/setup/gemini-cli-setup.md) |
-| **Windsurf** | Yes | [Windsurf Setup](docs/setup/windsurf-setup.md) |
-| **OpenCode & Codex** | Yes | [OpenCode Setup](docs/setup/opencode-setup.md) |
+| **Antigravity IDE** | Yes | [Generic MCP Client Config](docs/setup/client-configuration.md#generic-mcp-client-config) |
+| **Claude Code & Claude Desktop** | Yes | [Claude Code CLI](docs/setup/client-configuration.md#claude-code-cli) |
+| **Cursor** | Yes | [Cursor](docs/setup/client-configuration.md#cursor) |
+| **GitHub Copilot (VS Code)** | Yes | [VS Code & GitHub Copilot](docs/setup/client-configuration.md#vs-code-and-github-copilot) |
+| **Google Gemini CLI** | Yes | [Generic MCP Client Config](docs/setup/client-configuration.md#generic-mcp-client-config) |
+| **Windsurf** | Yes | [Generic MCP Client Config](docs/setup/client-configuration.md#generic-mcp-client-config) |
+| **OpenCode & Codex** | Yes | [ChatGPT / OpenAI Codex](docs/setup/client-configuration.md#chatgpt--openai-codex) |
 | **Multi-IDE Environments** | Shared Daemon / Proxy | [Multi-IDE Support](docs/integrations/multi-ide.md) |
 
 ---

@@ -23,6 +23,7 @@ impl ServerState {
         self.plan_approved = false;
         self.edit_authorized = false;
         self.fix_attempts = 0;
+        self.clear_failure_tracking();
         self.verification_command = None;
         self.expected_output_keyword = None;
         self.verification_passed = false;
@@ -231,6 +232,18 @@ impl ServerState {
         val
     }
 
+    pub fn trip_circuit_breaker(&mut self) {
+        self.workflow_stage = super::types::WorkflowStage::AskRevise.as_str().to_string();
+        self.plan_approved = false;
+        self.edit_authorized = false;
+        self.verification_passed = false;
+        self.clear_deferred_authorized_paths();
+        self.clear_fast_path();
+        self.fix_attempts = 0;
+        self.clear_failure_tracking();
+        super::locks::release_session_leases(&self.session_id);
+    }
+
     pub fn set_stage(&mut self, target: &str) -> Result<String, String> {
         use super::types::WorkflowStage;
 
@@ -265,13 +278,7 @@ impl ServerState {
             let max_attempts = self.effective_max_fix_attempts();
             self.fix_attempts += 1;
             if self.fix_attempts > max_attempts {
-                self.workflow_stage = WorkflowStage::AskRevise.as_str().to_string();
-                self.plan_approved = false;
-                self.edit_authorized = false;
-                self.clear_deferred_authorized_paths();
-                self.clear_fast_path();
-                self.fix_attempts = 0;
-                super::locks::release_session_leases(&self.session_id);
+                self.trip_circuit_breaker();
                 return Err(format!(
                     "WORKFLOW_STAGE_BLOCKED: Circuit breaker triggered after {} consecutive failed fix attempts. Workflow stage automatically reset to 'Ask_Revise' with plan_approved=false. Please request user guidance.",
                     max_attempts
@@ -279,6 +286,7 @@ impl ServerState {
             }
         } else if matches!(stage, WorkflowStage::Proposal | WorkflowStage::Context) {
             self.fix_attempts = 0;
+            self.clear_failure_tracking();
             if stage == WorkflowStage::Proposal {
                 super::locks::release_session_leases(&self.session_id);
             }

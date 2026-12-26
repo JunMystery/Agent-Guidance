@@ -50,14 +50,84 @@ pub(crate) fn validate_approval_not_question_response(
 
 fn format_checklist_note(state: &ServerState) -> String {
     if state.plan_checklist.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\nPlan Checklist Tracked: {} item(s) ({} pending).",
-            state.plan_checklist.len(),
-            state.pending_checklist_items().len()
-        )
+        return String::new();
     }
+    let lock_suffix = state
+        .plan_checklist_hash
+        .as_deref()
+        .filter(|h| !h.is_empty())
+        .map(|h| format!(" [Lock: {}]", super::gate_plan_parser::short_lock_hash(h)))
+        .unwrap_or_default();
+    format!(
+        "\nPlan Checklist Tracked: {} item(s) ({} pending).{}",
+        state.plan_checklist.len(),
+        state.pending_checklist_items().len(),
+        lock_suffix
+    )
+}
+
+fn lock_approved_plan(
+    state: &mut ServerState,
+    plan_analysis: &Option<(super::gate_plan_parser::PlanAnalysis, std::path::PathBuf)>,
+) {
+    if let Some((analysis, plan_path)) = plan_analysis {
+        state.plan_artifact_path = Some(plan_path.to_string_lossy().to_string());
+        state.plan_checklist = analysis.checklist_items.clone();
+        state.plan_checklist_hash = (!analysis.checklist_hash.is_empty())
+            .then(|| analysis.checklist_hash.clone());
+    } else {
+        state.plan_artifact_path = None;
+        state.plan_checklist.clear();
+        state.plan_checklist_hash = None;
+    }
+}
+
+fn record_verification_failure(
+    state: &mut ServerState,
+    proj_path: &Path,
+    output: Option<&str>,
+    exit_code: Option<i64>,
+    fallback_reason: &str,
+) -> Result<String, String> {
+    let fp = super::gate_failure::fingerprint_failure(
+        output,
+        exit_code,
+        fallback_reason,
+        proj_path,
+        state,
+    );
+    let has_tracked_files = !fp.files_hash.is_empty();
+    let (repeat_count, files_unchanged) = state.record_failure_signature(
+        fp.signature_hash,
+        fp.summary.clone(),
+        fp.files_hash,
+    );
+    let max_attempts = state.effective_max_fix_attempts();
+    if repeat_count >= max_attempts {
+        let file_note = if !has_tracked_files {
+            "No tracked code edits recorded between attempts."
+        } else if files_unchanged {
+            "Tracked files unchanged since previous failed attempt."
+        } else {
+            "Tracked files changed, but the same failure persisted."
+        };
+        state.trip_circuit_breaker();
+        let _ = state.auto_checkpoint(proj_path);
+        return Err(format!(
+            "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (CIRCUIT_BREAKER_TRIPPED) | Repeated Failure: {}/{}\n- Signature: `{}`\n- Workspace State: {}\n\nSame failure repeated {} times (including oscillation loops). Stage reset to `Ask_Revise`, `plan_approved=false`, and file leases released. Inspect diffs with `session_continuity(operation=\"diff\")`, revert with `workflow_gate(action=\"rollback\")`, or ask the user before continuing.",
+            repeat_count, max_attempts, fp.summary, file_note, repeat_count
+        ));
+    }
+    let _ = state.auto_checkpoint(proj_path);
+    let unchanged_note = if files_unchanged {
+        " (files unchanged since last failure)"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "\n- Repeated Failure Count: {}/{} (`{}`){}",
+        repeat_count, max_attempts, fp.summary, unchanged_note
+    ))
 }
 
 pub(crate) fn handle_approve_plan(
@@ -171,10 +241,7 @@ pub(crate) fn handle_approve_plan(
 
         state.approve_plan();
         state.clear_deferred_authorized_paths();
-        if let Some((ref analysis, ref plan_path)) = plan_analysis {
-            state.plan_artifact_path = Some(plan_path.to_string_lossy().to_string());
-            state.plan_checklist = analysis.checklist_items.clone();
-        }
+        lock_approved_plan(state, &plan_analysis);
         let related_on_approve =
             super::gate_edit_single::collect_related_files_for_paths(proj_path, &paths);
         state.record_impacted_related_files(&related_on_approve);
@@ -219,10 +286,7 @@ pub(crate) fn handle_approve_plan(
 
     state.approve_plan();
     state.clear_deferred_authorized_paths();
-    if let Some((ref analysis, ref plan_path)) = plan_analysis {
-        state.plan_artifact_path = Some(plan_path.to_string_lossy().to_string());
-        state.plan_checklist = analysis.checklist_items.clone();
-    }
+    lock_approved_plan(state, &plan_analysis);
     let _ = state.set_stage("Build");
     if has_explicit_arch && is_valid_architecture_pattern(&arch_pattern) {
         state.active_architecture_pattern = Some(arch_pattern);
@@ -398,7 +462,8 @@ pub(crate) fn handle_pass_verification(
     state: &mut ServerState,
     proj_path: &Path,
 ) -> String {
-    super::gate_plan_parser::sync_checklist_from_disk(state);
+    let tamper_warning =
+        super::gate_plan_parser::verify_and_sync_plan_from_disk(state, proj_path).err();
     super::gate_plan_parser::apply_completed_items(state, arguments);
 
     let output = arguments
@@ -406,18 +471,30 @@ pub(crate) fn handle_pass_verification(
         .or_else(|| arguments.get("command_output"))
         .and_then(|v| v.as_str());
 
+    let mut exit_code_val: Option<i64> = None;
     if let Some(exit_val) = arguments.get("exit_code").filter(|v| !v.is_null()) {
         let Some(code) = exit_val.as_i64() else {
             state.verification_passed = false;
             let _ = state.auto_checkpoint(proj_path);
             return "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_EXIT_CODE_INVALID)\n\n`exit_code` must be an integer.".to_string();
         };
+        exit_code_val = Some(code);
         if code != 0 {
             state.verification_passed = false;
-            let _ = state.auto_checkpoint(proj_path);
+            let streak_note = match record_verification_failure(
+                state,
+                proj_path,
+                output,
+                Some(code),
+                "exit_code_nonzero",
+            ) {
+                Ok(n) => n,
+                Err(breaker) => return breaker,
+            };
             return format!(
-                "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_EXIT_CODE_NONZERO) | Exit Code: {}\n\nVerification command exited with non-zero status. Fix failing checks and re-run verification before calling `pass_verification`.{}",
+                "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_EXIT_CODE_NONZERO) | Exit Code: {}{}\n\nVerification command exited with non-zero status. Fix failing checks and re-run verification before calling `pass_verification`.{}",
                 code,
+                streak_note,
                 format_self_repair_directive(state)
             );
         }
@@ -428,14 +505,25 @@ pub(crate) fn handle_pass_verification(
         .as_deref()
         .map(str::trim)
         .filter(|k| !k.is_empty())
+        .map(str::to_string)
     {
-        let matched = output.map(|actual| actual.contains(expected_kw)).unwrap_or(false);
+        let matched = output.map(|actual| actual.contains(&expected_kw)).unwrap_or(false);
         if !matched {
             state.verification_passed = false;
-            let _ = state.auto_checkpoint(proj_path);
+            let fallback = format!("keyword_missing:{}", expected_kw);
+            let streak_note = match record_verification_failure(
+                state,
+                proj_path,
+                output,
+                exit_code_val,
+                &fallback,
+            ) {
+                Ok(n) => n,
+                Err(breaker) => return breaker,
+            };
             return format!(
-                "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_KEYWORD_MISSING) | Expected Keyword: `{}`\n\nVerification output was missing or did not match the registered contract keyword.",
-                expected_kw
+                "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_KEYWORD_MISSING) | Expected Keyword: `{}`{}\n\nVerification output was missing or did not match the registered contract keyword.",
+                expected_kw, streak_note
             );
         }
     } else if state.verification_command.is_some()
@@ -450,15 +538,26 @@ pub(crate) fn handle_pass_verification(
         && output_indicates_failure(actual)
     {
         state.verification_passed = false;
-        let _ = state.auto_checkpoint(proj_path);
+        let streak_note = match record_verification_failure(
+            state,
+            proj_path,
+            Some(actual),
+            exit_code_val,
+            "output_failed",
+        ) {
+            Ok(n) => n,
+            Err(breaker) => return breaker,
+        };
         return format!(
-            "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_OUTPUT_FAILED)\n\nVerification output contains failure indicators (`0 passed`, `failed`, `failures:`, `error[E`, or `FAIL`). Fix the failing checks and re-run verification before calling `pass_verification`.{}",
+            "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_OUTPUT_FAILED){}\n\nVerification output contains failure indicators (`0 passed`, `failed`, `failures:`, `error[E`, or `FAIL`). Fix the failing checks and re-run verification before calling `pass_verification`.{}",
+            streak_note,
             format_self_repair_directive(state)
         );
     }
 
     state.verification_passed = true;
     state.fix_attempts = 0;
+    state.clear_failure_tracking();
     let _ = state.auto_checkpoint(proj_path);
     let pending_related: Vec<&String> = state
         .impacted_related_files
@@ -479,12 +578,23 @@ pub(crate) fn handle_pass_verification(
         )
     };
     let pending_plan = state.pending_checklist_items();
-    let plan_note = if pending_plan.is_empty() {
+    let plan_note = if let Some(warning) = tamper_warning {
+        format!(
+            "\n\n### Plan Checklist Tamper Warning (`PLAN_TAMPERED`)\n{}",
+            warning
+        )
+    } else if pending_plan.is_empty() {
         String::new()
     } else {
+        let mark_hint = if state.plan_artifact_path.is_some() {
+            "Complete and mark `[x]` in `implementation_plan.md` before exiting to Proposal/Review:"
+        } else {
+            "Complete remaining items (or pass `completed_items`) before exiting to Proposal/Review:"
+        };
         format!(
-            "\n\n### Pending Plan Checklist ({})\nComplete and mark `[x]` in `implementation_plan.md` (or pass `completed_items`) before exiting to Proposal/Review:\n{}",
+            "\n\n### Pending Plan Checklist ({})\n{}\n{}",
             pending_plan.len(),
+            mark_hint,
             pending_plan
                 .iter()
                 .map(|t| format!("- [ ] {}", t))
@@ -541,8 +651,10 @@ pub(crate) fn handle_rollback(
                 for f in &restored {
                     state.ast_cache.invalidate_file(f);
                 }
+                let _ = crate::context::indexer::invalidator::sync_dirty_files(proj_path, &restored);
                 let _ = state.drain_dirty_files();
                 state.verification_passed = false;
+                state.clear_failure_tracking();
                 state.modified_files.clear();
                 state.authorized_files.clear();
                 crate::mcp::state::locks::release_session_leases(&state.session_id);

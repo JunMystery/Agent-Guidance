@@ -235,7 +235,7 @@ export function initFileGraphCanvas(canvasId, rawNodes = [], rawEdges = [], onSe
   let hoverClusterKey = null;
   let isIsolated = false;
   let hideOrphans = true;
-  let pulseEnabled = true;
+  let pulseEnabled = false;
   let animTime = 0;
   let running = true;
   let rafId = null;

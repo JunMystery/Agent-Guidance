@@ -62,25 +62,31 @@ pub(crate) fn handle(
         .unwrap_or("");
 
     let sync_notice = if op != "reindex" && op != "tree" {
-        // 1. Write-through flush of dirty files queued during active session
-        let dirty_paths = state.drain_dirty_files();
-        if !dirty_paths.is_empty() {
-            let _ = crate::context::indexer::invalidator::sync_dirty_files(&proj_path, &dirty_paths);
+        // Check queued dirty files, active authorized/modified files, and explicit targets in one batch
+        // so draining dirty_files before an edit does not miss subsequent writes inside debounce windows.
+        let mut candidates = state.drain_dirty_files();
+        for p in state.authorized_files.iter().chain(state.modified_files.iter()) {
+            if !candidates.contains(p) {
+                candidates.push(p.clone());
+            }
         }
-
-        // 2. Targeted JIT sync for requested file(s) (bypasses 3s debounce, < 10ms)
-        let mut synced = Vec::new();
         for raw_target in target_paths.iter().chain(std::iter::once(&rel_path.to_string())) {
             let spec = super::helpers::TargetPathSpec::parse(raw_target);
             if !spec.clean_path.is_empty()
                 && !spec.clean_path.starts_with("linked:")
-                && !synced.contains(&spec.clean_path)
+                && !candidates.contains(&spec.clean_path)
             {
-                let _ = crate::context::graph_rag::jit_sync::ensure_fresh_targeted_file(
-                    &proj_path,
-                    &spec.clean_path,
-                );
-                synced.push(spec.clean_path);
+                candidates.push(spec.clean_path);
+            }
+        }
+        if !candidates.is_empty()
+            && let Ok(reports) =
+                crate::context::indexer::invalidator::sync_dirty_files(&proj_path, &candidates)
+        {
+            for rep in reports {
+                if rep.is_dirty {
+                    state.ast_cache.invalidate_file(&rep.rel_path);
+                }
             }
         }
 

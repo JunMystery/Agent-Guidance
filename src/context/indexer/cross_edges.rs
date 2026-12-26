@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use anyhow::Result;
 use rusqlite::{params, Connection};
@@ -23,6 +23,25 @@ pub struct SymbolMeta {
 }
 
 pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Result<usize> {
+    resolve_cross_edges_inner(conn, project_path, None)
+}
+
+pub fn resolve_scoped_cross_edges(
+    conn: &mut Connection,
+    project_path: &Path,
+    target_files: &HashSet<String>,
+) -> Result<usize> {
+    if target_files.is_empty() {
+        return Ok(0);
+    }
+    resolve_cross_edges_inner(conn, project_path, Some(target_files))
+}
+
+fn resolve_cross_edges_inner(
+    conn: &mut Connection,
+    project_path: &Path,
+    scope: Option<&HashSet<String>>,
+) -> Result<usize> {
     let (file_symbols, name_to_syms, file_modules, package_to_files) = {
         let mut stmt = conn.prepare("SELECT id, name, kind, file_path, parent, start_line, end_line FROM symbols")?;
         let mut file_symbols: HashMap<String, Vec<ExtractedSymbol>> = HashMap::new();
@@ -76,9 +95,17 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
     type EdgeRecord = (String, String, String, f64, f64, String, Option<usize>);
     let mut edges: Vec<EdgeRecord> = Vec::new();
     let mut file_imports_map: HashMap<String, HashMap<String, Option<String>>> = HashMap::new();
+    let active_files: Vec<String> = match scope {
+        Some(target) => file_symbols
+            .keys()
+            .filter(|f| target.contains(*f))
+            .cloned()
+            .collect(),
+        None => file_symbols.keys().cloned().collect(),
+    };
 
     // 1. Resolve imports and file-to-file relationships
-    for file_path in file_symbols.keys() {
+    for file_path in &active_files {
         let full_path = project_path.join(file_path);
         let content = match std::fs::read_to_string(&full_path) {
             Ok(c) => c,
@@ -113,6 +140,9 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
     for files in package_to_files.values() {
         for (i, f1) in files.iter().enumerate() {
             for f2 in files.iter().skip(i + 1) {
+                if scope.is_some_and(|s| !s.contains(f1) && !s.contains(f2)) {
+                    continue;
+                }
                 if let (Some(m1), Some(m2)) = (file_modules.get(f1), file_modules.get(f2)) {
                     edges.push((m1.clone(), m2.clone(), "shares_package".to_string(), 0.85, 0.85, "file".to_string(), None));
                 }
@@ -121,7 +151,10 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
     }
 
     // 3. 5-Tier Scoped Disambiguation for AST & Polyglot Calls
-    for (file_path, syms) in &file_symbols {
+    for file_path in &active_files {
+        let Some(syms) = file_symbols.get(file_path) else {
+            continue;
+        };
         let full_path = project_path.join(file_path);
         let content = match std::fs::read_to_string(&full_path) {
             Ok(c) => c,
@@ -160,7 +193,6 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
     }
 
     let count = edges.len();
-    let all_files: Vec<String> = file_symbols.keys().cloned().collect();
     let tx = conn.transaction()?;
     {
         let mut insert_stmt = tx.prepare(
@@ -176,7 +208,7 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
     // Resolve dynamic dispatch & trait implementations
     let dispatch_count = super::cross_edges_dispatch::resolve_dispatch_edges(
         conn,
-        &all_files,
+        &active_files,
         project_path,
         &name_to_syms,
     ).unwrap_or(0);
@@ -184,7 +216,7 @@ pub fn resolve_all_cross_edges(conn: &mut Connection, project_path: &Path) -> Re
     // Resolve intra-procedural data flow edges
     let dataflow_count = super::cross_edges_dataflow::resolve_dataflow_edges(
         conn,
-        &all_files,
+        &active_files,
         project_path,
         &name_to_syms,
     ).unwrap_or(0);

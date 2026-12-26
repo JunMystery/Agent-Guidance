@@ -95,4 +95,69 @@ mod tests {
         drop(db);
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn test_priority_file_embedding_and_recency_ordering() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "test_priority_embed_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db = CodeGraphDb::open(&temp_dir.join("code_graph.db")).unwrap();
+
+        let model = "priority-test-model";
+        db.upsert_file("src/old.rs", "h_old", 10, 100).unwrap();
+        db.insert_symbol("src/old.rs::fn::old_fn::L1", "old_fn", "function", "src/old.rs", None, 1, 5, Some("fn old_fn()")).unwrap();
+        db.insert_chunk("src/old.rs", 1, 5, "ch_old", "fn old_fn() {}").unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        db.upsert_file("src/new.rs", "h_new", 10, 200).unwrap();
+        db.insert_symbol("src/new.rs::fn::new_fn::L1", "new_fn", "function", "src/new.rs", None, 1, 5, Some("fn new_fn()")).unwrap();
+        db.insert_chunk("src/new.rs", 1, 5, "ch_new", "fn new_fn() {}").unwrap();
+
+        // Recency ordering returns newest file first.
+        let ordered_syms = db.get_symbols_without_vectors_for_model(10, model).unwrap();
+        assert_eq!(ordered_syms[0].3, "src/new.rs");
+        let ordered_chunks = db.get_chunks_without_vectors_for_model(10, model).unwrap();
+        assert_eq!(ordered_chunks[0].1, "src/new.rs");
+
+        // Cache vectors for both files, then embed only the priority file.
+        for (file, name) in [("src/old.rs", "old_fn"), ("src/new.rs", "new_fn")] {
+            let sig = format!("fn {}()", name);
+            db.store_cached_embedding(
+                &compute_hash(&format_symbol_passage("function", file, name, Some(&sig), None, None)),
+                &[1.0, 0.0],
+                model,
+            )
+            .unwrap();
+            let text = format!("fn {}() {{}}", name);
+            db.store_cached_embedding(
+                &compute_hash(&format_chunk_passage(file, 1, 5, &text)),
+                &[0.0, 1.0],
+                model,
+            )
+            .unwrap();
+        }
+
+        let embedded = crate::context::indexer::embedder::embed_priority_files_with_model(
+            &db,
+            &["src/new.rs".to_string()],
+            32,
+            model,
+        )
+        .unwrap();
+        assert_eq!(embedded, 2);
+
+        let remaining_syms = db.get_symbols_without_vectors_for_model(10, model).unwrap();
+        assert_eq!(remaining_syms.len(), 1);
+        assert_eq!(remaining_syms[0].3, "src/old.rs");
+        let remaining_chunks = db.get_chunks_without_vectors_for_model(10, model).unwrap();
+        assert_eq!(remaining_chunks.len(), 1);
+        assert_eq!(remaining_chunks[0].1, "src/old.rs");
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }
