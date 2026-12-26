@@ -32,8 +32,8 @@ pub fn query_file_graph_data(conn: &Connection, project_path: &Path) -> Result<F
     let mut node_stmt = conn.prepare(&node_sql)?;
     let node_rows = node_stmt.query_map([], |row| {
         let p: String = row.get(0)?;
-        let loc: usize = row.get(1)?;
-        let syms: usize = row.get(2)?;
+        let loc = row.get::<_, i64>(1)? as usize;
+        let syms = row.get::<_, i64>(2)? as usize;
         Ok((p, loc, syms))
     })?;
 
@@ -69,7 +69,7 @@ pub fn query_file_graph_data(conn: &Connection, project_path: &Path) -> Result<F
             row.get::<_, String>(5)?,
             row.get::<_, String>(6)?,
             row.get::<_, f64>(7)?,
-            row.get::<_, Option<usize>>(8)?,
+            row.get::<_, Option<i64>>(8)?.map(|v| v as usize),
         ))
     })?;
 

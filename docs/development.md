@@ -44,11 +44,10 @@ cargo run -- --force-client   # connect to existing daemon
 Run the automated Rust unit/integration test suites, linter, and packaging checks:
 
 ```bash
-cargo test --bin agent-guidance
+cargo clippy --all-targets -- -D warnings
 cargo test --tests
-cargo clippy --bin agent-guidance --tests
 node tests/tier5_adversarial_frontend_test.mjs
-node --test src/dashboard_src/tests/unit/fileGraphEngine.test.js src/dashboard_src/tests/unit/functionDrilldownLayout.test.js src/dashboard_src/tests/unit/symbolBundlingLayout.test.js
+node --test src/dashboard_src/tests/unit/*.test.js
 npm test --prefix packaging/npm
 ```
 
@@ -89,7 +88,7 @@ Agent-Guidance/
 ├── packaging/               # NPM launcher and Homebrew packaging
 ├── references/              # Orchestration patterns and reference docs
 ├── scripts/                 # Installers, signing, version sync
-├── skills/                  # 629 embedded on-demand skill capsules
+├── skills/                  # 623 embedded on-demand skill capsules
 ├── tests/                   # Rust integration and JS frontend adversarial tests
 ├── src/                     # Rust source code
 │   ├── main.rs              # Binary entrypoint — CLI flags, auto-detect daemon/proxy
@@ -97,7 +96,7 @@ Agent-Guidance/
 │   ├── client/              # Remote ML worker HTTP client & SQLite cache
 │   ├── config/              # TOML configuration store & hot-reload watcher
 │   ├── daemon/              # Detached singleton daemon (Named Pipe / Unix socket, 60s cooldown, tray)
-│   ├── catalog/             # Embedded 629-skill catalog, blueprints, language rules
+│   ├── catalog/             # Embedded 623-skill catalog, blueprints, language rules
 │   ├── context/             # AST engine, complexity/test-safety analyzers, SQLite GraphRAG, 2-phase vector cache & RRF, LSP
 │   ├── dashboard/           # Embedded HTTP usage dashboard & REST API
 │   ├── dashboard_src/       # Dashboard frontend SPA (HTML5, Vanilla ES Modules, CSS)

@@ -65,6 +65,13 @@
         assert!((blend_ce_and_cosine(0.50, 0.80).unwrap() - 0.59).abs() < 1e-5);
         assert!((blend_ce_and_cosine(0.80, 0.90).unwrap() - 0.83).abs() < 1e-5);
 
+        // Keyword fallback calibration stays strictly monotonic and below 1.0
+        let s1 = calibrate_keyword_score(0.90);
+        let s2 = calibrate_keyword_score(1.50);
+        let s3 = calibrate_keyword_score(2.80);
+        assert!(0.70 < s1 && s1 < s2 && s2 < s3 && s3 < 1.0, "got {s1}, {s2}, {s3}");
+        assert_eq!(calibrate_keyword_score(f32::NAN), 0.0);
+
         // Word-prefix boundary in keyword_fallback rejects mid-word substring matches (e.g. "token" inside "subtokenizer")
         let substr_cand = vec![(0.80, mk_skill("subtokenizer-ops", "subtokenizer-ops/SKILL.md", "---\nname: subtokenizer-ops\nactions: [subtokenizer]\nintent: subtokenizer pipeline\n---\nSubtokenizer ops."))];
         assert!(selector.keyword_fallback("validate token", substr_cand, 5).is_empty());

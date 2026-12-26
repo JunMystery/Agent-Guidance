@@ -23,14 +23,14 @@ Use this map before changing the repository. Prefer the smallest relevant source
 | `src/daemon/` | Detached singleton daemon (Windows Named Pipe / Unix domain socket, 26-IDE detector, 60s idle cooldown, system tray) |
 | `src/mcp/` | MCP protocol engine (`router/`, `tools/`, `state/`, `snapshots.rs`, `learnings/`, `db/`, `config/`, `fingerprint.rs`) |
 | `src/ml/` | ML models (`embeddings/` with `~/.agent-guidance/passage_vectors.bin`, `cross_encoder/` including `onnx.rs`, `llm_selector.rs`, `worker/`) |
-| `src/catalog/` | 629 embedded skills (`rust_embed`), blueprints, language rules, section slicer |
+| `src/catalog/` | 623 embedded skills (`rust_embed`), blueprints, language rules, section slicer |
 | `src/context/` | Workspace scanner, 10-language Tier-1 Tree-sitter AST engine, complexity/test-safety analyzers, SQLite FTS5/GraphRAG, `db/vectors/{mod,simd,cache,queries}.rs` (Rayon flat-table vector search, SQ8 shortlist & RRF), persistent LSP pool, OS `notify` watcher |
 | `src/optimizer/` | Language-aware token compressor, AST skeletonizer, heuristic zoom slicer |
 | `src/dashboard/` | Embedded `tiny_http` dashboard backend, strict loopback `Host`/Origin/Bearer auth, security headers, REST APIs |
 | `src/dashboard_src/` | Dashboard SPA frontend (HTML5, Vanilla ES Modules, CSS) |
 | `packaging/npm/` | Cross-platform NPX/NPM runner and launcher tests |
 | `Cargo.toml` | Rust package metadata (v2.1.3; pure `candle`/`ort` tensors, no `ndarray`) |
-| `skills/` | 629 embedded on-demand skill capsules (`skills/<name>/SKILL.md`) |
+| `skills/` | 623 embedded on-demand skill capsules (`skills/<name>/SKILL.md`) |
 | `scripts/` | Installers (with uninstall support), binary signing, and `sync-version.py` |
 | `docs/` | User, setup, architecture, and maintainer documentation |
 | `tests/` | Rust integration tests and frontend adversarial tests (`tier5_adversarial_frontend_test.mjs`) |

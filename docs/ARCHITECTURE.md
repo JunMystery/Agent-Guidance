@@ -41,7 +41,7 @@ src/
 │   ├── tray_platform.rs# Cross-platform browser & directory opener helpers
 │   └── lock.rs        # File-lock singleton mutex guard
 ├── catalog/           # Skills Catalog & Architecture Blueprints
-│   ├── store.rs       # 629 embedded skills (rust_embed) + workspace .agents/skills scanning
+│   ├── store.rs       # 623 embedded skills (rust_embed) + workspace .agents/skills scanning
 │   ├── blueprint.rs   # Upfront dynamic decomposition blueprints for 6 architecture patterns
 │   ├── rules.rs       # Tech stack & language-specific micro-rulesets
 │   └── mod.rs
@@ -192,7 +192,7 @@ The daemon accepts connections immediately without blocking handshake (< 2ms res
 ```
 daemon start / connection opened
   └─ spawn_background_auto_warmup() (detached thread)
-      ├─ load_precomputed_cache() → instant 629-vector load (0.1ms if count matches)
+      ├─ load_precomputed_cache() → instant 623-vector load (0.1ms if count matches)
       ├─ cached_model() → Candle BERT OnceLock init (~0.5s disk load)
       └─ cached_cross_encoder() → CrossEncoder OnceLock init (~0.07s)
 ```
@@ -206,7 +206,7 @@ daemon start / connection opened
 | Embedding (Skills + Default Code) | `Snowflake/snowflake-arctic-embed-s` (384-dim, CLS pooling) | 34MB (Int8 ONNX) | ~120ms (background) |
 | Cross-encoder Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` (non-ASCII guard) | 23MB (Int8 ONNX) | ~40ms (background) |
 | Code Embedding *(Optional `[ml]`)* | Configurable ONNX model (e.g. `nijaru/jina-code-int8`) | ~154MB (Int8 ONNX) | Lazy per-project cache |
-| Precomputed Cache | 629 skill passage vectors | ~966KB (embedded) | ~0.1ms (instant) |
+| Precomputed Cache | 623 skill passage vectors | ~966KB (embedded) | ~0.1ms (instant) |
 
 ### Cached Passage Embeddings (`PASSAGE_CACHE` & `GPU_SKILL_MATRIX`)
 

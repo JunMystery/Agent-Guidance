@@ -5,6 +5,7 @@ use tracing::info;
 #[cfg(windows)]
 use tracing::warn;
 
+#[cfg(any(windows, test))]
 fn build_wmi_script(exe_str: &str) -> String {
     // Inside PowerShell single-quoted strings, only single quotes are escaped (by doubling).
     // Double quotes inside the WMI CommandLine value itself are escaped as \" for CreateProcess.

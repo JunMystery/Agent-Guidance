@@ -80,7 +80,7 @@ Before running verification, `TEST_SAFETY_VIOLATION` blocks destructive/prod tar
 - **100% Local-First Privacy**: Code graphs, Int8 ONNX inference, and telemetry stay strictly local (or on your private LAN worker with Bearer auth) with zero cloud uploads and verifiable `--fingerprint` binary provenance.
 
 ### Embedded HTML Command Deck (`http://127.0.0.1:11997`)
-Run `agent-guidance --dashboard` to inspect telemetry and **3 interactive code graphs** (File Dependencies 3D/2D, File Functions Drill-Down Pods, and Symbol Graph Radial Edge Bundling), edit micro-rules, and manage all 629 skills.
+Run `agent-guidance --dashboard` to inspect telemetry and **3 interactive code graphs** (File Dependencies 3D/2D, File Functions Drill-Down Pods, and Symbol Graph Radial Edge Bundling), edit micro-rules, and manage all 623 skills.
 
 ## Next Steps
 

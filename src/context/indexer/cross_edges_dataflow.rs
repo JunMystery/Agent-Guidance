@@ -56,7 +56,7 @@ pub fn resolve_dataflow_edges(
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, usize>(2)?,
+                row.get::<_, i64>(2)? as usize,
             ))
         })?;
         for r in rows.flatten() {

@@ -2,6 +2,7 @@ pub mod benchmark;
 pub mod check;
 pub mod cleanup;
 pub mod setup_runtime;
+mod setup_runtime_archive;
 pub mod setup_server;
 pub mod sync_rules;
 

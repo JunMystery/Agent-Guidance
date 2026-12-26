@@ -1,12 +1,10 @@
 # Skills Overview
 
-A compact index of the **629** embedded skills under `skills/` (including ECC, OWASP, Cloudflare, Anthropic, Karpathy, UI/UX, and humanizer). Use `guidance(operation="list")` via the MCP server for full details.
+A compact index of the **623** embedded skills under `skills/` (including ECC, OWASP, Cloudflare, Anthropic, Karpathy, UI/UX, and humanizer). Use `guidance(operation="list")` via the MCP server for full details.
 
 | Skill | Description |
 | :--- | :--- |
-| [`abuse-case-cheat-sheet`](../../skills/abuse-case-cheat-sheet/SKILL.md) |  |
 | [`academy-guide`](../../skills/academy-guide/SKILL.md) | Stop and check this skill before finishing any reply to a question about how to use Claude or a Claude product — it r... |
-| [`access-control-cheat-sheet`](../../skills/access-control-cheat-sheet/SKILL.md) |  |
 | [`accessibility`](../../skills/accessibility/SKILL.md) | Design, implement, and audit accessible UI to WCAG 2.2 Level AA across Web, iOS, and Android — semantic ARIA roles an... |
 | [`adaptive-language`](../../skills/adaptive-language/SKILL.md) | Adjust terminology based on user technical level. Keywords: language, terminology, jargon, level, beginner, newbie, s... |
 | [`agent-architecture-audit`](../../skills/agent-architecture-audit/SKILL.md) | Full-stack diagnostic for agent and LLM applications. Audits the 12-layer agent stack for wrapper regression, memory ... |
@@ -84,7 +82,6 @@ A compact index of the **629** embedded skills under `skills/` (including ECC, O
 | [`cisco-ios-patterns`](../../skills/cisco-ios-patterns/SKILL.md) | Cisco IOS and IOS-XE review patterns for show commands, config hierarchy, wildcard masks, ACL placement, interface hy... |
 | [`ck`](../../skills/ck/SKILL.md) | Persistent per-project memory for Claude Code (Context Keeper) driven by deterministic Node.js /ck commands: init, sa... |
 | [`claude-api`](../../skills/claude-api/SKILL.md) | Reference for the Claude API / Anthropic SDK — model ids, pricing, params, streaming, tool use, MCP, agents, caching,... |
-| [`claude-devfleet`](../../skills/claude-devfleet/SKILL.md) | Deprecated compatibility shim for devfleet. Use devfleet instead. |
 | [`click-path-audit`](../../skills/click-path-audit/SKILL.md) | Trace every user-facing button/touchpoint through its full state change sequence to find bugs where functions individ... |
 | [`clickhouse-io`](../../skills/clickhouse-io/SKILL.md) | ClickHouse database patterns, query optimization, analytics, and data engineering best practices for high-performance... |
 | [`clickjacking-defense-cheat-sheet`](../../skills/clickjacking-defense-cheat-sheet/SKILL.md) |  |
@@ -114,7 +111,6 @@ A compact index of the **629** embedded skills under `skills/` (including ECC, O
 | [`context-and-decisions`](../../skills/context-and-decisions/SKILL.md) | Govern stable domain context with a narrowly scoped CONTEXT.md when needed, and route hard-to-reverse decisions to EC... |
 | [`context-budget`](../../skills/context-budget/SKILL.md) | Routes live context checks to the native Codex or Claude Code meter without scanning files, and performs a bounded st... |
 | [`continuous-agent-loop`](../../skills/continuous-agent-loop/SKILL.md) | Patterns for continuous autonomous agent loops with quality gates, evals, and recovery controls. Use when running an ... |
-| [`continuous-learning`](../../skills/continuous-learning/SKILL.md) | [DEPRECATED - use continuous-learning-v2] Legacy v1 stop-hook skill extractor. v2 is a strict superset with instinct-... |
 | [`continuous-learning-v2`](../../skills/continuous-learning-v2/SKILL.md) | Instinct-based learning system that observes sessions via hooks, creates atomic instincts with confidence scoring, an... |
 | [`contract-first`](../../skills/contract-first/SKILL.md) | Coordinate frontend/backend or service-to-service work through one authoritative machine-checkable contract (OpenAPI,... |
 | [`conventional-commit-review`](../../skills/conventional-commit-review/SKILL.md) | Reviews staged changes and drafts a Conventional Commits-compliant commit message with the right type, scope, and len... |
@@ -561,13 +557,11 @@ A compact index of the **629** embedded skills under `skills/` (including ECC, O
 | [`threejs-materials-lighting`](../../skills/threejs-materials-lighting/SKILL.md) | Light and shade a three.js scene: choose materials (MeshStandardMaterial PBR vs unlit MeshBasicMaterial), add ambient... |
 | [`threejs-scene-setup`](../../skills/threejs-scene-setup/SKILL.md) | Stand up a three.js scene: import maps and the three/addons path, the Scene/PerspectiveCamera/WebGLRenderer trio, the... |
 | [`tinystruct-patterns`](../../skills/tinystruct-patterns/SKILL.md) | Expert guidance for developing with the tinystruct Java framework. Use when working on the tinystruct codebase or any... |
-| [`tls-cipher-string-cheat-sheet`](../../skills/tls-cipher-string-cheat-sheet/SKILL.md) |  |
 | [`token-budget-advisor`](../../skills/token-budget-advisor/SKILL.md) | Offer a choice of response depth (25%/50%/75%/100%) with token estimates before answering, then answer at that level.... |
 | [`token-card`](../../skills/token-card/SKILL.md) | Render a token-usage stat card from local Claude Code, Codex, Gemini CLI, and OpenCode session logs and commit it int... |
 | [`ecc-tools-cost-audit`](../../skills/tools-cost-audit/SKILL.md) | Evidence-first ECC Tools burn and billing audit workflow. Use when investigating runaway PR creation, quota bypass, p... |
 | [`tower-defense`](../../skills/tower-defense/SKILL.md) | Build a tower defense: enemies pathing along lanes, wave spawning, towers that auto-target and fire, an economy, and ... |
 | [`transaction-authorization-cheat-sheet`](../../skills/transaction-authorization-cheat-sheet/SKILL.md) |  |
-| [`transport-layer-protection-cheat-sheet`](../../skills/transport-layer-protection-cheat-sheet/SKILL.md) |  |
 | [`transport-layer-security-cheat-sheet`](../../skills/transport-layer-security-cheat-sheet/SKILL.md) |  |
 | [`turnstile-spin`](../../skills/turnstile-spin/SKILL.md) | Set up, repair, or migrate to Cloudflare Turnstile bot verification in an existing frontend and backend, including se... |
 | [`typescript-patterns`](../../skills/typescript-patterns/SKILL.md) | TypeScript patterns for strict, type-safe, maintainable code in modern TypeScript and JavaScript applications. Covers... |

@@ -6,7 +6,7 @@ Third-party repositories and projects integrated into the Agent Guidance MCP cod
 
 ## Bundled Content & Releases
 
-Integrated skills and standards (629 embedded skills total) are curated and bundled directly into the binary and distributed with each release. They are synchronized to `~/.agent-guidance/skills` upon installation/setup and when upgrading via:
+Integrated skills and standards (623 embedded skills total) are curated and bundled directly into the binary and distributed with each release. They are synchronized to `~/.agent-guidance/skills` upon installation/setup and when upgrading via:
 
 ```bash
 agent-guidance --upgrade

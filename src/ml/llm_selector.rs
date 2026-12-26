@@ -22,6 +22,17 @@ pub(crate) fn blend_ce_and_cosine(ce_prob: f32, raw_cosine: f32) -> Option<f32> 
     Some((0.7 * ce_prob + 0.3 * cos).min(1.0))
 }
 
+pub(crate) fn calibrate_keyword_score(raw: f32) -> f32 {
+    if !raw.is_finite() {
+        return 0.0;
+    }
+    if raw <= 0.70 {
+        return raw.max(0.0);
+    }
+    // Smooth saturation keeps strong keyword-fallback hits ranked cleanly inside (0.70, 0.98).
+    0.70 + 0.28 * (1.0 - (-(raw - 0.70) * 1.1).exp())
+}
+
 pub(crate) fn query_contains_non_ascii_alpha(query: &str) -> bool {
     query.chars().any(|c| !c.is_ascii() && c.is_alphabetic())
 }
@@ -127,7 +138,7 @@ impl LLMSelector {
                             let is_exact_mention = contains_word(&task_lower, &name_lower)
                                 && !super::is_generic_skill_stopword(&name_lower);
                             if is_exact_mention {
-                                results.push(((ce_prob + 0.5).max(0.65), skill.clone()));
+                                results.push(((ce_prob + 0.5).clamp(0.65, 1.0), skill.clone()));
                                 continue;
                             }
                             let raw_cosine = raw_scores
@@ -156,9 +167,11 @@ impl LLMSelector {
                 .into_iter()
                 .filter(|(prob, _)| *prob >= 0.65)
                 .take(limit)
-                .map(|(prob, item)| (prob.min(1.0), item))
+                .map(|(prob, item)| (prob.clamp(0.0, 1.0), item))
                 .collect();
-            return filtered;
+            if !filtered.is_empty() {
+                return filtered;
+            }
         }
 
         tracing::info!("[ML Pipeline] Fallback to keyword-based reranking.");
@@ -270,7 +283,7 @@ impl LLMSelector {
         scored
             .into_iter()
             .take(limit)
-            .map(|(score, i)| (score.min(1.0), candidates[i].1.clone()))
+            .map(|(score, i)| (calibrate_keyword_score(score), candidates[i].1.clone()))
             .collect()
     }
 }

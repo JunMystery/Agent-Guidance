@@ -2,6 +2,8 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 use crate::mcp::state::ServerState;
+use super::context_read_slice::{ReadRequestMeta, format_read_output, select_slice};
+pub(crate) use super::context_read_slice::enclosing_function_span;
 use super::helpers::{validate_path, validate_path_scoped_normalized};
 
 pub(crate) struct ResolvedReadPath {
@@ -60,93 +62,6 @@ pub(crate) fn resolve_read_target_path(
             is_linked: false,
         })
     }
-}
-
-fn contains_ident_word(haystack: &str, ident: &str) -> Option<usize> {
-    if ident.is_empty() {
-        return None;
-    }
-    let is_ident_char = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let bytes = haystack.as_bytes();
-    let mut start = 0;
-    while let Some(pos) = haystack[start..].find(ident) {
-        let abs = start + pos;
-        let end = abs + ident.len();
-        let left_ok = abs == 0 || !is_ident_char(bytes[abs - 1]);
-        let right_ok = end == bytes.len() || !is_ident_char(bytes[end]);
-        if left_ok && right_ok {
-            return Some(abs);
-        }
-        start = abs + ident.len();
-    }
-    None
-}
-
-fn line_declares_symbol(line: &str, symbol: &str) -> bool {
-    let trimmed = line.trim();
-    if trimmed.is_empty()
-        || trimmed.starts_with("//")
-        || trimmed.starts_with("/*")
-        || trimmed.starts_with('*')
-        || trimmed.starts_with('#')
-        || trimmed.starts_with("--")
-        || trimmed.starts_with("use ")
-        || trimmed.starts_with("pub use ")
-        || trimmed.starts_with("pub(crate) use ")
-        || trimmed.starts_with("pub(super) use ")
-        || trimmed.starts_with("import ")
-        || trimmed.starts_with("from ")
-        || trimmed.starts_with("package ")
-        || trimmed.starts_with("using ")
-    {
-        return false;
-    }
-
-    let Some(pos) = contains_ident_word(trimmed, symbol) else {
-        return false;
-    };
-    let prefix = trimmed[..pos].trim();
-    let suffix = trimmed[pos + symbol.len()..].trim_start();
-    let has_decl_kw = [
-        "fn", "struct", "enum", "trait", "impl", "type", "const", "static", "mod",
-        "def", "class", "fun", "func", "function", "interface", "protocol", "record",
-        "object", "val", "var", "let", "export", "pub", "async", "suspend",
-        "public", "private", "protected", "internal", "virtual", "override",
-    ]
-    .iter()
-    .any(|kw| contains_ident_word(prefix, kw).is_some());
-
-    if has_decl_kw {
-        return true;
-    }
-
-    // Fallback for bare method/field definitions like `my_func(x) {` or `my_key:`
-    prefix.is_empty() && (suffix.starts_with('(') || suffix.starts_with('<') || suffix.starts_with(':'))
-}
-
-pub(crate) fn enclosing_function_span(
-    content: &str,
-    rel_path: &str,
-    start_line: usize,
-    end_line: usize,
-) -> Option<(usize, usize)> {
-    if start_line == 0 || end_line < start_line {
-        return None;
-    }
-    let lang = crate::context::ast::AstLanguage::from_path(rel_path);
-    if !lang.is_supported() {
-        return None;
-    }
-    let req_len = end_line - start_line + 1;
-    crate::context::ast::AstEngine::extract_symbols(content, lang)
-        .into_iter()
-        .filter(|s| (s.kind == "function" || s.kind == "method") && s.start_line > 0 && s.end_line >= s.start_line)
-        .find(|s| {
-            let ov_start = start_line.max(s.start_line);
-            let ov_end = end_line.min(s.end_line);
-            ov_start <= ov_end && (ov_end - ov_start + 1) * 4 >= req_len * 3
-        })
-        .map(|s| (s.start_line, s.end_line))
 }
 
 pub(crate) fn handle_read(
@@ -332,124 +247,21 @@ pub(crate) fn handle_read(
                 }
 
             // 3. Fallback to isolated symbol snippet or bounded file content
-            let mut display_lines = lines;
-            let mut line_offset = 1;
-            let mut symbol_found = false;
-            let mut heuristic_capped = false;
-            let mut range_notice = String::new();
-            let mut range_capped = false;
-            let mut range_out_of_bounds = false;
-
-            if let Some(symbol) = target_symbol {
-                let lang = crate::context::ast::AstLanguage::from_path(resolved_subpath);
-                let mut ast_snippet = None;
-                if lang.is_supported()
-                    && let Some(ast_sym) = crate::context::ast::AstEngine::find_symbol(&content, lang, symbol)
-                        && ast_sym.start_line > 0
-                            && ast_sym.start_line <= total_lines
-                            && ast_sym.end_line <= total_lines
-                            && ast_sym.end_line >= ast_sym.start_line
-                        {
-                            line_offset = ast_sym.start_line;
-                            ast_snippet = Some(display_lines[ast_sym.start_line - 1..ast_sym.end_line].to_vec());
-                        }
-
-                if let Some(snippet) = ast_snippet {
-                    display_lines = snippet;
-                    symbol_found = true;
-                } else {
-                    // Heuristic declaration scanner (ignores use/import/comment lines)
-                    let mut matched_snippet = Vec::new();
-                    let mut capturing = false;
-                    let mut brace_count = 0;
-                    let mut has_braces = false;
-                    let mut snippet_start = 1;
-                    for (idx, line) in display_lines.iter().enumerate() {
-                        if !capturing && line_declares_symbol(line, symbol) {
-                            capturing = true;
-                            snippet_start = idx + 1;
-                        }
-                        if capturing {
-                            matched_snippet.push(*line);
-                            let open_b = line.matches('{').count() as i32;
-                            let close_b = line.matches('}').count() as i32;
-                            if open_b > 0 {
-                                has_braces = true;
-                            }
-                            brace_count += open_b - close_b;
-
-                            if has_braces
-                                && matched_snippet.len() > 1
-                                && brace_count <= 0
-                                && (line.contains('}') || line.trim().is_empty())
-                            {
-                                break;
-                            }
-                            if !has_braces
-                                && matched_snippet.len() >= 30
-                                && line.trim().is_empty()
-                            {
-                                break;
-                            }
-                            if matched_snippet.len() >= read_budget.max_symbol_read_cap {
-                                if idx + 1 < display_lines.len() {
-                                    heuristic_capped = true;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                    if !matched_snippet.is_empty() {
-                        line_offset = snippet_start;
-                        display_lines = matched_snippet;
-                        symbol_found = true;
-                    }
-                }
-            } else if has_range {
-                if total_lines == 0 {
-                    display_lines = Vec::new();
-                } else {
-                    let raw_start = start_line_arg.unwrap_or(1);
-                    let raw_end = end_line_arg.unwrap_or(total_lines);
-                    if raw_start == 0 || raw_start > total_lines || raw_end < raw_start {
-                        range_out_of_bounds = true;
-                        range_notice = format!(
-                            "\n\n> [!WARNING] Requested line range ({}-{}) is out of range for `{}` ({} total lines).",
-                            raw_start, raw_end, target_path, total_lines
-                        );
-                        display_lines = Vec::new();
-                    } else {
-                        let start = raw_start.max(1);
-                        let end = raw_end.min(total_lines);
-                        line_offset = start;
-                        let requested_len = end - start + 1;
-                        let single_fn = enclosing_function_span(&content, resolved_subpath, start, end);
-                        let effective_range_cap = if single_fn.is_some() {
-                            read_budget.max_symbol_read_cap
-                        } else {
-                            read_budget.default_read_cap
-                        };
-                        let slice_len = requested_len.min(effective_range_cap);
-                        if requested_len > effective_range_cap {
-                            range_capped = true;
-                            let shown_end = start + slice_len - 1;
-                            range_notice.push_str(&format!(
-                                "\n\n> [!NOTE] **Read Cap Applied (`was_capped=true`)**: Requested range {}-{} ({} lines) exceeded the {}-line cap; showing lines {}-{}. Continue with `start_line={}`.",
-                                start, end, requested_len, effective_range_cap, start, shown_end, shown_end + 1
-                            ));
-                        } else if raw_end > total_lines {
-                            range_notice.push_str(&format!(
-                                "\n\n> [!NOTE] End line {} exceeded file length ({} lines); clamped to line {}.",
-                                raw_end, total_lines, total_lines
-                            ));
-                        }
-                        display_lines = display_lines[start - 1..(start - 1 + slice_len).min(total_lines)].to_vec();
-                    }
-                }
-            }
-
+            let meta = ReadRequestMeta {
+                total_lines,
+                resolved_subpath,
+                auth_root: &resolved.auth_root,
+                target_path,
+                target_symbol,
+                start_line: start_line_arg,
+                end_line: end_line_arg,
+                show_line_numbers,
+                is_exempt,
+                read_budget: &read_budget,
+            };
+            let sel = select_slice(&content, lines, &meta);
             if let Some(symbol) = target_symbol
-                && !symbol_found && total_lines > read_budget.default_read_cap && !is_exempt {
+                && !sel.symbol_found && total_lines > read_budget.default_read_cap && !is_exempt {
                     let skeleton = crate::optimizer::skeleton::generate_code_skeleton(&content, resolved_subpath);
                     let body = format!(
                         "# Symbol Not Found: '{}' in {} ({} total lines)\n\n> [!WARNING] Target symbol `{}` was not found. Falling back to AST Structural Skeleton.\n\n```\n{}\n```",
@@ -462,134 +274,7 @@ pub(crate) fn handle_read(
                     return format!("{}{}", body, eval_auth(state));
                 }
 
-            let count = display_lines.len();
-            let render_cap = if symbol_found {
-                read_budget.max_symbol_read_cap
-            } else if has_range {
-                count
-            } else {
-                read_budget.default_read_cap
-            };
-            let was_symbol_capped = symbol_found && (count > render_cap || heuristic_capped);
-            let was_capped = range_capped
-                || was_symbol_capped
-                || (!has_range && !symbol_found && count > render_cap);
-
-            let bounded = if show_line_numbers {
-                display_lines
-                    .into_iter()
-                    .take(render_cap)
-                    .enumerate()
-                    .map(|(i, line)| {
-                        let line_no = line_offset + i;
-                        format!("L{}: {}", line_no, line)
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            } else {
-                display_lines
-                    .into_iter()
-                    .take(render_cap)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-
-            let slice_end = if count == 0 { 0 } else { (line_offset + count.min(render_cap)).saturating_sub(1) };
-            let slice_start = if count == 0 { 0 } else { line_offset };
-
-            let loc_warning = if was_symbol_capped {
-                let sym_name = target_symbol.unwrap_or("symbol");
-                if heuristic_capped && count <= render_cap {
-                    format!(
-                        "\n\n---\n> [!NOTE] **Symbol Read Cap Applied (`was_capped=true`)**: Symbol `{}` spans at least {} lines (L{}-L{}+); showing first {} lines (ceiling: {}). Continue with `start_line={}`.",
-                        sym_name,
-                        count,
-                        slice_start,
-                        slice_end,
-                        count.min(render_cap),
-                        read_budget.max_symbol_read_cap,
-                        slice_end + 1
-                    )
-                } else {
-                    format!(
-                        "\n\n---\n> [!NOTE] **Symbol Read Cap Applied (`was_capped=true`)**: Symbol `{}` spans {} lines (L{}-L{}); showing first {} lines (ceiling: {}). Continue with `start_line={}`.",
-                        sym_name,
-                        count,
-                        slice_start,
-                        slice_start + count - 1,
-                        render_cap,
-                        read_budget.max_symbol_read_cap,
-                        slice_end + 1
-                    )
-                }
-            } else if was_capped && target_symbol.is_none() && !range_capped {
-                if !is_exempt {
-                    let lang = crate::context::ast::AstLanguage::from_path(resolved_subpath);
-                    let db_path = resolved.auth_root.join(".agent-context").join("code_graph.db");
-                    let db_opt = if db_path.is_file() {
-                        crate::context::db::CodeGraphDb::open_read_only(&db_path).ok()
-                    } else {
-                        None
-                    };
-                    let profile = crate::context::quality::resolve_project_quality_profile(&resolved.auth_root, db_opt.as_ref());
-                    let eff = crate::context::quality::resolve_file_thresholds(&profile, resolved_subpath, lang);
-                    if total_lines > eff.soft_file_loc {
-                        format!(
-                            "\n\n---\n> [!NOTE] **Read Cap Applied (`was_capped=true`)**: File `{}` has **{} total lines** (capped at {} lines for token budget; pass `start_line`/`end_line` to continue).\n**Code Quality Note (Adaptive Soft Limit > {} LOC [{}])**: If editing, check whether it mixes unrelated domains or contains complex functions (>{} LOC).",
-                            target_path, total_lines, render_cap, eff.soft_file_loc, eff.source_label, eff.max_fn_loc
-                        )
-                    } else {
-                        format!(
-                            "\n\n---\n> [!NOTE] **Read Cap Applied (`was_capped=true`)**: File `{}` has **{} total lines** (capped at {} lines for token budget; pass `start_line`/`end_line` to read further).",
-                            target_path, total_lines, render_cap
-                        )
-                    }
-                } else {
-                    format!(
-                        "\n\n---\n> [!NOTE] **Read Cap Applied (`was_capped=true`)**: File `{}` has **{} total lines** (capped at {} lines; pass `start_line`/`end_line` to read further).",
-                        target_path, total_lines, render_cap
-                    )
-                }
-            } else {
-                String::new()
-            };
-
-            let is_indent_sensitive = resolved_subpath.ends_with(".py")
-                || resolved_subpath.ends_with(".yaml")
-                || resolved_subpath.ends_with(".yml")
-                || resolved_subpath.ends_with("Makefile")
-                || resolved_subpath.ends_with(".mk")
-                || resolved_subpath.ends_with(".nim");
-
-            let indent_note = if is_indent_sensitive {
-                "> **Language Note**: Indent-sensitive syntax (Python/YAML/Makefile). Whitespace and indentation preserved 100%.\n\n"
-            } else {
-                ""
-            };
-
-            let main_body = if let Some(symbol) = target_symbol {
-                if symbol_found {
-                    format!(
-                        "# Target Symbol Extracted: '{}' from {} (Lines {}-{} of {})\n\n{}{}{}",
-                        symbol, target_path, slice_start, slice_end, total_lines, indent_note, bounded, loc_warning
-                    )
-                } else {
-                    format!(
-                        "# Symbol Not Found: '{}' in {} (Showing Lines {}-{} of {})\n\n> [!WARNING] Target symbol `{}` was not found in `{}`.\n\n{}{}{}",
-                        symbol, target_path, slice_start, slice_end, total_lines, symbol, target_path, indent_note, bounded, loc_warning
-                    )
-                }
-            } else if total_lines == 0 {
-                format!(
-                    "# Bounded File Content: {} (Empty file, 0 lines)\n\n",
-                    target_path
-                )
-            } else {
-                format!(
-                    "# Bounded File Content: {} (Lines {}-{} of {})\n\n{}{}{}{}",
-                    target_path, slice_start, slice_end, total_lines, indent_note, bounded, range_notice, loc_warning
-                )
-            };
+            let (main_body, range_out_of_bounds) = format_read_output(sel, &meta);
             if !range_out_of_bounds {
                 if !resolved.is_linked {
                     state.record_inspected_file(resolved_subpath);

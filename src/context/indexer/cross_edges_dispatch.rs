@@ -254,7 +254,7 @@ pub fn resolve_dispatch_edges(
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, Option<usize>>(2)?,
+                row.get::<_, Option<i64>>(2)?.map(|v| v as usize),
             ))
         })?;
 

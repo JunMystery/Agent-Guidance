@@ -102,7 +102,7 @@ The visualizer offers 3 specialized modes to explore and analyze codebase archit
 - **Filesystem Watcher**: Active watches, debounce status, and queue depth for real-time AST re-indexing.
 
 ### 5. Skill Registry (`#skills`)
-- **Searchable Catalog (629 Embedded + Staged)**: Browse embedded and staged skills (`~/.agent-guidance/staging/skills/`), preview rendered markdown, create/edit overrides, revert overrides to embedded defaults, delete skills cleanly with tombstone tracking, and trigger incremental binary reindexing.
+- **Searchable Catalog (623 Embedded + Staged)**: Browse embedded and staged skills (`~/.agent-guidance/staging/skills/`), preview rendered markdown, create/edit overrides, revert overrides to embedded defaults, delete skills cleanly with tombstone tracking, and trigger incremental binary reindexing.
 
 ### 6. Tool Micro-Rules Editor (`#rules`)
 - **Skill Selection Policy & Tool Micro-Rules**: Toggle **Auto Skill Selection** ON/OFF (ON by default, Global + Project override with instant auto-save) and customize MCP tool micro-rules while automatically upgrading legacy hard-cap defaults to project-adaptive cohesion, AST complexity, and Reusability-First guidance rules.

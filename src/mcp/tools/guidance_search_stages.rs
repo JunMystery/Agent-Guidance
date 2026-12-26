@@ -70,7 +70,7 @@ pub fn discover_skills_two_stage(
                 merged.push((score2, item2));
             }
         }
-        merged.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        merged.sort_by(|a, b| b.0.total_cmp(&a.0));
         merged
     } else {
         stage1_reranked

@@ -11,6 +11,7 @@ pub mod persistence;
 pub mod query;
 pub mod reusability;
 pub mod reuse_guard;
+mod reuse_guard_classify;
 mod reuse_guard_post;
 pub mod subgraph_bundle;
 
@@ -55,8 +56,8 @@ impl GraphRagEngine {
                 name: row.get(1)?,
                 kind: row.get(2)?,
                 file_path: row.get(3)?,
-                start_line: row.get(4)?,
-                end_line: row.get(5)?,
+                start_line: row.get::<_, i64>(4)? as usize,
+                end_line: row.get::<_, i64>(5)? as usize,
                 signature: row.get(6)?,
             })
         })?;

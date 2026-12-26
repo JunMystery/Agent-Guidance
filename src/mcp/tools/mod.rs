@@ -28,6 +28,7 @@ pub(crate) mod guidance_search_stages;
 mod guidance_verify;
 mod context;
 mod context_read;
+mod context_read_slice;
 pub(crate) mod context_cache;
 pub(crate) mod context_read_cluster;
 mod context_search;

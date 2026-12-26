@@ -23,11 +23,11 @@ pub async fn daemon_main(port: u16, project_path: Option<String>) {
 
 
     let path = socket_path();
-    if let Some(parent) = path.parent() {
-        if let Err(e) = fs::create_dir_all(parent) {
-            error!("Failed to create socket directory: {}", e);
-            return;
-        }
+    if let Some(parent) = path.parent()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        error!("Failed to create socket directory: {}", e);
+        return;
     }
     let _ = fs::remove_file(&path);
 

@@ -16,9 +16,9 @@ struct RawEdge {
 fn parse_edge_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawEdge> {
     Ok(RawEdge {
         src: row.get(0)?, tgt: row.get(1)?, etype: row.get(2)?, weight: row.get(3)?,
-        conf: row.get(4)?, call_line: row.get(5)?,
-        s1_file: row.get(6)?, s1_name: row.get(7)?, s1_kind: row.get(8)?, s1_s: row.get(9)?, s1_e: row.get(10)?,
-        s2_file: row.get(11)?, s2_name: row.get(12)?, s2_kind: row.get(13)?, s2_s: row.get(14)?, s2_e: row.get(15)?,
+        conf: row.get(4)?, call_line: row.get::<_, Option<i64>>(5)?.map(|v| v as usize),
+        s1_file: row.get(6)?, s1_name: row.get(7)?, s1_kind: row.get(8)?, s1_s: row.get::<_, i64>(9)? as usize, s1_e: row.get::<_, i64>(10)? as usize,
+        s2_file: row.get(11)?, s2_name: row.get(12)?, s2_kind: row.get(13)?, s2_s: row.get::<_, i64>(14)? as usize, s2_e: row.get::<_, i64>(15)? as usize,
     })
 }
 
@@ -97,7 +97,7 @@ pub fn query_file_functions_data(conn: &Connection, project_path: &Path, target_
     )?;
     let sym_rows = sym_stmt.query_map([&target_norm], |row| {
         let (id, name, kind, fpath, s, e): (String, String, String, String, usize, usize) =
-            (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?);
+            (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, i64>(4)? as usize, row.get::<_, i64>(5)? as usize);
         Ok(make_node(id, name, kind, fpath, s, e, false, "internal"))
     })?;
     for node in sym_rows.flatten() { internal_nodes.insert(node.id.clone(), node); }

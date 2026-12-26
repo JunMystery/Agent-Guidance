@@ -23,8 +23,8 @@ fn parse_node_row(row: &rusqlite::Row<'_>, has_rich: bool) -> rusqlite::Result<(
     let kind: String = row.get(2)?;
     let file: String = row.get(3)?;
     let parent: Option<String> = row.get(4)?;
-    let s_line: usize = row.get(5)?;
-    let e_line: usize = row.get(6)?;
+    let s_line = row.get::<_, i64>(5)? as usize;
+    let e_line = row.get::<_, i64>(6)? as usize;
     let deg: i64 = row.get(7).unwrap_or(0);
     let (lang, namespace, receiver) = if has_rich {
         let l_db: Option<String> = row.get(8)?;
@@ -114,7 +114,7 @@ fn query_edges_for_primary(
             weight: row.get(3)?,
             confidence: row.get(4).unwrap_or(1.0),
             category: row.get(5).unwrap_or_else(|_| "symbol".to_string()),
-            call_line: row.get(6)?,
+            call_line: row.get::<_, Option<i64>>(6)?.map(|v| v as usize),
             is_cross_file: row.get(7).unwrap_or(0),
             is_cross_dir: row.get(8).unwrap_or(0),
         })
@@ -185,7 +185,7 @@ pub fn load_connected_graph_data(conn: &Connection, max_nodes: usize) -> Result<
     let mut node_map = HashMap::new();
     let mut primary_ids = Vec::new();
     let mut stmt = conn.prepare(&primary_sql)?;
-    let rows = stmt.query_map([primary_limit], |row| parse_node_row(row, has_rich_cols))?;
+    let rows = stmt.query_map([primary_limit as i64], |row| parse_node_row(row, has_rich_cols))?;
     for (id, val) in rows.filter_map(|res| res.ok()) {
         primary_ids.push(id.clone());
         node_map.insert(id, val);

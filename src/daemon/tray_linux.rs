@@ -50,7 +50,7 @@ impl Tray for LinuxTray {
 
                 // FreeDesktop SNI: ARGB32 in network byte order (Alpha, Red, Green, Blue)
                 let mut argb_data = Vec::with_capacity(raw_rgba.len());
-                for chunk in raw_rgba.chunks_exact(4) {
+                for chunk in raw_rgba.as_chunks::<4>().0 {
                     argb_data.push(chunk[3]); // Alpha
                     argb_data.push(chunk[0]); // Red
                     argb_data.push(chunk[1]); // Green

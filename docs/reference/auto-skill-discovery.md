@@ -35,7 +35,7 @@ flowchart TD
 
 ### 2. Stage 1: Hybrid Vector + Lexical Recall
 * **Files**: `src/ml/embeddings/search.rs` (`hybrid_vector_search_with_context`) & `src/catalog/store.rs`
-* **Action**: Loads all **629 embedded skills** plus local workspace/staged skills, embeds the natural-language prompt via **`Snowflake/snowflake-arctic-embed-s`** (Int8 ONNX, ~34 MB; Candle FP32 fallback), and scores cached passage vectors using cosine similarity plus exact-name and semantic-doc keyword boosts (top-30 candidates).
+* **Action**: Loads all **623 embedded skills** plus local workspace/staged skills, embeds the natural-language prompt via **`Snowflake/snowflake-arctic-embed-s`** (Int8 ONNX, ~34 MB; Candle FP32 fallback), and scores cached passage vectors using cosine similarity plus exact-name and semantic-doc keyword boosts (top-30 candidates).
 
 ### 3. Stage 1.5: GraphRAG Code-Vector Context Gating
 * **File**: `src/ml/skill_graphrag_gate.rs` (`apply_graphrag_context_gating_with_vectors`)
@@ -60,7 +60,7 @@ flowchart TD
 
 Local Int8 ONNX models handle semantic matching and ranking inside the Rust MCP binary (requiring no external LLM API keys); the AI coding agent performs the final relevance judgment in Auto mode. Users retain full control via three mechanisms:
 
-1. **Auto Skill Selection (Default: ON — `SKILL_AUTO_SELECT`)**: Resolved via `resolve_auto_select_skills` (`src/mcp/tools/micro_rules.rs`, `src/mcp/tools/guidance_format.rs`). After ML narrows 629+ skills to a ranked shortlist, the AI agent evaluates the matched candidates and immediately calls `select_skills(skills=[...])` (or `skills=[]` if none fit) without interrupting the user.
+1. **Auto Skill Selection (Default: ON — `SKILL_AUTO_SELECT`)**: Resolved via `resolve_auto_select_skills` (`src/mcp/tools/micro_rules.rs`, `src/mcp/tools/guidance_format.rs`). After ML narrows 623+ skills to a ranked shortlist, the AI agent evaluates the matched candidates and immediately calls `select_skills(skills=[...])` (or `skills=[]` if none fit) without interrupting the user.
 2. **Manual Confirmation Mode (OFF — `SKILL_PROPOSAL`)**: Toggle **Auto Skill Selection** OFF globally or per project in Dashboard `#rules` (writes `auto_select_skills = false` to `.agent-context/tool_rules.toml`). Switching to manual mode enforces `USER_CONFIRMATION_REQUIRED` (`src/mcp/tools/skills_gate.rs`), requiring the agent to present localized `ask_question` multi-select options and wait for `select_skills(skills=[...], user_confirmed=true)`.
 3. **Direct Manual Pinning, Browsing & Override**:
    * **Prompt mention / `/<skill-name>`**: Explicitly name any skill in your prompt to bypass domain filters and pin it first (`score = 1.0`).

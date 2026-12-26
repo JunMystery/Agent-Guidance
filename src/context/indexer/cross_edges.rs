@@ -57,8 +57,8 @@ fn resolve_cross_edges_inner(
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, Option<String>>(4)?,
-                row.get::<_, usize>(5)?,
-                row.get::<_, usize>(6)?,
+                row.get::<_, i64>(5)? as usize,
+                row.get::<_, i64>(6)? as usize,
             ))
         })?;
 

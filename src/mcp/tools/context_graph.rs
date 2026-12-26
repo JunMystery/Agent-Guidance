@@ -161,7 +161,7 @@ pub(crate) fn handle_callers(proj_path: &Path, query: &str, rel_path: Option<&st
         .query_map(rusqlite::params![clean_sym, file_filter, escaped_filter], |row| {
             let name: String = row.get(0)?;
             let file: String = row.get(1)?;
-            let line: usize = row.get(2)?;
+            let line = row.get::<_, i64>(2)? as usize;
             let etype: String = row.get(3)?;
             let weight: f64 = row.get(4)?;
             Ok(format!("- `{}` in `{}:L{}` [{}, weight: {:.1}]", name, file, line, etype, weight))
@@ -217,7 +217,7 @@ pub(crate) fn handle_callees(proj_path: &Path, query: &str, rel_path: Option<&st
         .query_map(rusqlite::params![clean_sym, file_filter, escaped_filter], |row| {
             let name: String = row.get(0)?;
             let file: String = row.get(1)?;
-            let line: usize = row.get(2)?;
+            let line = row.get::<_, i64>(2)? as usize;
             let etype: String = row.get(3)?;
             let weight: f64 = row.get(4)?;
             Ok(format!("- `{}` in `{}:L{}` [{}, weight: {:.1}]", name, file, line, etype, weight))

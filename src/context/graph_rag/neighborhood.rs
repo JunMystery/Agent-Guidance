@@ -52,8 +52,8 @@ pub fn fetch_symbol_neighborhood(
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
-            row.get::<_, usize>(4)?,
-            row.get::<_, usize>(5)?,
+            row.get::<_, i64>(4)? as usize,
+            row.get::<_, i64>(5)? as usize,
             row.get::<_, Option<String>>(6)?,
         ))
     }).ok().or_else(|| {
@@ -69,8 +69,8 @@ pub fn fetch_symbol_neighborhood(
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
-                row.get::<_, usize>(4)?,
-                row.get::<_, usize>(5)?,
+                row.get::<_, i64>(4)? as usize,
+                row.get::<_, i64>(5)? as usize,
                 row.get::<_, Option<String>>(6)?,
             ))
         }).ok()
@@ -84,7 +84,7 @@ pub fn fetch_symbol_neighborhood(
     // 2. Fetch code excerpt
     let code_excerpt = db.conn.query_row(
         "SELECT chunk_text FROM content_chunks WHERE file_path = ?1 AND start_line <= ?2 AND end_line >= ?2 LIMIT 1",
-        params![file_path, start_line],
+        params![file_path, start_line as i64],
         |row| row.get::<_, String>(0),
     ).ok();
 
@@ -98,7 +98,7 @@ pub fn fetch_symbol_neighborhood(
         Ok(NeighborNode {
             name: row.get(0)?,
             file_path: row.get(1)?,
-            start_line: row.get(2)?,
+            start_line: row.get::<_, i64>(2)? as usize,
             edge_type: row.get(3)?,
             weight: row.get(4)?,
         })
@@ -114,7 +114,7 @@ pub fn fetch_symbol_neighborhood(
         Ok(NeighborNode {
             name: row.get(0)?,
             file_path: row.get(1)?,
-            start_line: row.get(2)?,
+            start_line: row.get::<_, i64>(2)? as usize,
             edge_type: row.get(3)?,
             weight: row.get(4)?,
         })

@@ -41,7 +41,7 @@ IDE 3 → agent-guidance (PROXY) ── stdin/stdout ──┘
 |---|---|---|
 | Embedding model | Shared (`OnceLock`) | `Snowflake/snowflake-arctic-embed-s` Int8 ONNX (~34 MB, 384-dim; Candle FP32 fallback), loaded in background |
 | Cross-encoder | Shared (`OnceLock`) | `cross-encoder/ms-marco-MiniLM-L-6-v2` Int8 ONNX (~23 MB, 512-token truncation, pair encoding) |
-| Passage embeddings (629 embedded skills) | Shared (`OnceLock<RwLock<...>>`) | Instant ~0.1ms load from precomputed binary; local warmup persisted to `~/.agent-guidance/passage_vectors.bin` |
+| Passage embeddings (623 embedded skills) | Shared (`OnceLock<RwLock<...>>`) | Instant ~0.1ms load from precomputed binary; local warmup persisted to `~/.agent-guidance/passage_vectors.bin` |
 | ServerState (workflow stage, plan) | Per connection | Each IDE session has isolated state |
 | Usage telemetry | Centralized | `~/.agent-guidance/usage.db` (SQLite WAL + `busy_timeout`) |
 
@@ -54,7 +54,7 @@ Created when the daemon starts and cleaned up on shutdown. Parent directories ar
 
 ## Non-Blocking Auto-Warmup & Latency
 
-MCP `initialize` returns immediately (< 2ms) while models warm up on a background thread; precomputed vectors for all 629 skills load in ~0.1ms:
+MCP `initialize` returns immediately (< 2ms) while models warm up on a background thread; precomputed vectors for all 623 skills load in ~0.1ms:
 
 | Tool | First call latency | Subsequent |
 |---|---|---|

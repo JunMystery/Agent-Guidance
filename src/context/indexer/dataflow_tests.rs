@@ -52,7 +52,7 @@ fn test_dataflow_param_alias_ts_arrow_nested_and_mcp_query() {
 
         let _ = crate::context::indexer::cross_edges::resolve_all_cross_edges(&mut db.conn, &dir).unwrap();
         let mut stmt = db.conn.prepare("SELECT caller_symbol_id, source_variable, target_parameter, arg_index FROM data_flow_edges").unwrap();
-        let rows: Vec<(String, String, String, usize)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().flatten().collect();
+        let rows: Vec<(String, String, String, usize)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? as usize))).unwrap().flatten().collect();
 
         assert!(rows.iter().any(|(_, s, t, idx)| s == "auth_token" && t == "target_token" && *idx == 0), "Rust alias flow missing: {rows:?}");
         assert!(rows.iter().any(|(c, s, _, _)| c.contains("submitData") && s == "payload"), "TS arrow flow missing: {rows:?}");

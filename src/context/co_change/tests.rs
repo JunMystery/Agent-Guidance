@@ -32,7 +32,7 @@ fn test_co_change_normalize_record_session_and_predict() {
     let (count, conf): (usize, f64) = conn.query_row(
         "SELECT co_change_count, confidence FROM co_change_edges WHERE file_a = 'src/auth.rs' AND file_b = 'tests/auth_tests.rs'",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?)),
     ).unwrap();
     assert_eq!(count, 2);
     assert!((conf - 0.7).abs() < 1e-4);

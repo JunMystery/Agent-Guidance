@@ -1558,8 +1558,18 @@ fn test_pass4_revoked_batch_router_zerotrust_verify_inline_tests_and_deferred_cr
     assert!(adv_txt.contains("Test Coverage Advisory"), "unchanged inline tests should warn; got={adv_txt}");
 
     // 6. Deferred read with allow_cross_workspace=true must NOT auto-open external writes on approve_plan
-    let linked_abs = linked_file.to_string_lossy().replace('\\', "/");
-    let other_abs = other_file.to_string_lossy().replace('\\', "/");
+    let linked_abs = linked_file
+        .canonicalize()
+        .unwrap_or_else(|_| linked_file.clone())
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/");
+    let other_abs = other_file
+        .canonicalize()
+        .unwrap_or_else(|_| other_file.clone())
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/");
     let mut sd = ServerState::new();
     sd.workspace_roots = vec![repo.to_string_lossy().to_string()];
     sd.project_path = Some(repo.to_string_lossy().to_string());

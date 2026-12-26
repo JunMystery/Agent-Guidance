@@ -111,8 +111,8 @@ fn query_forward_flows(conn: &Connection, pattern: &str, exact_var: &str) -> Vec
                 callee_id: row.get(1)?,
                 source_variable: row.get(2)?,
                 target_parameter: row.get(3)?,
-                arg_index: row.get(4)?,
-                call_line: row.get(5)?,
+                arg_index: row.get::<_, i64>(4)? as usize,
+                call_line: row.get::<_, i64>(5)? as usize,
                 flow_type: row.get(6)?,
                 confidence: row.get(7)?,
             })
@@ -137,8 +137,8 @@ fn query_backward_flows(conn: &Connection, pattern: &str, exact_param: &str) -> 
                 callee_id: row.get(1)?,
                 source_variable: row.get(2)?,
                 target_parameter: row.get(3)?,
-                arg_index: row.get(4)?,
-                call_line: row.get(5)?,
+                arg_index: row.get::<_, i64>(4)? as usize,
+                call_line: row.get::<_, i64>(5)? as usize,
                 flow_type: row.get(6)?,
                 confidence: row.get(7)?,
             })

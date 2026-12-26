@@ -107,8 +107,8 @@ pub fn build_subgraph_bundle(
                 name: row.get(1)?,
                 kind: row.get(2)?,
                 file_path: row.get(3)?,
-                start_line: row.get(4)?,
-                end_line: row.get(5)?,
+                start_line: row.get::<_, i64>(4)? as usize,
+                end_line: row.get::<_, i64>(5)? as usize,
             })
         })
         .ok();
@@ -124,7 +124,7 @@ pub fn build_subgraph_bundle(
         .query_row(
             "SELECT COUNT(*) FROM symbol_edges WHERE (target_id = ?1 OR target_id = ?2) AND edge_type = 'calls' AND source_id != ?1 AND source_id != ?2",
             rusqlite::params![target.id, target.name],
-            |r| r.get(0),
+            |r| Ok(r.get::<_, i64>(0)? as usize),
         )
         .unwrap_or(0);
 
@@ -139,7 +139,7 @@ pub fn build_subgraph_bundle(
 
     let raw_callers: Vec<(String, String, usize, String, f64)> = callers_stmt
         .query_map(rusqlite::params![target.id, target.name], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+            Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as usize, row.get(3)?, row.get(4)?))
         })?
         .filter_map(|r| r.ok())
         .collect();
@@ -150,7 +150,7 @@ pub fn build_subgraph_bundle(
         .query_row(
             "SELECT COUNT(*) FROM symbol_edges WHERE (source_id = ?1 OR source_id = ?2) AND edge_type = 'calls' AND target_id != ?1 AND target_id != ?2",
             rusqlite::params![target.id, target.name],
-            |r| r.get(0),
+            |r| Ok(r.get::<_, i64>(0)? as usize),
         )
         .unwrap_or(0);
 
@@ -165,7 +165,7 @@ pub fn build_subgraph_bundle(
 
     let raw_callees: Vec<(String, String, usize, usize, String, f64)> = callees_stmt
         .query_map(rusqlite::params![target.id, target.name], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
+            Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as usize, row.get::<_, i64>(3)? as usize, row.get(4)?, row.get(5)?))
         })?
         .filter_map(|r| r.ok())
         .collect();

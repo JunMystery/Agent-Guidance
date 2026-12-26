@@ -27,7 +27,7 @@ This project adheres to the [Contributor Covenant Code of Conduct](CODE_OF_CONDU
 - Describe the motivation, concrete use-case, and architectural trade-offs.
 
 ### 3. Adding or Updating Skills
-Agent Guidance embeds a catalog of 629 domain skills under `skills/`:
+Agent Guidance embeds a catalog of 623 domain skills under `skills/`:
 - Each skill directory must contain a valid `SKILL.md` with YAML frontmatter:
   ```markdown
   ---
@@ -50,7 +50,7 @@ Agent Guidance embeds a catalog of 629 domain skills under `skills/`:
 ## Development Setup
 
 ### Prerequisites
-- **Rust Toolchain**: Rust 1.85+ (2024 edition). Install via [rustup](https://rustup.rs/):
+- **Rust Toolchain**: Rust 1.89+ (2024 edition). Install via [rustup](https://rustup.rs/):
   ```bash
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
   ```
@@ -73,9 +73,9 @@ cargo build --release
 ### Running Tests
 All contributions must pass the check and test suites:
 ```bash
-cargo check --all-targets
-cargo test --bin agent-guidance
+cargo clippy --all-targets -- -D warnings
 cargo test --tests
+cargo run --quiet -- --sync-rules --check --project .
 npm test --prefix packaging/npm
 npm test --prefix src/dashboard_src
 ```
