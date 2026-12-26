@@ -132,7 +132,7 @@ fn tool_project_context() -> Value {
                         "operation": {
                             "type": "string",
                             "enum": ["search", "graph_rag", "read", "cluster_read", "read_and_authorize", "symbols", "references", "callers", "callees", "blast_radius", "definition", "type_definition", "tree", "architecture", "reindex", "reusable", "learn_alias", "enrich_graph", "semantic_query", "navigate", "subgraph_bundle", "data_flow"],
-                            "description": "Operation to perform: 'search' (lexical + symbol search), 'graph_rag' (knowledge-graph RAG), 'read' / 'cluster_read' / 'read_and_authorize' (token-bounded file/multi-file reader with optional edit authorization), 'symbols' (outline of functions/classes), 'references' (symbol reference sites), 'callers' (find incoming calls), 'callees' (find outgoing dependencies), 'blast_radius' (impact analysis), 'definition' / 'type_definition' (LSP-style symbol definitions), 'tree' (directory structure), 'architecture' (detect codebase architecture pattern), 'reindex' (full code graph rebuild), 'reusable' (detect duplicate/reusable helpers), 'learn_alias' (register natural language alias), 'enrich_graph' (inject semantic relations), 'semantic_query' (query semantic edges and domain summaries), 'navigate' (hierarchical code navigation), 'subgraph_bundle' (pack target function + 1-hop callers and callees into a single token-bounded multi-file context bundle), or 'data_flow' (bidirectional intra-procedural taint flow & dynamic dispatch trace)"
+                            "description": "Operation to perform: 'search' (lexical + symbol search), 'graph_rag' (knowledge-graph RAG), 'read' / 'cluster_read' / 'read_and_authorize' (token-bounded file/multi-file reader with optional edit authorization), 'symbols' (outline of functions/classes), 'references' (symbol reference sites), 'callers' (find incoming calls), 'callees' (find outgoing dependencies), 'blast_radius' (impact analysis), 'definition' / 'type_definition' (LSP-style symbol definitions), 'tree' (directory structure), 'architecture' (detect codebase architecture pattern), 'reindex' (full code graph rebuild), 'reusable' (find existing base classes, interfaces, traits/protocols, shared helpers, and class/function semantic clones), 'learn_alias' (register natural language alias), 'enrich_graph' (inject semantic relations), 'semantic_query' (query semantic edges and domain summaries), 'navigate' (hierarchical code navigation), 'subgraph_bundle' (pack target function + 1-hop callers and callees into a single token-bounded multi-file context bundle), or 'data_flow' (bidirectional intra-procedural taint flow & dynamic dispatch trace)"
                         },
                         "mode": { "type": "string", "enum": ["global", "local", "drift", "basic"], "description": "Query mode for 'graph_rag' operation: 'global' (community summaries), 'local' (entity fan-out), 'drift' (dual-route), or 'basic'" },
                         "project_path": { "type": "string", "description": "Absolute path of your active working repository" },
@@ -141,7 +141,7 @@ fn tool_project_context() -> Value {
                         "relative_path": { "type": "string", "description": "Relative file path within project (e.g. 'src/main.rs')" },
                         "relative_paths": { "type": "array", "items": { "type": "string" }, "description": "Batch clustered read: array of relative file paths to inspect together in a single turn" },
                         "target_symbol": { "type": "string", "description": "Specific function/class/struct/enum symbol to extract precisely" },
-                        "loc_budget": { "type": "integer", "description": "Maximum LOC budget for subgraph_bundle (default: 250, clamped 50..500)" },
+                        "loc_budget": { "type": "integer", "description": "Maximum LOC budget for subgraph_bundle (default: 250, clamped 50..1200)" },
                         "max_depth": { "type": "integer", "description": "Maximum directory depth to scan for 'tree' operation (default: 3, max: 5)" },
                         "start_line": { "type": "integer", "description": "Start line number for 'read' operation (1-indexed)" },
                         "end_line": { "type": "integer", "description": "End line number for 'read' operation (1-indexed)" },
@@ -194,7 +194,7 @@ fn tool_project_context() -> Value {
 fn tool_workflow_gate() -> Value {
     json!({
                 "name": "workflow_gate",
-                "description": "Manage active workflow stage ('check', 'status', 'set_stage', 'set_architecture', 'advance', 'approve_plan', 'pass_verification'), authorize code edit permissions with diff impact guard ('authorize_edit'), or restore snapshots ('rollback').",
+                "description": "Manage active workflow stage ('check', 'status', 'validate_plan', 'set_stage', 'set_architecture', 'advance', 'approve_plan', 'pass_verification'), authorize code edit permissions with diff impact and reuse/abstraction reminders ('authorize_edit' / REUSE_ABSTRACTION_REMINDER; opt-in read gate via require_reuse_justification), or restore snapshots ('rollback').",
                 "annotations": {
                     "title": "Workflow & Edit Safety Gate",
                     "readOnlyHint": false,
@@ -205,7 +205,7 @@ fn tool_workflow_gate() -> Value {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "action": { "type": "string", "enum": ["check", "status", "set_stage", "set_architecture", "authorize_edit", "advance", "rollback", "approve_plan", "approve", "pass_verification", "invalidate", "sync_file"], "description": "Action to perform: 'check', 'status', 'set_stage', 'set_architecture', 'authorize_edit', 'advance', 'rollback' (restore pre-edit session snapshot), 'approve_plan' (record plan approval), 'pass_verification' (reset fix attempts), or 'invalidate'/'sync_file' (write-through AST re-index for specific file)" },
+                        "action": { "type": "string", "enum": ["check", "status", "validate_plan", "set_stage", "set_architecture", "authorize_edit", "advance", "rollback", "approve_plan", "approve", "pass_verification", "invalidate", "sync_file"], "description": "Action to perform: 'check', 'status', 'validate_plan' (pre-approval check of critique, impact, and checklist), 'set_stage', 'set_architecture', 'authorize_edit', 'advance', 'rollback' (restore pre-edit session snapshot), 'approve_plan' (record plan approval), 'pass_verification' (reset fix attempts), or 'invalidate'/'sync_file' (write-through AST re-index for specific file)" },
                         "target_stage": { "type": "string", "description": "Target workflow stage to transition into: 'Context', 'Plan', 'Ask_Revise', 'Build', 'Test_Recheck', 'Fix', 'Proposal', or 'Review'" },
                         "user_message": { "type": "string" },
                         "user_confirmed": { "type": "boolean", "description": "Confirm plan approval or stage change (required for approve_plan)" },
@@ -213,7 +213,7 @@ fn tool_workflow_gate() -> Value {
                         "relative_path": { "type": "string", "description": "Specific file relative path to authorize edit on (triggers Code Graph Diff Impact Guard)" },
                         "relative_paths": { "type": "array", "items": { "type": "string" }, "description": "Batch authorization: array of relative file paths to authorize in a single turn (or pre-authorize at approve_plan)" },
                         "risk_level": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"], "description": "Declared risk level for 'advance' (also accepted as optional metadata on 'authorize_edit')" },
-                        "justification": { "type": "string", "description": "Reason and test mitigation plan for edits (Mandatory for High Risk / Critical Hub files)" },
+                        "justification": { "type": "string", "description": "Reason and test mitigation plan for edits (mandatory for High Risk / Critical Hub files)" },
                         "architecture_pattern": { "type": "string", "enum": ["Auto", "Clean_Architecture", "Layered_Architecture", "Package_By_Feature", "Orchestrator", "CLI_Pipeline", "Flat_Library"], "description": "Declared architecture pattern (for authorize_edit / advance). Default is 'Auto' (auto-detects project architecture)." },
                         "allow_cross_workspace": { "type": "boolean", "description": "Explicitly permit modifying files outside the primary IDE workspace root" },
                         "artifact_path": { "type": "string", "description": "Optional path to implementation_plan.md for approve_plan auto-discovery" },

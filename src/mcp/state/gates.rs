@@ -18,27 +18,36 @@ impl ServerState {
         }
     }
 
-    pub fn reset_for_context_switch(&mut self) {
-        self.workflow_stage = "Context".to_string();
+    /// Resets per-task workflow, edit, verification, and lease state without clearing project-level architecture or AST cache.
+    pub fn reset_for_new_task(&mut self) {
+        self.workflow_stage = "Plan".to_string();
         self.plan_approved = false;
         self.edit_authorized = false;
+        self.auth_tip_shown = false;
         self.fix_attempts = 0;
         self.clear_failure_tracking();
         self.verification_command = None;
         self.expected_output_keyword = None;
         self.verification_passed = false;
         self.last_risk_level = None;
-        self.active_phase = None;
-        self.active_task = None;
-        self.user_intent_summary = None;
-        self.recent_tasks.clear();
         self.modified_files.clear();
         self.authorized_files.clear();
         self.dirty_files.clear();
+        self.inspected_files.clear();
         self.clear_deferred_authorized_paths();
         self.clear_fast_path();
         self.clear_plan_tracking();
         self.pending_skill_proposals.clear();
+        super::locks::release_session_leases(&self.session_id);
+    }
+
+    pub fn reset_for_context_switch(&mut self) {
+        self.reset_for_new_task();
+        self.workflow_stage = "Context".to_string();
+        self.active_phase = None;
+        self.active_task = None;
+        self.user_intent_summary = None;
+        self.recent_tasks.clear();
         self.active_architecture_pattern = None;
         self.ast_cache.clear();
     }
@@ -123,6 +132,9 @@ impl ServerState {
                         if fresh && same_session && same_project {
                             self.priority_gate_passed = true;
                             self.last_session_start = Some(ts);
+                            if self.workflow_stage == "Context" {
+                                self.workflow_stage = "Plan".to_string();
+                            }
                             return Ok(());
                         }
                         if fresh && same_session && !same_project {
@@ -244,6 +256,16 @@ impl ServerState {
         super::locks::release_session_leases(&self.session_id);
     }
 
+    /// Cleanly revokes Minor Task Fast-Path back to `Plan`, clearing auth and releasing leases.
+    pub fn revoke_fast_path(&mut self) {
+        self.clear_fast_path();
+        self.workflow_stage = "Plan".to_string();
+        self.plan_approved = false;
+        self.edit_authorized = false;
+        self.authorized_files.clear();
+        super::locks::release_session_leases(&self.session_id);
+    }
+
     pub fn set_stage(&mut self, target: &str) -> Result<String, String> {
         use super::types::WorkflowStage;
 
@@ -256,12 +278,16 @@ impl ServerState {
         let normalized = stage.as_str();
 
         if matches!(stage, WorkflowStage::Plan | WorkflowStage::Context | WorkflowStage::AskRevise) {
+            self.plan_approved = false;
+            self.edit_authorized = false;
+            self.clear_deferred_authorized_paths();
+            self.clear_fast_path();
             if matches!(stage, WorkflowStage::Plan | WorkflowStage::Context) {
-                self.plan_approved = false;
-                self.edit_authorized = false;
-                self.clear_deferred_authorized_paths();
-                self.clear_fast_path();
                 self.clear_plan_tracking();
+                self.fix_attempts = 0;
+                self.clear_failure_tracking();
+            } else {
+                self.verification_passed = false;
             }
             super::locks::release_session_leases(&self.session_id);
             // Note: active_architecture_pattern is preserved across stages for session consistency
@@ -271,6 +297,25 @@ impl ServerState {
             return Err(format!(
                 "WORKFLOW_STAGE_BLOCKED: Cannot enter '{}' stage because plan_approved is false. Obtain explicit user approval first.",
                 normalized
+            ));
+        }
+
+        if stage == WorkflowStage::TestRecheck && !self.plan_approved {
+            return Err(
+                "WORKFLOW_STAGE_BLOCKED: Cannot enter 'Test_Recheck' stage because plan_approved is false. Obtain explicit user approval first."
+                    .to_string(),
+            );
+        }
+
+        if stage == WorkflowStage::Proposal
+            && matches!(
+                WorkflowStage::parse(&self.workflow_stage),
+                Some(WorkflowStage::Context | WorkflowStage::Plan | WorkflowStage::AskRevise)
+            )
+        {
+            return Err(format!(
+                "WORKFLOW_STAGE_BLOCKED: Cannot jump directly from '{}' to 'Proposal'. Approve and execute the plan first.",
+                self.workflow_stage
             ));
         }
 

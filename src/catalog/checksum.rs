@@ -37,6 +37,8 @@ pub struct SkillsManifest {
     pub catalog_hash: String,
     pub count: usize,
     pub created_at: u64,
+    #[serde(default)]
+    pub model: String,
     pub skills: HashMap<String, SkillManifestEntry>,
 }
 
@@ -161,6 +163,7 @@ mod tests {
             catalog_hash: String::new(),
             count: 1,
             created_at: 1,
+            model: String::new(),
             skills: skills_map,
         };
         let current = SkillItem {

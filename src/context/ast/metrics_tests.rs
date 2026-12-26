@@ -118,10 +118,27 @@ fn test_adaptive_thresholds_and_test_exemptions() {
     let custom = QualityThresholds { soft_file_loc: 450, extreme_file_loc: 675, max_fn_loc: 80, source_label: ".agent-guidance.toml".to_string(), ..QualityThresholds::default() };
     assert!(!analyze_file_quality_with_thresholds(&lines.join("\n"), "src/ui/Widget.tsx", custom, None).has_warnings());
 
-    for p in ["src/mcp/tools_gate_tests.rs", "tests/integration_test.rs", "frontend/src/App.spec.ts", "backend/tests/test_orders.py"] {
+    for p in [
+        "src/mcp/tools_gate_tests.rs",
+        "tests/integration_test.rs",
+        "frontend/src/App.spec.ts",
+        "__tests__/App.js",
+        "src/Card.test.jsx",
+        "src/Modal.spec.jsx",
+        "backend/tests/test_orders.py",
+        "test/payments/stripe_test.dart",
+        "app/src/PaymentTest.kt",
+        "tests/OrderControllerTest.php",
+        "Tests/CacheTests.swift",
+        "spec/workers/sync_spec.rb",
+        "lib/payment_test.rb",
+    ] {
         assert!(is_test_file_path(p), "expected test path: {p}");
     }
     assert!(!is_test_file_path("src/orders/handler.rs"));
+    assert!(!is_test_file_path("lib/contest.kt"));
+    assert!(!is_test_file_path("src/Latest.java"));
+    assert!(!is_test_file_path("src/Protest.cs"));
 
     let mut cfg_lines = vec!["pub fn ok() -> i32 { 1 }".to_string(), "#[cfg(test)]\nmod tests {\n    #[test]\n    fn long_test() {".to_string()];
     for i in 1..=70 {

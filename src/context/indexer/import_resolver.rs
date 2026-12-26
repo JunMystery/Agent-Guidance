@@ -22,6 +22,9 @@ pub fn extract_import_path(line: &str) -> Option<String> {
         let rest = line[idx + 5..].trim();
         let part = rest.split_whitespace().next().unwrap_or("").trim_matches(|c| c == '\'' || c == '"' || c == ';');
         if !part.is_empty() {
+            if !part.starts_with('.') && !part.contains('/') && part.contains('.') {
+                return Some(part.replace('.', "/"));
+            }
             return Some(part.to_string());
         }
     }
@@ -97,7 +100,7 @@ pub fn resolve_relative_import_path(
     let target = parent.join(&clean_slash);
     let normalized = normalize_relative_path(&target);
 
-    let candidates = [
+    let mut candidates = vec![
         normalized.clone(),
         format!("{}.ts", normalized),
         format!("{}.tsx", normalized),
@@ -128,7 +131,26 @@ pub fn resolve_relative_import_path(
         clean.to_string(),
         format!("{}.py", clean),
         format!("{}.rs", clean),
+        format!("{}/mod.rs", clean),
+        format!("{}/__init__.py", clean),
     ];
+    if !clean_slash.contains('/') && clean_slash.contains('.') {
+        let py_dotted = clean_slash.replace('.', "/");
+        let py_rel = normalize_relative_path(&parent.join(&py_dotted));
+        candidates.push(format!("{}.py", py_rel));
+        candidates.push(format!("{}/__init__.py", py_rel));
+        candidates.push(format!("{}.py", py_dotted));
+        candidates.push(format!("{}/__init__.py", py_dotted));
+    }
+    if let Some((parent_clean, _)) = clean.rsplit_once('/')
+        && !parent_clean.is_empty()
+        && parent_clean != "src"
+    {
+        candidates.push(format!("{}.rs", parent_clean));
+        candidates.push(format!("{}/mod.rs", parent_clean));
+        candidates.push(format!("{}.py", parent_clean));
+        candidates.push(format!("{}/__init__.py", parent_clean));
+    }
 
     for cand in &candidates {
         if file_modules.contains_key(cand) {

@@ -4,7 +4,7 @@ use crate::context::cache::project_snapshot;
 use crate::mcp::state::ServerState;
 use super::{detect_project_architecture, detect_project_path, ensure_indexed, ensure_not_cancelled};
 pub use super::pipeline_fast_path::infer_or_normalize_phase;
-use super::pipeline_fast_path::{build_fast_path_response, is_minor_task};
+use super::pipeline_fast_path::{build_fast_path_response, is_continuation_task, is_minor_task};
 
 pub(crate) fn handle(
     arguments: Value,
@@ -41,8 +41,6 @@ pub(crate) fn handle(
         ));
     }
     state.update_project_path(&proj_path);
-    let had_prior_plan_turn = state.workflow_stage == "Plan"
-        && (state.user_intent_summary.is_some() || !state.recent_tasks.is_empty());
     state.priority_gate_pass();
     if state.workflow_stage == "Context" {
         state.workflow_stage = "Plan".to_string();
@@ -56,33 +54,54 @@ pub(crate) fn handle(
 
     // Fast-Path Exemption for Minor Tasks (typos, comments, docs, single-file patches)
     if !is_gen_ui_task && is_minor_task(task, &arguments) {
+        let pending = state.pending_checklist_items();
+        if state.plan_approved && !state.is_fast_path && !pending.is_empty() {
+            let items = pending
+                .iter()
+                .map(|t| format!("- [ ] {}", t))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Ok(format!(
+                "# Task Pipeline: BLOCKED (PLAN_INCOMPLETE)\n\nStatus: BLOCKED (PLAN_INCOMPLETE)\n\nAn approved plan still has {} pending checklist item(s):\n{}\n\nComplete or explicitly cancel the active plan (`workflow_gate(action=\"set_stage\", target_stage=\"Plan\")`) before starting a Minor Task Fast-Path.",
+                pending.len(),
+                items
+            ));
+        }
         let _ = ensure_indexed(&proj_path);
         let detected_arch = detect_project_architecture(&proj_path);
+        let target_paths = super::gate_edit::extract_target_paths(&arguments);
+        let continuing_fast_path = state.is_fast_path
+            && state.user_intent_summary.as_deref() == Some(task);
+
         state.priority_gate_pass();
+        if !continuing_fast_path {
+            // Preserve existing fast_path_files quota across repeated fast-path calls to prevent slicing multi-file edits.
+            let prev_fp_files = if state.is_fast_path {
+                state.fast_path_files.clone()
+            } else {
+                Vec::new()
+            };
+            state.reset_for_new_task();
+            state.fast_path_files = prev_fp_files;
+        }
         state.workflow_stage = "Build".to_string();
         state.plan_approved = true;
-        state.edit_authorized = false;
-        state.auth_tip_shown = false;
         state.is_fast_path = true;
-        state.fast_path_files.clear();
-        state.pending_skill_proposals.clear();
-        state.clear_deferred_authorized_paths();
-        state.clear_plan_tracking();
-        state.verification_passed = false;
-        state.verification_command = None;
-        state.expected_output_keyword = None;
         state.active_architecture_pattern = Some(detected_arch.clone());
         state.user_intent_summary = Some(task.to_string());
         state.active_task = Some(task.to_string());
         state.active_phase = Some("build".to_string());
         state.push_recent_task(task);
 
-        let target_paths = super::gate_edit::extract_target_paths(&arguments);
-        if !target_paths.is_empty()
-            && super::gate_edit::enforce_edit_boundaries(&proj_path, &target_paths, false, state)
-                .is_none()
-        {
-            let _ = super::gate_edit_batch::handle_batch_authorize(
+        let mut fast_resp = build_fast_path_response(task, &proj_path);
+        if !target_paths.is_empty() {
+            if let Some(blocked_msg) =
+                super::gate_edit::enforce_edit_boundaries(&proj_path, &target_paths, false, state)
+            {
+                let _ = state.save_to_dir(&proj_path);
+                return Ok(blocked_msg);
+            }
+            let batch_report = super::gate_edit_batch::handle_batch_authorize(
                 &proj_path,
                 &target_paths,
                 task,
@@ -90,10 +109,18 @@ pub(crate) fn handle(
                 false,
                 state,
             );
+            let _ = state.save_to_dir(&proj_path);
+            if batch_report.contains("Status: BLOCKED (")
+                || batch_report.contains("FAST_PATH_HIGH_RISK_BLOCKED")
+                || !state.plan_approved
+            {
+                return Ok(batch_report);
+            }
+            fast_resp.push_str(&format!("\n\n{}", batch_report));
+            return Ok(fast_resp);
         }
 
         let _ = state.save_to_dir(&proj_path);
-        let fast_resp = build_fast_path_response(task, &proj_path);
         return Ok(fast_resp);
     }
 
@@ -114,56 +141,44 @@ pub(crate) fn handle(
 
     // Record active phase and auto-reset approval state when starting a new planning phase
     let is_same_task = state.user_intent_summary.as_deref() == Some(task);
-    let task_lower = task.to_lowercase();
-    let is_explicit_gui_approval = task_lower.contains("implementation_plan")
-        || task_lower.contains("approved this document")
-        || task_lower.contains("proceeded with implementation plan")
-        || task_lower.contains("proceed with implementation plan");
-    let is_approval_msg = (had_prior_plan_turn || is_explicit_gui_approval)
-        && ServerState::is_gui_or_short_plan_approval(task);
-    if is_approval_msg {
-        phase = "build".to_string();
-        display_phase = "build".to_string();
-        state.active_phase = Some("build".to_string());
-        state.workflow_stage = "Build".to_string();
-        state.approve_plan();
-        state.edit_authorized = false;
-        state.auth_tip_shown = false;
-        state.pending_skill_proposals.clear();
-        tracing::info!("Detected plan approval in task pipeline; transitioned to Build stage with plan_approved=true.");
-    } else if !is_same_task
+    let preserve_active_plan = state.plan_approved
+        && matches!(state.workflow_stage.as_str(), "Build" | "Fix" | "Test_Recheck")
+        && !state.pending_checklist_items().is_empty()
+        && (is_same_task || is_continuation_task(task));
+    if (!is_same_task && !preserve_active_plan)
+        || (state.is_fast_path && raw_phase == Some("plan"))
         || (phase == "plan"
+            && !preserve_active_plan
             && state.workflow_stage != "Build"
             && state.workflow_stage != "Test_Recheck")
     {
+        state.reset_for_new_task();
         state.active_phase = Some(phase.clone());
-        state.workflow_stage = "Plan".to_string();
-        state.plan_approved = false;
-        state.edit_authorized = false;
-        state.auth_tip_shown = false;
-        state.verification_passed = false;
-        state.verification_command = None;
-        state.expected_output_keyword = None;
-        state.pending_skill_proposals.clear();
-        state.clear_deferred_authorized_paths();
-        state.clear_fast_path();
-        state.clear_plan_tracking();
         state.user_intent_summary = Some(task.to_string());
         state.active_task = Some(task.to_string());
         state.push_recent_task(task);
         tracing::info!(
             "Reset workflow stage to 'Plan' and plan_approved to false for new task pipeline execution."
         );
+    } else if preserve_active_plan {
+        if let Some(prev_phase) = state.active_phase.clone() {
+            phase = prev_phase.clone();
+            display_phase = prev_phase;
+        }
+        state.push_recent_task(task);
     } else {
         state.active_phase = Some(phase.clone());
-        if (phase == "build" || phase == "fix" || phase == "refactor") && state.plan_approved {
+        if (phase == "build" || phase == "fix" || phase == "refactor")
+            && state.plan_approved
+            && !matches!(state.workflow_stage.as_str(), "Fix" | "Test_Recheck")
+        {
             state.workflow_stage = "Build".to_string();
         }
         state.user_intent_summary = Some(task.to_string());
         state.active_task = Some(task.to_string());
         state.push_recent_task(task);
     }
-    let effective_task = if is_approval_msg {
+    let effective_task = if preserve_active_plan {
         state
             .active_task
             .as_deref()
@@ -201,7 +216,14 @@ pub(crate) fn handle(
     let detected_arch = detect_project_architecture(&proj_path);
     state.active_architecture_pattern = Some(detected_arch.clone());
 
-    let core_rules_checklist = crate::catalog::rules::get_phase_rules(&phase);
+    // Keep Planning & Critique mandates visible whenever Plan approval is still required,
+    // even when task keyword inference picked "build"/"fix"/"refactor".
+    let rules_phase = if state.workflow_stage == "Plan" && !state.plan_approved {
+        "plan"
+    } else {
+        phase.as_str()
+    };
+    let core_rules_checklist = crate::catalog::rules::get_phase_rules(rules_phase);
 
     let dynamic_blueprint = crate::catalog::blueprint::generate_dynamic_blueprint(&proj_path, &effective_task, &detected_arch);
     let relevant_learnings = crate::mcp::learnings::get_semantic_relevant_learnings(
@@ -223,7 +245,7 @@ pub(crate) fn handle(
         format!("\n{}", dynamic_blueprint.trim_end())
     };
 
-    let should_bundle_skills = !is_approval_msg && matches!(raw_phase, None | Some("plan"));
+    let should_bundle_skills = matches!(raw_phase, None | Some("plan"));
     let skills_section = if should_bundle_skills {
         match super::guidance_search::handle_search(&arguments, &effective_task, state) {
             Ok(out) => format!("\n\n{}", out),
@@ -234,13 +256,15 @@ pub(crate) fn handle(
     };
 
     let next_step_prompt = if !skills_section.is_empty() {
-        if skills_section.contains("SKILL_AUTO_SELECT:") {
-            "-> NEXT STEP: Auto Skill Selection is ON — evaluate matched skills and call `select_skills(skills=[...])` directly (or `select_skills(skills=[])` if none apply) without `ask_question`."
-        } else if skills_section.contains("SKILL_PROPOSAL: MANDATORY USER INTERACTION REQUIRED") {
-            "-> NEXT STEP: Ask user via `ask_question`, then call `select_skills(skills=[...], user_confirmed=true)`."
+        if skills_section.contains("SKILL_AUTO_SELECT:")
+            || skills_section.contains("SKILL_PROPOSAL: MANDATORY USER INTERACTION REQUIRED")
+        {
+            ""
         } else {
             "-> NEXT STEP: Skill discovery complete. Proceed to planning or `project_context`."
         }
+    } else if state.workflow_stage == "Plan" && !state.plan_approved {
+        "-> NEXT STEP: Critique trade-offs/impact, run `validate_plan`, present `implementation_plan.md`, await approval."
     } else if phase == "plan" {
         "-> NEXT STEP: Call `guidance(operation=\"search\", query=\"...\")`; follow its `SKILL_AUTO_SELECT` (auto-pick) or `SKILL_PROPOSAL` (ask_question) directive."
     } else if phase == "build" || phase == "fix" || phase == "refactor" {
@@ -259,10 +283,15 @@ pub(crate) fn handle(
         ""
     };
 
+    let trailing_next = if next_step_prompt.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{}", next_step_prompt)
+    };
     state.last_raw_baseline_tokens = Some(800);
     let _ = state.save_to_dir(&proj_path);
     Ok(format!(
-        "# Task Pipeline Activated\n\nTask: {} | Active Phase: {} | Project: {} ({} files{}) | Priority Gate: PASSED{}{}\n\n## Architecture Guidance\nPattern: {}\n\n{}{}\n\n{}",
+        "# Task Pipeline Activated\n\nTask: {} | Active Phase: {} | Project: {} ({} files{}) | Priority Gate: PASSED{}{}\n\n## Architecture Guidance\nPattern: {}\n\n{}{}{}",
         effective_task,
         display_phase,
         proj_path.display(),
@@ -273,7 +302,7 @@ pub(crate) fn handle(
         detected_arch,
         core_rules_checklist,
         skills_section,
-        next_step_prompt
+        trailing_next
     ))
 }
 
@@ -359,23 +388,15 @@ mod tests {
         assert!(!s_rst.plan_approved && !s_rst.edit_authorized && !s_rst.is_fast_path && !s_rst.verification_passed);
         assert!(s_rst.deferred_authorized_paths.is_empty() && s_rst.pending_skill_proposals.is_empty());
 
-        // 3. Approval message forces Build, preserves active task, clears proposals, and checkpoints
+        // 3. Approval-like task text does not auto-approve plan; explicit workflow_gate(approve_plan) is required
         let mut s_app = ServerState::new();
         s_app.update_project_path(&repo_b);
         s_app.workflow_stage = "Plan".to_string();
         s_app.user_intent_summary = Some("Build payment webhook".to_string());
         s_app.active_task = Some("Build payment webhook".to_string());
-        s_app.pending_skill_proposals = vec![("stripe".to_string(), "stripe/SKILL.md".to_string(), 0.9)];
         let out = handle(serde_json::json!({ "task": "Proceed", "project_path": repo_b.to_str().unwrap(), "phase": "plan" }), &mut s_app).unwrap();
-        assert_eq!(s_app.workflow_stage, "Build");
-        assert!(s_app.plan_approved && !s_app.edit_authorized && s_app.pending_skill_proposals.is_empty());
-        assert_eq!(s_app.active_task.as_deref(), Some("Build payment webhook"));
-        assert_eq!(s_app.user_intent_summary.as_deref(), Some("Build payment webhook"));
-        assert!(out.contains("Active Phase: build") && out.contains("Code Construction Mandates") && out.contains("authorize_edit") && !out.contains("Call `guidance(operation=\"search\""));
-        let loaded = ServerState::load_from_dir(&repo_b).unwrap();
-        assert_eq!(loaded.workflow_stage, "Build");
-        assert!(loaded.active_architecture_pattern.is_some());
-        assert_eq!(loaded.active_task.as_deref(), Some("Build payment webhook"));
+        assert_eq!(s_app.workflow_stage, "Plan");
+        assert!(!s_app.plan_approved && !out.contains("Active Phase: build"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

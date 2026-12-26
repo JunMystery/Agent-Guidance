@@ -61,7 +61,14 @@ pub(crate) fn handle(
         .and_then(|r| r.as_str())
         .unwrap_or("");
 
-    let sync_notice = if op != "reindex" && op != "tree" {
+    let allow_cross = arguments
+        .get("allow_cross_workspace")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let outside_workspace = !allow_cross
+        && !state.workspace_roots.is_empty()
+        && !state.is_path_inside_workspace(&proj_path);
+    let sync_notice = if op != "reindex" && op != "tree" && !outside_workspace {
         // Check queued dirty files, active authorized/modified files, and explicit targets in one batch
         // so draining dirty_files before an edit does not miss subsequent writes inside debounce windows.
         let mut candidates = state.drain_dirty_files();
@@ -83,10 +90,21 @@ pub(crate) fn handle(
             && let Ok(reports) =
                 crate::context::indexer::invalidator::sync_dirty_files(&proj_path, &candidates)
         {
+            let mut any_dirty_code = false;
             for rep in reports {
                 if rep.is_dirty {
                     state.ast_cache.invalidate_file(&rep.rel_path);
+                    if state.has_authorized_file(&rep.rel_path) {
+                        state.record_modified_file(&rep.rel_path);
+                    }
+                    if !super::gate_edit::is_exempt_from_loc_limit(&rep.rel_path) {
+                        any_dirty_code = true;
+                    }
                 }
+            }
+            if any_dirty_code {
+                state.verification_passed = false;
+                let _ = state.auto_checkpoint(&proj_path);
             }
         }
 
@@ -175,7 +193,7 @@ pub(crate) fn handle(
         "reusable" | "shared" | "reusable_candidates" | "detect_duplicates" => {
             handle_reusable(&proj_path)
         }
-        "symbols" | "structure" => handle_symbols(&proj_path, rel_path),
+        "symbols" | "structure" => handle_symbols(&proj_path, rel_path, state),
         "references" => handle_references(&arguments, &proj_path, query, rel_path),
         "callers" | "incoming_calls" => {
             let rel_opt = (!rel_path.is_empty()).then_some(rel_path);

@@ -273,5 +273,25 @@ fn test_linked_cross_project_read_authorize_in_plan_stage_preserves_target_path(
     assert!(state.edit_authorized);
     assert!(state.deferred_authorized_paths.is_empty());
 
+    // cluster_read in Plan stage queues linked path against primary proj_path and reminds about allow_cross_workspace
+    let mut s_cluster = ServerState::new();
+    s_cluster.workspace_roots = vec![primary.to_string_lossy().to_string()];
+    s_cluster.plan_approved = false;
+    s_cluster.workflow_stage = "Plan".to_string();
+    let cluster_res = call_context(
+        json!({
+            "operation": "cluster_read",
+            "project_path": primary.to_string_lossy(),
+            "relative_paths": ["linked:linked_pkg/src/shared.rs"],
+            "authorize": true,
+            "allow_cross_workspace": true,
+            "justification": "Cluster deferred linked auth check"
+        }),
+        &mut s_cluster,
+    );
+    assert!(cluster_res.contains("Deferred Pre-Authorization Queued") && cluster_res.contains("allow_cross_workspace=true"), "got={cluster_res}");
+    assert_eq!(s_cluster.deferred_authorized_paths.len(), 1);
+    assert!(s_cluster.deferred_authorized_paths[0].ends_with("linked_pkg/src/shared.rs"));
+
     let _ = fs::remove_dir_all(&base);
 }

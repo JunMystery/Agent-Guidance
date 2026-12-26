@@ -206,9 +206,9 @@ Calculate blast radius and generate Mermaid DAG:
 }
 ```
 
-### Approve Plan (Requires User Consent & Auto-Authorizes Plan Artifact)
+### Approve Plan (Single Approval Path & Auto-Authorization)
 
-When user approves the plan, calling `approve_plan` validates critique and cross-feature impact sections (`PLAN_CRITIQUE_REQUIRED`), extracts target files and `- [ ]` checklist items from `implementation_plan.md` (or custom `artifact_path`), locks a SHA-256 digest of the ordered checklist items, tracks dependents/co-change files in `impacted_related_files`, combines targets with any `relative_paths` or queued `deferred_authorized_paths`, and batch pre-authorizes them in a single turn. Transitioning to `Proposal`/`Review` checks the disk checklist hash (`PLAN_TAMPERED` if items are deleted, reworded, reordered, or the file is removed; prose edits outside the checklist stay allowed) and enforces `PLAN_INCOMPLETE` until checklist items are checked `[x]` directly on disk (with `completed_items` honored only when no disk plan artifact is tracked):
+`workflow_gate(action="approve_plan", user_confirmed=true)` is the sole plan-approval entry point (`set_stage`, `advance`, and `task_pipeline` do not approve plans inline). Calling `approve_plan` validates critique and cross-feature impact sections (`PLAN_CRITIQUE_REQUIRED`), extracts target files and `- [ ]` checklist items from `implementation_plan.md` (or custom `artifact_path`), locks a SHA-256 digest of the ordered checklist items, tracks dependents/co-change files in `impacted_related_files`, combines targets with any `relative_paths` or queued `deferred_authorized_paths`, and batch pre-authorizes them in a single turn. Transitioning to `Proposal`/`Review` checks the disk checklist hash (`PLAN_TAMPERED` if items are deleted, reworded, reordered, or the file is removed; prose edits outside the checklist stay allowed) and enforces `PLAN_INCOMPLETE` until checklist items are checked `[x]` directly on disk (with `completed_items` honored only when no disk plan artifact is tracked):
 
 ```json
 {
@@ -260,7 +260,8 @@ Register verification expectations with `guidance(operation="verify")` and recor
   - `VERIFY_COMMAND_PROD_TARGET`: blocks production or destructive targets in verification commands (`NODE_ENV=production`, `APP_ENV=production`, `DROP DATABASE`, `TRUNCATE TABLE`, `rm -rf /`, etc.).
   - `TEST_MOCK_NAMESPACE_MISMATCH`: catches Python `patch("...")` and JS `jest.mock`/`vi.mock` path mismatches that silently execute live code instead of the mock.
 - **Safety advisories** (opt out intentionally via `test-safety-allow: <tag>`): flags `TEST_UNVERIFIED_SIDE_EFFECT_MOCK` (mocks without call assertions), `TEST_UNSANDBOXED_REAL_STATE` (direct references to `APPDATA`, `HOME`, `~/.config`, `DATABASE_URL`, etc. without a temp/in-memory sandbox), `TEST_UNSANDBOXED_APP_INIT`, and persistence write-boundary risks.
-- **Empirical proof enforcement**: `pass_verification` rejects non-zero `exit_code`, missing `expected_output_keyword`, and `0 passed` / failure output patterns so agents cannot report unverified passes.
+- **Empirical proof enforcement**: `pass_verification` rejects non-zero `exit_code`, missing `expected_output_keyword`, zero-test runs (`0 passed`, `no tests ran`, `collected 0 items`, `ran 0 tests`, `0 specs`), Python tracebacks, non-zero `errors:`, and line-anchored `TypeError:` / `SyntaxError:` / `panicked at` output so agents cannot report unverified passes. `fix_attempts` is counted solely by `set_stage("Fix")`, while `pass_verification` trips `CIRCUIT_BREAKER_TRIPPED` independently at `repeat_count >= max_fix_attempts` or `total_failures >= 2 * max_fix_attempts`.
+- **Pre-approval validation**: call `workflow_gate(action="validate_plan", project_path="...")` before presenting `implementation_plan.md` to catch missing artifacts, critique/impact sections, checklist items, or out-of-workspace paths early.
 - **Standalone CI guard**: run `agent-guidance --check` (blockers only) or `agent-guidance --check --strict` (blockers + advisories) in local scripts or CI pipelines.
 
 ### Pre-Edit Snapshot Diff & 1-Command Rollback
@@ -268,7 +269,7 @@ Register verification expectations with `guidance(operation="verify")` and recor
 Every edit authorization stores pre-edit file snapshots under `.agent-context/snapshots/{session_id}/`:
 
 - **Inspect changes**: `session_continuity(operation="diff", project_path="...")` reports modified files and line deltas against session snapshots.
-- **Restore cleanly**: `workflow_gate(action="rollback", project_path="...")` restores the pre-edit session snapshot in one command before touching Git, and immediately re-syncs restored files into `.agent-context/code_graph.db` while invalidating cached AST and project snapshots.
+- **Restore cleanly**: `workflow_gate(action="rollback", project_path="...")` restores the pre-edit session snapshot in one command before touching Git, releases session leases, resets `edit_authorized`/`fix_attempts`/failure counters (`fast_path_files` is preserved while in Fast-Path to keep the 1-code-file quota intact), and immediately re-syncs restored files into `.agent-context/code_graph.db` while invalidating cached AST and project snapshots.
 
 ---
 
@@ -346,7 +347,7 @@ Outputs a structured provenance report:
 ## Token Guidance & Best Practices
 
 - **Project-Adaptive Cohesion & Function Complexity**: File-size thresholds adapt to the repository (`code_graph.db` + `.agent-guidance.toml`) with no hard 300/150 LOC file cap. Keep cohesive files intact, keep functions focused (`<= 60 LOC`, cyclomatic `<= 10`, cognitive `<= 15`, nesting `<= 4`), organize by domain/feature, and run language static linters (`cargo clippy`, `eslint`, `ruff`, `golangci-lint`); tests, docs, data, configs, assets, and `.mdc` files are exempt.
-- **Reusability-First & DRY**: Prefer reusable UI components, design tokens/assets, parameterized functions/helpers, and data-driven configs/constants over hardcoded code across all GUIs and languages (search existing shared code first; avoid premature over-abstraction).
+- **Reusability-First & DRY**: Prefer reusable UI components, design tokens/assets, parameterized functions/helpers, and data-driven configs/constants over hardcoded code across all GUIs and languages (search existing shared code first; avoid premature over-abstraction). New files matching existing abstractions or shared modules emit a non-blocking `REUSE_ABSTRACTION_REMINDER` by default (opt into read-before-create blocking via `[workflow] require_reuse_justification = true` in `.agent-guidance.toml`).
 - **Code-Read Token Savings Scope**: Measured token savings (`99.7% - 99.8%` in [Production Case Studies](case-studies.md)) come from ML + FTS5 discovery followed by AST-sliced reads (`target_symbol`, Structural Skeletons, Zoom Reads, `400L`/`800L` caps, `1,600L` cluster budget). `compress_markdown` is intentionally skipped on source code reads (`skip_compression`) so returned code is never modified; user prompts, reasoning tokens, and generated code output are unchanged.
 - **Rule Precedence Hierarchy**: User's main rules (`AGENTS.md`, `RULES.md`, system prompt) always take precedence over injected MCP tool micro-rules.
 - **Targeted Reads**: Prefer `target_symbol` or `start_line`/`end_line` ranges over whole-file dumps.

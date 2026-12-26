@@ -12,7 +12,7 @@ fn node_text<'a>(node: &Node, source: &'a [u8]) -> &'a str {
         .unwrap_or("")
 }
 
-fn contains_function_declarator(node: Node<'_>) -> bool {
+pub(super) fn contains_function_declarator(node: Node<'_>) -> bool {
     if node.kind() == "function_declarator" {
         return true;
     }

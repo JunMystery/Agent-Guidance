@@ -58,6 +58,17 @@
         let readme_cand = vec![(0.95, mk_skill("token-card", "token-card/SKILL.md", "---\nname: token-card\ndescription: Render a token-usage stat card from local session logs and reference it in a README.\n---\nWrite a usage figure into README."))];
         assert!(selector.keyword_fallback("Fix typo in README", readme_cand, 5).is_empty());
 
+        // Strict Cross-Encoder blend rejects low CE probability even with max cosine similarity
+        assert!(blend_ce_and_cosine(0.24, 1.0).is_none());
+        assert!(blend_ce_and_cosine(0.01, 0.99).is_none());
+        assert!(blend_ce_and_cosine(f32::NAN, 0.99).is_none());
+        assert!((blend_ce_and_cosine(0.50, 0.80).unwrap() - 0.59).abs() < 1e-5);
+        assert!((blend_ce_and_cosine(0.80, 0.90).unwrap() - 0.83).abs() < 1e-5);
+
+        // Word-prefix boundary in keyword_fallback rejects mid-word substring matches (e.g. "token" inside "subtokenizer")
+        let substr_cand = vec![(0.80, mk_skill("subtokenizer-ops", "subtokenizer-ops/SKILL.md", "---\nname: subtokenizer-ops\nactions: [subtokenizer]\nintent: subtokenizer pipeline\n---\nSubtokenizer ops."))];
+        assert!(selector.keyword_fallback("validate token", substr_cand, 5).is_empty());
+
         // Short 2-char tech token 'ui' preserved
         let ui_cands = vec![(0.85, mk_skill("frontend-ui-design", "frontend-ui-design/SKILL.md", "---\nname: frontend-ui-design\ndescription: UI layout and component patterns\nactions: [design ui]\nintent: Build ui interfaces\n---\nUI patterns."))];
         let ui_res = selector.keyword_fallback("fix ui", ui_cands.clone(), 5);

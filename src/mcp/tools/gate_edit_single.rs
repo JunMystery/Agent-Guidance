@@ -83,6 +83,46 @@ pub(crate) fn evaluate_single_file_auth(
     )
 }
 
+fn evaluate_new_file_reuse_gate(
+    proj_path: &Path,
+    norm_rel_path: &str,
+    state: &ServerState,
+    db: Option<&CodeGraphDb>,
+) -> Result<Option<String>, String> {
+    if crate::context::ast::metrics::is_test_file_path(norm_rel_path) {
+        return Ok(None);
+    }
+    let Some(db_ref) = db else {
+        return Ok(None);
+    };
+    let candidates = crate::context::graph_rag::reuse_guard::find_reuse_candidates_for_new_file(
+        db_ref,
+        norm_rel_path,
+    );
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let any_inspected = crate::context::graph_rag::reuse_guard::has_inspected_any_candidate(
+        &candidates,
+        &state.inspected_files,
+    );
+    let require_reuse = crate::context::quality::config::load_project_config(proj_path)
+        .effective_require_reuse_justification();
+    if require_reuse && !any_inspected {
+        return Err(crate::context::graph_rag::reuse_guard::format_uninspected_block(
+            norm_rel_path,
+            &candidates,
+        ));
+    }
+    Ok(Some(
+        crate::context::graph_rag::reuse_guard::format_reuse_reminder(
+            norm_rel_path,
+            &candidates,
+            any_inspected,
+        ),
+    ))
+}
+
 pub(crate) fn evaluate_single_file_auth_with_db(
     proj_path: &Path,
     rel_path: &str,
@@ -143,8 +183,30 @@ pub(crate) fn evaluate_single_file_auth_with_db(
 
     let is_exempt = is_exempt_from_loc_limit(&norm_rel_path);
     if outcome.is_new && !is_exempt {
-        outcome.quality_advisory =
-            validate_new_file_modularity_in_project(proj_path, &norm_rel_path, justification, db);
+        let mod_adv = validate_new_file_modularity_in_project(
+            proj_path,
+            &norm_rel_path,
+            justification,
+            db,
+        );
+        let reuse_adv = match evaluate_new_file_reuse_gate(
+            proj_path,
+            &norm_rel_path,
+            state,
+            db,
+        ) {
+            Ok(adv) => adv,
+            Err(block_msg) => {
+                outcome.error_msg = Some(block_msg);
+                return outcome;
+            }
+        };
+        outcome.quality_advisory = match (mod_adv, reuse_adv) {
+            (Some(a), Some(b)) => Some(format!("{}\n{}", a, b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
     } else if !outcome.is_new
         && !is_exempt
         && let Some(content) = cached_content.as_deref()
@@ -165,6 +227,16 @@ pub(crate) fn evaluate_single_file_auth_with_db(
             (None, Some(b)) => Some(b),
             (None, None) => None,
         };
+    }
+
+    if state.is_fast_path && impact.risk_level == RiskLevel::High {
+        state.revoke_fast_path();
+        let _ = state.auto_checkpoint(proj_path);
+        outcome.error_msg = Some(format!(
+            "FAST_PATH_HIGH_RISK_BLOCKED: `{}` is a High Risk hub ({} dependents) and cannot use Minor Task Fast-Path. Write an `implementation_plan.md` with critique and impact analysis and obtain user approval.",
+            norm_rel_path, impact.dependent_count
+        ));
+        return outcome;
     }
 
     if impact.risk_level == RiskLevel::High

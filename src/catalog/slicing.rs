@@ -92,14 +92,16 @@ pub fn split_markdown_into_sections(md: &str) -> Vec<MarkdownSection> {
     sections
 }
 
+const SLICE_TOKEN_BUDGET: usize = 2400;
+
 /// Slices a raw Markdown skill document by task context using fast token-overlap and title relevance scoring.
-/// Returns the top-k most relevant sections compressed to minimize token consumption (< 1ms).
+/// Returns the top-k most relevant sections compressed to preserve instructions without destructive truncation (< 1ms).
 pub fn slice_skill_markdown(raw_md: &str, task: &str, top_k: usize) -> String {
     let clean_md = strip_yaml_frontmatter(raw_md);
 
-    // If skill is compact (<= 250 LOC AND <= 2400 tokens), preserve full instructions without destructive slicing.
+    // If skill is compact (<= 250 LOC AND <= SLICE_TOKEN_BUDGET tokens), preserve full instructions without slicing.
     if (clean_md.lines().count() <= 250
-        && crate::optimizer::compressor::estimate_tokens(clean_md, false) <= 2400)
+        && crate::optimizer::compressor::estimate_tokens(clean_md, false) <= SLICE_TOKEN_BUDGET)
         || task.trim().is_empty()
     {
         return compress_markdown(clean_md);
@@ -131,7 +133,7 @@ pub fn slice_skill_markdown(raw_md: &str, task: &str, top_k: usize) -> String {
         for s in secs {
             let comp = compress_markdown(&s.content);
             let toks = crate::optimizer::compressor::estimate_tokens(&comp, false);
-            if !acc.is_empty() && token_acc + toks > 800 {
+            if !acc.is_empty() && token_acc + toks > SLICE_TOKEN_BUDGET {
                 break;
             }
             token_acc += toks;
@@ -258,9 +260,9 @@ mod tests {
             prose.push_str(&format!("\n## Unrelated Section {}\n{}\n", i, filler));
         }
         prose.push_str("\n## Target Auth Flow\nUse JWT verification here.\n");
-        assert!(prose.lines().count() <= 250 && crate::optimizer::compressor::estimate_tokens(&prose, false) > 2400);
+        assert!(prose.lines().count() <= 250 && crate::optimizer::compressor::estimate_tokens(&prose, false) > SLICE_TOKEN_BUDGET);
         let sliced = slice_skill_markdown(&prose, "jwt auth flow", 5);
         assert!(sliced.contains("Target Auth Flow"));
-        assert!(crate::optimizer::compressor::estimate_tokens(&sliced, false) <= 850);
+        assert!(crate::optimizer::compressor::estimate_tokens(&sliced, false) <= SLICE_TOKEN_BUDGET + 50);
     }
 }

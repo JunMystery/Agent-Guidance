@@ -49,6 +49,16 @@ pub fn clear_file_edges(conn: &Connection, rel_path: &str) {
             }
         }
     }
+    match conn.prepare_cached("DELETE FROM symbol_edges WHERE origin_file = ?1") {
+        Ok(mut stmt) => {
+            if let Err(e) = stmt.execute(rusqlite::params![rel_path]) {
+                tracing::warn!(file = %rel_path, target = "symbol_edges.origin_file", error = %e, "failed to clear file edges");
+            }
+        }
+        Err(e) => {
+            tracing::warn!(file = %rel_path, target = "symbol_edges.origin_file", error = %e, "failed to prepare clear_file_edges");
+        }
+    }
 }
 
 pub fn persist_file_symbols(
@@ -71,6 +81,9 @@ pub fn persist_file_symbols(
             s.namespace.as_deref(),
             s.receiver.as_deref(),
         )?;
+        if s.is_abstract {
+            db.set_symbol_abstract(&s.id, true)?;
+        }
         report.symbols_extracted += 1;
     }
     Ok(())

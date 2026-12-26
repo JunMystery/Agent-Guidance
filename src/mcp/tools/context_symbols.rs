@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::context::ast::{AstEngine, AstLanguage};
 use crate::context::db::CodeGraphDb;
 use crate::context::scanner::scan_project;
-use super::helpers::validate_path;
+use super::helpers::{validate_path, validate_path_scoped_normalized};
 
 fn extract_symbols_via_db(proj_path: &Path, rel_path: &str) -> Vec<(usize, String)> {
     let db_path = proj_path.join(".agent-context").join("code_graph.db");
@@ -68,15 +68,20 @@ fn is_modifier_symbol_line(trimmed: &str) -> bool {
     prefixes.iter().any(|p| trimmed.starts_with(p))
 }
 
-pub(crate) fn handle_symbols(proj_path: &Path, rel_path: &str) -> String {
+pub(crate) fn handle_symbols(
+    proj_path: &Path,
+    rel_path: &str,
+    state: &mut crate::mcp::state::ServerState,
+) -> String {
     if rel_path.is_empty() {
         return "Error: relative_path is required for symbols/structure operation. Example: project_context(operation=\"symbols\", project_path=\"...\", relative_path=\"src/main.rs\")".to_string();
     }
 
-    match validate_path(proj_path, rel_path) {
-        Ok(full_path) => {
+    match validate_path_scoped_normalized(proj_path, rel_path, false) {
+        Ok((full_path, norm_rel)) => {
             if let Ok(content) = std::fs::read_to_string(&full_path) {
-                let lang = AstLanguage::from_path(rel_path);
+                state.record_inspected_file(&norm_rel);
+                let lang = AstLanguage::from_path(&norm_rel);
                 let mut by_line: BTreeMap<usize, String> = BTreeMap::new();
 
                 if lang.is_supported() {
@@ -109,7 +114,7 @@ pub(crate) fn handle_symbols(proj_path: &Path, rel_path: &str) -> String {
                 }
 
                 if by_line.is_empty() {
-                    for (line, label) in extract_symbols_via_db(proj_path, rel_path) {
+                    for (line, label) in extract_symbols_via_db(proj_path, &norm_rel) {
                         by_line.entry(line).or_insert(label);
                     }
                 }
@@ -130,7 +135,7 @@ pub(crate) fn handle_symbols(proj_path: &Path, rel_path: &str) -> String {
 
                 format!(
                     "# Code Symbol Signatures: {}\n\n{}",
-                    rel_path,
+                    norm_rel,
                     if symbols.is_empty() {
                         "No top-level symbol signatures found.".to_string()
                     } else {
@@ -138,7 +143,7 @@ pub(crate) fn handle_symbols(proj_path: &Path, rel_path: &str) -> String {
                     }
                 )
             } else {
-                format!("Failed to read file '{}'", rel_path)
+                format!("Failed to read file '{}'", norm_rel)
             }
         }
         Err(err_msg) => format!("Security Error: {}", err_msg),

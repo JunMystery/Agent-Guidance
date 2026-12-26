@@ -121,6 +121,8 @@ pub struct ServerState {
     #[serde(default)]
     pub impacted_related_files: Vec<String>,
     #[serde(default)]
+    pub inspected_files: Vec<String>,
+    #[serde(default)]
     pub failure_signature_counts: std::collections::HashMap<String, u32>,
     #[serde(default)]
     pub last_failure_signature: Option<String>,
@@ -195,6 +197,7 @@ impl Default for ServerState {
             plan_artifact_path: None,
             plan_checklist: Vec::new(),
             impacted_related_files: Vec::new(),
+            inspected_files: Vec::new(),
             failure_signature_counts: std::collections::HashMap::new(),
             last_failure_signature: None,
             last_failure_summary: None,
@@ -324,7 +327,6 @@ impl ServerState {
     }
 
     /// Records a relative file path modified during this active session.
-    #[cfg(test)]
     pub fn record_modified_file(&mut self, rel_path: &str) {
         let clean = rel_path
             .trim()
@@ -383,6 +385,58 @@ impl ServerState {
             }
             self.impacted_related_files.push(clean);
         }
+    }
+
+    fn normalize_inspected_rel(rel_path: &str) -> String {
+        let s = rel_path.trim().replace('\\', "/");
+        let mut view = s.as_str();
+        while let Some(rest) = view.strip_prefix("./") {
+            view = rest;
+        }
+        let view = view.trim_start_matches('/');
+        if view.len() == s.len() {
+            s
+        } else {
+            view.to_string()
+        }
+    }
+
+    pub(crate) fn contains_normalized_path(list: &[String], rel_path: &str) -> bool {
+        let clean = Self::normalize_inspected_rel(rel_path);
+        if clean.is_empty() {
+            return false;
+        }
+        if cfg!(windows) {
+            list.iter().any(|f| Self::normalize_inspected_rel(f).eq_ignore_ascii_case(&clean))
+        } else {
+            list.iter().any(|f| Self::normalize_inspected_rel(f) == clean)
+        }
+    }
+
+    pub fn has_authorized_file(&self, rel_path: &str) -> bool {
+        Self::contains_normalized_path(&self.authorized_files, rel_path)
+    }
+
+    pub fn has_modified_file(&self, rel_path: &str) -> bool {
+        Self::contains_normalized_path(&self.modified_files, rel_path)
+    }
+
+    pub fn record_inspected_file(&mut self, rel_path: &str) {
+        let clean = Self::normalize_inspected_rel(rel_path);
+        if clean.is_empty() {
+            return;
+        }
+        if !Self::contains_normalized_path(&self.inspected_files, &clean) {
+            if self.inspected_files.len() >= 512 {
+                self.inspected_files.remove(0);
+            }
+            self.inspected_files.push(clean);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn has_inspected_file(&self, rel_path: &str) -> bool {
+        Self::contains_normalized_path(&self.inspected_files, rel_path)
     }
 
     pub fn pending_checklist_items(&self) -> Vec<&str> {

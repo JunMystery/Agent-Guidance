@@ -236,9 +236,11 @@ impl ServerState {
             return;
         }
         if let Some(ref prev) = self.project_path {
-            let can_prev = Path::new(prev).canonicalize().unwrap_or_else(|_| Path::new(prev).to_path_buf());
-            let can_new = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-            if can_prev != can_new {
+            let can_prev = super::workspace::canonicalize_or_normalize(Path::new(prev));
+            let can_new = super::workspace::canonicalize_or_normalize(path);
+            let same = super::workspace::path_starts_with_platform(&can_prev, &can_new)
+                && super::workspace::path_starts_with_platform(&can_new, &can_prev);
+            if !same {
                 self.reset_for_context_switch();
             }
         }

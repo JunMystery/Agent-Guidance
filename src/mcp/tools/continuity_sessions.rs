@@ -108,7 +108,7 @@ pub(crate) fn handle_save(state: &ServerState, proj_path: &Path) -> String {
     }
 }
 
-fn apply_zero_trust_reset(state: &mut ServerState, reset_session_scope: bool) {
+pub(crate) fn apply_zero_trust_reset(state: &mut ServerState, reset_session_scope: bool) {
     state.priority_gate_passed = false;
     state.plan_approved = false;
     state.edit_authorized = false;
@@ -119,16 +119,42 @@ fn apply_zero_trust_reset(state: &mut ServerState, reset_session_scope: bool) {
     state.clear_failure_tracking();
     state.clear_fast_path();
     state.clear_deferred_authorized_paths();
+    state.inspected_files.clear();
     state.pending_skill_proposals.clear();
     if reset_session_scope {
         state.active_architecture_pattern = None;
     }
 }
 
+pub(crate) fn sanitize_loaded_session_workspace(loaded: &mut ServerState, active_roots: &[String]) {
+    if !active_roots.is_empty() {
+        loaded.workspace_roots = active_roots.to_vec();
+        if let Some(ref proj) = loaded.project_path
+            && !loaded.is_path_inside_workspace(Path::new(proj))
+        {
+            loaded.project_path = active_roots.first().cloned();
+        }
+        if let Some(ref plan_path) = loaded.plan_artifact_path {
+            let roots: Vec<&Path> = active_roots.iter().map(Path::new).collect();
+            if !super::gate_plan_parser::is_allowed_plan_artifact_path(&roots, Path::new(plan_path)) {
+                loaded.plan_artifact_path = None;
+                loaded.plan_checklist.clear();
+                loaded.plan_checklist_hash = None;
+            }
+        }
+    } else if let Some(ref plan_path) = loaded.plan_artifact_path
+        && (plan_path.contains('\0')
+            || plan_path.replace('\\', "/").split('/').any(|seg| seg == ".."))
+    {
+        loaded.plan_artifact_path = None;
+        loaded.plan_checklist.clear();
+        loaded.plan_checklist_hash = None;
+    }
+}
+
 pub(crate) fn handle_load(state: &mut ServerState, proj_path: &Path) -> String {
     let result = if !state.session_id.is_empty() {
         ServerState::load_session_by_id(proj_path, &state.session_id)
-            .or_else(|_| ServerState::load_from_dir(proj_path))
     } else {
         ServerState::load_from_dir(proj_path)
     };
@@ -139,9 +165,7 @@ pub(crate) fn handle_load(state: &mut ServerState, proj_path: &Path) -> String {
             let prev_roots = state.workspace_roots.clone();
             let prev_progress_token = state.progress_token.clone();
             let prev_progress_tx = state.progress_tx.clone();
-            if loaded.workspace_roots.is_empty() {
-                loaded.workspace_roots = prev_roots;
-            }
+            sanitize_loaded_session_workspace(&mut loaded, &prev_roots);
             loaded.cancellation = prev_cancel;
             loaded.progress_token = prev_progress_token;
             loaded.progress_tx = prev_progress_tx;
@@ -236,6 +260,11 @@ pub(crate) fn handle_clear(
         }
     }
 
+    if clear_all {
+        crate::mcp::state::locks::release_project_leases(proj_path);
+    } else {
+        crate::mcp::state::locks::release_session_leases(&state.session_id);
+    }
     let prev_cancel = state.cancellation.clone();
     let prev_roots = state.workspace_roots.clone();
     let prev_client = state.agent_client_name.clone();
@@ -305,9 +334,7 @@ pub(crate) fn handle_switch(
                 let prev_roots = state.workspace_roots.clone();
                 let prev_progress_token = state.progress_token.clone();
                 let prev_progress_tx = state.progress_tx.clone();
-                if loaded.workspace_roots.is_empty() {
-                    loaded.workspace_roots = prev_roots;
-                }
+                sanitize_loaded_session_workspace(&mut loaded, &prev_roots);
                 loaded.cancellation = prev_cancel;
                 loaded.progress_token = prev_progress_token;
                 loaded.progress_tx = prev_progress_tx;
@@ -351,10 +378,17 @@ mod tests {
         state.workspace_roots = vec![temp_dir.to_string_lossy().to_string()];
         state.set_cancellation(flag.clone());
         state.tool_calls = 42;
+        state.record_inspected_file("src/payments/base_gateway.py");
         state.save_to_dir(&temp_dir).unwrap();
 
         let legacy_file = temp_dir.join(".agent-context").join("session.json");
         assert!(legacy_file.exists());
+
+        // Switching/loading a saved session must clear inspected_files (Zero-Trust reset)
+        let mut switcher = ServerState::new();
+        let saved_id = state.session_id.clone();
+        handle_switch(&serde_json::json!({ "session_id": saved_id }), &mut switcher, &temp_dir);
+        assert!(switcher.inspected_files.is_empty(), "inspected_files must be cleared on switch");
 
         handle_clear(&serde_json::json!({}), &mut state, &temp_dir);
         assert!(!legacy_file.exists(), "Legacy session.json must be deleted on clear");

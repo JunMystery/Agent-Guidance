@@ -100,9 +100,10 @@ pub fn handle_search(state: &WorkerState, req: SearchRequest) -> Result<SearchRe
     let max_k = req.max_results.unwrap_or(5);
     let threshold = req.threshold.unwrap_or(0.20);
     let candidate_k = std::cmp::max(max_k * 3, 10);
-    let hits = state.search_hybrid_top_k(&req.query, &query_vec, candidate_k, threshold);
+    let hits = state.search_hybrid_top_k_with_raw(&req.query, &query_vec, candidate_k, threshold);
 
     struct OwnedCandidate {
+        raw_score: f32,
         score: f32,
         name: String,
         excerpt: String,
@@ -112,9 +113,10 @@ pub fn handle_search(state: &WorkerState, req: SearchRequest) -> Result<SearchRe
     let mut candidate_items = {
         let guard = state.catalog.read().map_err(|_| anyhow::anyhow!("Catalog poisoned"))?;
         let mut items = Vec::with_capacity(hits.len());
-        for (idx, score) in hits {
+        for (idx, raw_score, score) in hits {
             if let Some(skill) = guard.skills.get(idx) {
                 items.push(OwnedCandidate {
+                    raw_score,
                     score,
                     name: skill.name.clone(),
                     excerpt: build_worker_search_passage(skill),
@@ -125,24 +127,33 @@ pub fn handle_search(state: &WorkerState, req: SearchRequest) -> Result<SearchRe
         items
     };
 
-    // Stage 2: Batched Cross-Encoder Reranking (normalized via sigmoid to match cosine range)
+    // Stage 2: Batched Cross-Encoder Reranking (shared strict blend with local LLMSelector)
     if !candidate_items.is_empty()
         && let Ok(ce) = crate::ml::cross_encoder::cached_cross_encoder()
         && (ce.is_multilingual() || !crate::ml::llm_selector::query_contains_non_ascii_alpha(&req.query))
     {
         let excerpts: Vec<&str> = candidate_items.iter().map(|c| c.excerpt.as_str()).collect();
+        let query_lower = req.query.to_lowercase();
         if let Ok(logits) = ce.score_batch(&req.query, &excerpts) {
-            for (item, ce_logit) in candidate_items.iter_mut().zip(logits) {
+            let mut reranked = Vec::with_capacity(candidate_items.len());
+            for (mut item, ce_logit) in candidate_items.into_iter().zip(logits) {
                 let ce_prob = sigmoid(ce_logit);
-                let base = item.score.clamp(0.0, 1.0);
-                let blended = base * 0.4 + ce_prob * 0.6;
-                item.score = if ce_prob >= 0.20 && base >= 0.76 {
-                    blended.max((ce_prob * 0.55 + base * 0.72).min(0.95))
-                } else {
-                    blended
-                };
+                let name_lower = item.name.to_lowercase();
+                let is_exact_mention =
+                    crate::catalog::language_detector::contains_word(&query_lower, &name_lower)
+                        && !crate::ml::is_generic_skill_stopword(&name_lower);
+                if is_exact_mention {
+                    item.score = (ce_prob + 0.5).clamp(0.65, 1.0);
+                    reranked.push(item);
+                } else if let Some(blended) =
+                    crate::ml::llm_selector::blend_ce_and_cosine(ce_prob, item.raw_score)
+                {
+                    item.score = blended;
+                    reranked.push(item);
+                }
             }
-            candidate_items.sort_by(|a, b| b.score.total_cmp(&a.score));
+            reranked.sort_by(|a, b| b.score.total_cmp(&a.score));
+            candidate_items = reranked;
         }
     }
 
@@ -172,7 +183,7 @@ pub fn handle_slice(state: &WorkerState, req: SliceRequest) -> Result<SliceRespo
     };
 
     let original_token_count = estimate_tokens(&skill_content, false);
-    let top_k = req.max_sections.unwrap_or(3);
+    let top_k = req.max_sections.unwrap_or(5);
 
     let sliced = if !req.task.trim().is_empty() {
         match slice_sections_neural(&skill_content, &req.task, top_k) {
@@ -212,13 +223,13 @@ fn slice_sections_neural(content: &str, task: &str, top_k: usize) -> Result<Stri
         }
     }
 
-    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut acc = Vec::new();
     let mut token_acc = 0;
     for (_score, s) in scored.into_iter().take(top_k) {
         let comp = crate::optimizer::compressor::compress_markdown(&s.content);
         let toks = crate::optimizer::compressor::estimate_tokens(&comp, false);
-        if !acc.is_empty() && token_acc + toks > 800 {
+        if !acc.is_empty() && token_acc + toks > 2400 {
             break;
         }
         token_acc += toks;
@@ -229,19 +240,25 @@ fn slice_sections_neural(content: &str, task: &str, top_k: usize) -> Result<Stri
     Ok(sliced)
 }
 
-fn reload_catalog_from_disk(state: &WorkerState) {
-    if let Ok(new_state) = WorkerState::load_from_disk()
-        && let Ok(g) = new_state.catalog.read()
-    {
-        state.hot_swap(g.skills.clone(), g.vectors.clone(), g.catalog_hash.clone());
-    }
+fn reload_catalog_from_disk(state: &WorkerState) -> Result<()> {
+    let new_state = WorkerState::load_from_disk()
+        .context("Failed to reload catalog binaries after mutation")?;
+    let g = new_state
+        .catalog
+        .read()
+        .map_err(|_| anyhow::anyhow!("Reloaded catalog lock poisoned"))?;
+    state.hot_swap(g.skills.clone(), g.vectors.clone(), g.catalog_hash.clone());
+    Ok(())
 }
 
 pub fn handle_delete(state: &WorkerState, req: DeleteRequest) -> Result<CompactionResult> {
     let _mutation_guard = CATALOG_MUTATION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let purge = req.purge_staging.unwrap_or(true);
     let res = delete_skills_and_compact(&req.names, purge)?;
-    reload_catalog_from_disk(state);
+    if let Err(e) = reload_catalog_from_disk(state) {
+        tracing::error!("Catalog reload failed after delete: {}", e);
+        return Err(e);
+    }
     Ok(res)
 }
 
@@ -249,7 +266,10 @@ pub fn handle_reindex(state: &WorkerState, req: ReindexRequest) -> Result<Compil
     let _mutation_guard = CATALOG_MUTATION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let force = req.force.unwrap_or(false);
     let stats = compile_staging_to_binary(force)?;
-    reload_catalog_from_disk(state);
+    if let Err(e) = reload_catalog_from_disk(state) {
+        tracing::error!("Catalog reload failed after reindex: {}", e);
+        return Err(e);
+    }
     Ok(stats)
 }
 

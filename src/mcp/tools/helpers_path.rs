@@ -1,6 +1,8 @@
 use std::path::{Component, Path, PathBuf};
 use crate::mcp::state::ServerState;
-use crate::mcp::state::workspace::{canonicalize_or_normalize, strip_verbatim_prefix};
+use crate::mcp::state::workspace::{
+    canonicalize_or_normalize, path_starts_with_platform, strip_verbatim_prefix,
+};
 
 pub use crate::dashboard::projects_container::is_generic_container_dir;
 
@@ -149,14 +151,20 @@ pub fn check_cross_workspace_guard(
     let proj_canonical = canonicalize_or_normalize(proj_path);
 
     let mut cross_target: Option<String> = None;
-    if !canonical_roots.iter().any(|root| proj_canonical.starts_with(root)) {
+    if !canonical_roots
+        .iter()
+        .any(|root| path_starts_with_platform(&proj_canonical, root))
+    {
         cross_target = Some(proj_path.display().to_string());
     } else {
         for p_str in paths {
             let p = Path::new(p_str.trim());
             if p.is_absolute() {
                 let can_p = canonicalize_or_normalize(p);
-                if !canonical_roots.iter().any(|root| can_p.starts_with(root)) {
+                if !canonical_roots
+                    .iter()
+                    .any(|root| path_starts_with_platform(&can_p, root))
+                {
                     cross_target = Some(p_str.clone());
                     break;
                 }

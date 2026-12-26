@@ -69,6 +69,16 @@ pub fn canonicalize_or_normalize(path: &Path) -> PathBuf {
     strip_verbatim_prefix(&resolved)
 }
 
+/// Platform-aware prefix check (case-insensitive on Windows so drive-letter casing matches).
+pub fn path_starts_with_platform(path: &Path, root: &Path) -> bool {
+    if !cfg!(windows) {
+        return path.starts_with(root);
+    }
+    let p_norm = PathBuf::from(path.to_string_lossy().to_lowercase());
+    let r_norm = PathBuf::from(root.to_string_lossy().to_lowercase());
+    p_norm.starts_with(&r_norm)
+}
+
 impl ServerState {
     pub fn set_roots_from_initialize(&mut self, params: &Value) {
         let mut parsed_roots = Vec::new();
@@ -127,13 +137,15 @@ impl ServerState {
 
     pub fn is_path_inside_workspace(&self, target: &Path) -> bool {
         let clean = canonicalize_or_normalize(target);
-        self.workspace_roots
-            .iter()
-            .any(|r| clean.starts_with(canonicalize_or_normalize(Path::new(r))))
-            || self
-                .project_path
-                .as_deref()
-                .is_some_and(|p| clean.starts_with(canonicalize_or_normalize(Path::new(p))))
+        if !self.workspace_roots.is_empty() {
+            return self
+                .workspace_roots
+                .iter()
+                .any(|r| path_starts_with_platform(&clean, &canonicalize_or_normalize(Path::new(r))));
+        }
+        self.project_path
+            .as_deref()
+            .is_some_and(|p| path_starts_with_platform(&clean, &canonicalize_or_normalize(Path::new(p))))
     }
 }
 
@@ -168,6 +180,20 @@ mod tests {
             !state.is_path_inside_workspace(&traversal),
             "Traversal outside workspace must be rejected"
         );
+
+        // When workspace_roots is non-empty, project_path must NOT widen workspace boundaries.
+        let outside = base.join("outside_proj");
+        state.project_path = Some(outside.to_string_lossy().to_string());
+        assert!(
+            !state.is_path_inside_workspace(&outside.join("secret.rs")),
+            "project_path outside workspace_roots must not be treated as inside workspace"
+        );
+
+        #[cfg(windows)]
+        {
+            let upper_child = PathBuf::from(nonexistent_child.to_string_lossy().to_uppercase());
+            assert!(state.is_path_inside_workspace(&upper_child));
+        }
 
         let _ = std::fs::remove_dir_all(&base);
     }

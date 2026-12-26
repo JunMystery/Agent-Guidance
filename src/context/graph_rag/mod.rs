@@ -10,6 +10,8 @@ pub mod neighborhood;
 pub mod persistence;
 pub mod query;
 pub mod reusability;
+pub mod reuse_guard;
+mod reuse_guard_post;
 pub mod subgraph_bundle;
 
 pub use community::{CommunityHierarchy, CommunityLevel, GraphEdge, GraphEntity};

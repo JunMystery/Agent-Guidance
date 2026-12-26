@@ -78,12 +78,13 @@ fn test_workflow_gate_approve_plan_and_advance_with_batch_preauth() {
     assert!(s_app.workflow_stage == "Build" && s_app.plan_approved && s_app.edit_authorized && s_app.authorized_files.contains(&"src/main.rs".to_string()));
     crate::mcp::state::locks::release_session_leases(&s_app.session_id);
 
-    // advance with batch preauth
+    // advance with batch preauth (requires prior approve_plan)
     let mut s_adv = ServerState::new();
     s_adv.set_stage("Plan").unwrap();
+    s_adv.approve_plan();
     let adv_text = handle_tool_call(
         "workflow_gate",
-        json!({ "action": "advance", "target_stage": "Build", "user_confirmed": true, "relative_paths": ["src/main.rs", "Cargo.toml"], "architecture_pattern": "Auto", "project_path": proj }),
+        json!({ "action": "advance", "target_stage": "Build", "relative_paths": ["src/main.rs", "Cargo.toml"], "architecture_pattern": "Auto", "project_path": proj }),
         &mut s_adv,
     ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(adv_text.contains("advance & pre-authorized"));
@@ -271,17 +272,17 @@ fn test_batch_normalized_paths_snapshot_honesty_advance_stage_alias_and_fast_pat
     .unwrap();
     assert_eq!(ap_state.workflow_stage, "Build");
 
-    // 4. advance supports `stage` alias and drains deferred_authorized_paths
+    // 4. advance supports `stage` alias and drains deferred_authorized_paths (after prior approve_plan)
     crate::mcp::state::locks::release_session_leases(&state.session_id);
     let mut adv_state = ServerState::new();
     adv_state.set_stage("Plan").unwrap();
+    adv_state.approve_plan();
     adv_state.queue_deferred_authorization(&["src/a.rs".to_string()]);
     let adv_res = handle_tool_call(
         "workflow_gate",
         json!({
             "action": "advance",
             "stage": "Build",
-            "user_confirmed": true,
             "architecture_pattern": "Flat_Library",
             "project_path": temp.to_str().unwrap()
         }),

@@ -92,9 +92,15 @@ pub(crate) fn handle_verify(
             cmd, kw, advisory_section, safety_section
         ))
     } else if v_cmd_raw.is_some() || v_kw_raw.is_some() {
+        let existing_note = state
+            .verification_command
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|cmd| format!(" Existing contract (`{}`) remains active.", cmd))
+            .unwrap_or_default();
         Ok(format!(
-            "# Verification Contract Validation Error\n\nStatus: NOT REGISTERED — Both non-empty `verification_command` and `expected_output_keyword` required.\n\n## Anti-Hallucination Post-Code Verification Checklist\n1. Pass `verification_command` + `expected_output_keyword` and run real tests/linters.\n2. **User Requirement Alignment**: Confirm all requested features match the prompt with zero unverified assumptions.{}{}",
-            advisory_section, safety_section
+            "# Verification Contract Validation Error\n\nStatus: NOT REGISTERED — Both non-empty `verification_command` and `expected_output_keyword` required.{}\n\n## Anti-Hallucination Post-Code Verification Checklist\n1. Pass `verification_command` + `expected_output_keyword` and run real tests/linters.\n2. **User Requirement Alignment**: Confirm all requested features match the prompt with zero unverified assumptions.{}{}",
+            existing_note, advisory_section, safety_section
         ))
     } else {
         Ok(format!(
@@ -139,6 +145,19 @@ mod tests {
         assert!(blank_kw.contains("Post-Code Verification Checklist"));
         assert!(state.verification_command.is_none());
         assert!(state.expected_output_keyword.is_none());
+
+        state.verification_command = Some("cargo test".to_string());
+        state.expected_output_keyword = Some("test result: ok".to_string());
+        let kept = handle_verify(
+            &json!({
+                "project_path": dir.to_string_lossy(),
+                "verification_command": "cargo clippy",
+                "expected_output_keyword": "   "
+            }),
+            &mut state,
+        )
+        .unwrap();
+        assert!(kept.contains("Existing contract (`cargo test`) remains active."));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,20 +1,19 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use anyhow::Result;
 use tracing::info;
 
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
 use super::binary_format::{SkillRecord, SkillsBinary, VectorBinary};
-use super::model::EmbeddingModel;
-use super::precomputed::{load_precomputed_cache, skills_bin_path, vectors_path};
+use super::cache::cached_model;
+use super::precomputed::{
+    atomic_write_bytes_result, load_precomputed_cache, skills_bin_path, vectors_path,
+};
 use crate::catalog::checksum::{
     SkillManifestEntry, SkillsManifest, compute_catalog_hash, compute_sha256,
     detect_catalog_diff, load_manifest, save_manifest,
 };
 use crate::catalog::staging::{merge_with_precedence, scan_staging_skills};
-use crate::catalog::store::{SkillItem, SkillSource, get_embedded_skill, list_embedded_skills};
+use crate::catalog::store::{SkillItem, active_embedded_skills};
 use crate::catalog::tombstone::load_tombstones;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -56,26 +55,84 @@ fn select_skills_to_embed<'a>(
         .collect()
 }
 
+fn refresh_for_model_switch<'a>(
+    skills: &'a [SkillItem],
+    to_embed: Vec<&'a SkillItem>,
+    cached_vectors: &mut HashMap<String, Vec<f32>>,
+    active_model_id: &str,
+    loaded_model_id: &str,
+) -> Vec<&'a SkillItem> {
+    if loaded_model_id != active_model_id {
+        cached_vectors.clear();
+        return skills.iter().collect();
+    }
+    to_embed
+}
+
+type AssembledCatalog = (Vec<SkillRecord>, Vec<Vec<f32>>, HashMap<String, SkillManifestEntry>);
+
+fn assemble_final_catalog(
+    skills: &[SkillItem],
+    newly_embedded: &mut HashMap<String, Vec<f32>>,
+    cached_vectors: &mut HashMap<String, Vec<f32>>,
+    now_ts: u64,
+) -> Result<AssembledCatalog> {
+    let mut final_records = Vec::with_capacity(skills.len());
+    let mut final_vectors = Vec::with_capacity(skills.len());
+    let mut manifest_entries = HashMap::with_capacity(skills.len());
+    let expected_dim = newly_embedded
+        .values()
+        .next()
+        .or_else(|| cached_vectors.values().next())
+        .map(|v| v.len());
+
+    for skill in skills {
+        let norm = skill.name.to_lowercase();
+        let vec = newly_embedded
+            .remove(&norm)
+            .or_else(|| cached_vectors.remove(&norm))
+            .ok_or_else(|| anyhow::anyhow!("Missing embedding vector for skill '{}'", skill.name))?;
+        if let Some(dim) = expected_dim
+            && vec.len() != dim
+        {
+            anyhow::bail!(
+                "Embedding dimension mismatch for skill '{}': expected {}, got {}",
+                skill.name,
+                dim,
+                vec.len()
+            );
+        }
+
+        final_vectors.push(vec);
+        final_records.push(SkillRecord {
+            name: skill.name.clone(),
+            relative_path: skill.relative_path.clone(),
+            content: skill.content.clone(),
+        });
+
+        let sha = compute_sha256(skill.content.as_bytes());
+        let sec_count = skill.content.matches("\n## ").count() + 1;
+        manifest_entries.insert(
+            norm,
+            SkillManifestEntry {
+                name: skill.name.clone(),
+                sha256: sha,
+                section_count: sec_count,
+                updated_at: now_ts,
+            },
+        );
+    }
+
+    Ok((final_records, final_vectors, manifest_entries))
+}
+
 pub fn compile_staging_to_binary(force: bool) -> Result<CompilationStats> {
     let start = Instant::now();
     let _ = crate::catalog::staging::ensure_staging_dir();
     let tombstones = load_tombstones();
 
     // 1. Gather embedded skills (filtered by tombstones)
-    let mut embedded = Vec::new();
-    for path in list_embedded_skills() {
-        if let Some(content) = get_embedded_skill(&path) {
-            let name = path.split('/').next().unwrap_or(&path).to_string();
-            if !tombstones.contains(&name.to_lowercase()) {
-                embedded.push(SkillItem {
-                    name,
-                    relative_path: path.clone(),
-                    source: SkillSource::Embedded,
-                    content,
-                });
-            }
-        }
-    }
+    let embedded = active_embedded_skills(&tombstones);
 
     // 2. Gather staged skills & merge with precedence
     let staged = scan_staging_skills();
@@ -84,31 +141,38 @@ pub fn compile_staging_to_binary(force: bool) -> Result<CompilationStats> {
     let prev_manifest = if force { None } else { load_manifest() };
     let diff = detect_catalog_diff(&skills, prev_manifest.as_ref());
 
-    // 3. Load existing vectors to reuse for unchanged skills
+    // 3. Load existing vectors only when model matches and lengths align
+    let active_model_id = super::cache::try_cached_model()
+        .map(|m| m.model_id().to_string())
+        .unwrap_or_else(|| super::model::DEFAULT_EMBEDDING_MODEL_ID.to_string());
+    let prev_model_compatible = prev_manifest
+        .as_ref()
+        .is_some_and(|m| m.model.is_empty() || m.model == active_model_id);
     let mut cached_vectors: HashMap<String, Vec<f32>> = HashMap::new();
-    if let Ok(v_data) = std::fs::read(vectors_path())
+    if prev_model_compatible
+        && let Ok(v_data) = std::fs::read(vectors_path())
         && let Ok(vb) = VectorBinary::deserialize(&v_data)
-            && let Ok(s_data) = std::fs::read(skills_bin_path())
-                && let Ok(sb) = SkillsBinary::deserialize(&s_data) {
-                    for (idx, skill) in sb.skills.into_iter().enumerate() {
-                        if let Some(vec) = vb.vectors.get(idx) {
-                            cached_vectors.insert(skill.name.to_lowercase(), vec.clone());
-                        }
-                    }
-                }
-
-    // Fallback to precomputed vectors if available
-    if cached_vectors.is_empty()
-        && let Some(vecs) = load_precomputed_cache(&skills) {
-            for (idx, skill) in skills.iter().enumerate() {
-                if let Some(vec) = vecs.get(idx) {
-                    cached_vectors.insert(skill.name.to_lowercase(), vec.clone());
-                }
-            }
+        && let Ok(s_data) = std::fs::read(skills_bin_path())
+        && let Ok(sb) = SkillsBinary::deserialize(&s_data)
+        && sb.skills.len() == vb.vectors.len()
+    {
+        for (skill, vec) in sb.skills.into_iter().zip(vb.vectors) {
+            cached_vectors.insert(skill.name.to_lowercase(), vec);
         }
+    }
+
+    // Fallback to precomputed vectors if available (default model only)
+    if cached_vectors.is_empty()
+        && active_model_id == super::model::DEFAULT_EMBEDDING_MODEL_ID
+        && let Some(vecs) = load_precomputed_cache(&skills)
+    {
+        for (skill, vec) in skills.iter().zip(vecs) {
+            cached_vectors.insert(skill.name.to_lowercase(), vec);
+        }
+    }
 
     // 4. Check if reindexing is needed (always re-embed modified/new skills even if an older vector existed)
-    let to_embed = select_skills_to_embed(
+    let mut to_embed = select_skills_to_embed(
         &skills,
         &diff,
         &cached_vectors,
@@ -117,11 +181,21 @@ pub fn compile_staging_to_binary(force: bool) -> Result<CompilationStats> {
     );
 
     let mut newly_embedded: HashMap<String, Vec<f32>> = HashMap::new();
-    let reindexed_count = to_embed.len();
+    let mut reindexed_count = to_embed.len();
+    let mut final_model_id = active_model_id.clone();
 
     if !to_embed.is_empty() {
+        let model = cached_model().map_err(|e| anyhow::anyhow!("Model load error: {}", e))?;
+        final_model_id = model.model_id().to_string();
+        to_embed = refresh_for_model_switch(
+            &skills,
+            to_embed,
+            &mut cached_vectors,
+            &active_model_id,
+            &final_model_id,
+        );
+        reindexed_count = to_embed.len();
         info!("Embedding {} modified or new skills...", reindexed_count);
-        let model = EmbeddingModel::load_or_download()?;
         let passages: Vec<String> = to_embed
             .iter()
             .map(|s| s.to_search_passage())
@@ -140,69 +214,20 @@ pub fn compile_staging_to_binary(force: bool) -> Result<CompilationStats> {
         }
     }
 
-    // 5. Assemble all final vectors in exact skill order
-    let mut final_records = Vec::with_capacity(skills.len());
-    let mut final_vectors = Vec::with_capacity(skills.len());
-    let mut manifest_entries = HashMap::with_capacity(skills.len());
-
-    let default_dim = newly_embedded
-        .values()
-        .next()
-        .or_else(|| cached_vectors.values().next())
-        .map(|v| v.len())
-        .unwrap_or(384);
-
+    // 5. Assemble all final vectors in exact skill order (never emit silent zero vectors)
     let now_ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    let (final_records, final_vectors, manifest_entries) =
+        assemble_final_catalog(&skills, &mut newly_embedded, &mut cached_vectors, now_ts)?;
 
-    for skill in &skills {
-        let norm = skill.name.to_lowercase();
-        let vec = newly_embedded
-            .remove(&norm)
-            .or_else(|| cached_vectors.remove(&norm))
-            .unwrap_or_else(|| vec![0.0f32; default_dim]);
-
-        final_vectors.push(vec);
-        final_records.push(SkillRecord {
-            name: skill.name.clone(),
-            relative_path: skill.relative_path.clone(),
-            content: skill.content.clone(),
-        });
-
-        let sha = compute_sha256(skill.content.as_bytes());
-        let sec_count = skill.content.matches("\n## ").count() + 1;
-        manifest_entries.insert(
-            norm.clone(),
-            SkillManifestEntry {
-                name: skill.name.clone(),
-                sha256: sha,
-                section_count: sec_count,
-                updated_at: now_ts,
-            },
-        );
-    }
-
-    // 6. Atomically persist binary files
+    // 6. Atomically persist binary files (removes .tmp on write/rename error)
     let sb = SkillsBinary::new(final_records);
     let vb = VectorBinary::new(final_vectors);
 
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-
-    let s_path = skills_bin_path();
-    if let Some(parent) = s_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let s_tmp = s_path.with_extension(format!("tmp.{}.{}", pid, seq));
-    std::fs::write(&s_tmp, sb.serialize())?;
-    std::fs::rename(&s_tmp, &s_path)?;
-
-    let v_path = vectors_path();
-    let v_tmp = v_path.with_extension(format!("tmp.{}.{}", pid, seq));
-    std::fs::write(&v_tmp, vb.serialize())?;
-    std::fs::rename(&v_tmp, &v_path)?;
+    atomic_write_bytes_result(&skills_bin_path(), &sb.serialize())?;
+    atomic_write_bytes_result(&vectors_path(), &vb.serialize())?;
 
     // 7. Update skills_manifest.json
     let entries_vec: Vec<_> = manifest_entries.values().cloned().collect();
@@ -211,6 +236,7 @@ pub fn compile_staging_to_binary(force: bool) -> Result<CompilationStats> {
         catalog_hash: cat_hash.clone(),
         count: skills.len(),
         created_at: now_ts,
+        model: final_model_id,
         skills: manifest_entries,
     };
     save_manifest(&manifest)?;
@@ -238,6 +264,7 @@ pub fn compile_staging_to_binary(force: bool) -> Result<CompilationStats> {
 mod tests {
     use super::*;
     use crate::catalog::checksum::CatalogDiff;
+    use crate::catalog::store::SkillSource;
 
     #[test]
     fn test_modified_skill_reembedded_even_when_cached_vector_exists() {
@@ -262,5 +289,42 @@ mod tests {
 
         let selected_first_compile = select_skills_to_embed(&skills, &diff, &cached, false, false);
         assert!(selected_first_compile.is_empty());
+    }
+
+    #[test]
+    fn test_assemble_final_catalog_rejects_missing_and_dim_mismatch() {
+        let skills = vec![
+            SkillItem { name: "s1".into(), relative_path: "s1/SKILL.md".into(), source: SkillSource::Embedded, content: "# s1".into() },
+            SkillItem { name: "s2".into(), relative_path: "s2/SKILL.md".into(), source: SkillSource::Embedded, content: "# s2".into() },
+        ];
+        let mut newly = HashMap::new();
+        newly.insert("s1".to_string(), vec![1.0, 0.0]);
+        let mut cached = HashMap::new();
+        let err_missing = assemble_final_catalog(&skills, &mut newly, &mut cached, 1).unwrap_err();
+        assert!(err_missing.to_string().contains("Missing embedding vector"), "got: {err_missing}");
+
+        let mut newly2 = HashMap::new();
+        newly2.insert("s1".to_string(), vec![1.0, 0.0]);
+        let mut cached2 = HashMap::new();
+        cached2.insert("s2".to_string(), vec![1.0, 0.0, 0.0]);
+        let err_dim = assemble_final_catalog(&skills, &mut newly2, &mut cached2, 1).unwrap_err();
+        assert!(err_dim.to_string().contains("dimension mismatch"), "got: {err_dim}");
+    }
+
+    #[test]
+    fn test_refresh_for_model_switch_reselects_all_skills() {
+        let skills = vec![
+            SkillItem { name: "s1".into(), relative_path: "s1/SKILL.md".into(), source: SkillSource::Embedded, content: "# s1".into() },
+            SkillItem { name: "s2".into(), relative_path: "s2/SKILL.md".into(), source: SkillSource::Embedded, content: "# s2".into() },
+        ];
+        let mut cached = HashMap::new();
+        cached.insert("s1".to_string(), vec![1.0, 0.0]);
+        let same = refresh_for_model_switch(&skills, vec![&skills[1]], &mut cached, "model-a", "model-a");
+        assert_eq!(same.len(), 1);
+        assert_eq!(cached.len(), 1);
+
+        let switched = refresh_for_model_switch(&skills, vec![&skills[1]], &mut cached, "model-a", "model-b");
+        assert_eq!(switched.len(), 2);
+        assert!(cached.is_empty());
     }
 }

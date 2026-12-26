@@ -172,3 +172,28 @@ fn test_worker_search_unnormalized_fallback_to_cosine() {
     assert_eq!(hits[0].0, 0);
     assert!((hits[0].1 - 1.0).abs() < 1e-5);
 }
+
+#[test]
+fn test_worker_word_boundary_boost_and_raw_score_preserved() {
+    let state = WorkerState::new_empty();
+    let skills = vec![
+        SkillRecord {
+            name: "rapid-tools".to_string(),
+            relative_path: "skills/rapid-tools/SKILL.md".to_string(),
+            content: "# Rapid Tools\n## Intent\nSpeed utilities.\n## Actions\n- rapid\n".to_string(),
+        },
+        SkillRecord {
+            name: "api-design".to_string(),
+            relative_path: "skills/api-design/SKILL.md".to_string(),
+            content: "# API Design\n## Intent\nDesign REST API.\n## Actions\n- api\n".to_string(),
+        },
+    ];
+    let vectors = vec![vec![0.8f32, 0.6, 0.0], vec![0.8f32, 0.6, 0.0]];
+    state.hot_swap(skills, vectors, "wb-hash".to_string());
+
+    let raw_hits = state.search_hybrid_top_k_with_raw("api", &[1.0f32, 0.0, 0.0], 5, 0.5);
+    let rapid = raw_hits.iter().find(|h| h.0 == 0).unwrap();
+    let api = raw_hits.iter().find(|h| h.0 == 1).unwrap();
+    assert!((rapid.1 - 0.8).abs() < 1e-5 && (rapid.2 - 0.8).abs() < 1e-5, "api must not match rapid");
+    assert!((api.1 - 0.8).abs() < 1e-5 && api.2 > 1.0, "exact word api must boost over raw score");
+}

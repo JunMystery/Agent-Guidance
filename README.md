@@ -1,6 +1,6 @@
 # Agent Guidance MCP Server
 
-[![Version](https://img.shields.io/badge/Version-v2.1.2-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.1.2)
+[![Version](https://img.shields.io/badge/Version-v2.1.3-blue.svg?style=flat-square)](https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.1.3)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024_Edition-0D9488.svg?style=flat-square)](Cargo.toml)
 [![MCP](https://img.shields.io/badge/Protocol-MCP-1E242B.svg?style=flat-square)](docs/reference/mcp-surface.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-64748B.svg?style=flat-square)](LICENSE)
@@ -55,7 +55,7 @@ On multi-day or multi-week work across 40k-227k+ LOC repos, unguarded agents dum
 
 ![Drift and Fix Loops vs Agent Guidance Guardrail Lifecycle](docs/images/anti-hallucination-lifecycle.png)
 
-| Capability | Without Agent Guidance | With Agent Guidance (v2.1.2) |
+| Capability | Without Agent Guidance | With Agent Guidance (v2.1.3) |
 | :--- | :--- | :--- |
 | **Long-Session Context & Hallucination** | Agents guess symbol names and drop architectural context across long threads. | **Per-Project Code Graph + Vector DB** (`.agent-context/code_graph.db`): AST symbols, call/data-flow/co-change edges, Leiden communities, LSP `definition`/`references`, and `session_continuity` pinned learnings. |
 | **Upfront Critique & End-to-End Task Adherence** | Agents blindly agree to flawed specs, skip trade-off analysis, or report done mid-plan. | **`PLAN_CRITIQUE_REQUIRED`, `PLAN_TAMPERED` & `PLAN_INCOMPLETE` Gates**: Enforces non-empty critique & cross-feature impact sections at `approve_plan`, rejects false approvals, SHA-256 locks approved checklist items on disk (allowing prose notes outside the checklist), and blocks `Proposal`/`Review` exit until every `[x]` item is checked on disk. Small fixes take **Minor Task Fast-Path (`is_minor=true`)** to skip ceremony (capped at 1 code / 3 doc files). |

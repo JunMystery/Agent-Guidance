@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use crate::context::ast::trait_def::{TraitBinding, TraitSpec};
 use crate::context::ast::{AstEngine, AstLanguage, extract_trait_bindings};
+use crate::context::graph_rag::reuse_guard::{normalize_cmp, parent_dir_of};
 use super::cross_edges::SymbolMeta;
 
 const GENERIC_VERBS: &[&str] = &[
@@ -14,11 +15,11 @@ const GENERIC_VERBS: &[&str] = &[
     "test", "load", "save", "parse", "read", "write", "check", "add", "remove", "default", "clone", "string", "error", "len"
 ];
 
-/// Collects all trait definitions and bindings from all files in the project.
-pub fn scan_project_traits(
+/// Collects all trait definitions and file-scoped bindings from all files in the project.
+pub fn scan_project_traits_with_files(
     files: &[String],
     project_path: &Path,
-) -> (Vec<TraitSpec>, Vec<TraitBinding>) {
+) -> (Vec<TraitSpec>, Vec<(String, TraitBinding)>) {
     let mut all_specs = Vec::new();
     let mut all_bindings = Vec::new();
 
@@ -29,14 +30,104 @@ pub fn scan_project_traits(
             Err(_) => continue,
         };
         let lang = AstLanguage::from_path(rel_path);
-        if lang.supports_trait_dispatch()
-            && let Some(tree) = AstEngine::parse(&content, lang) {
+        if lang.supports_trait_dispatch() {
+            if let Some(tree) = AstEngine::parse(&content, lang) {
                 let (specs, bindings) = extract_trait_bindings(tree.root_node(), content.as_bytes(), lang);
                 all_specs.extend(specs);
-                all_bindings.extend(bindings);
+                all_bindings.extend(bindings.into_iter().map(|b| (rel_path.clone(), b)));
+            } else if lang.is_tier2() {
+                let (specs, bindings) = crate::context::ast::extract_polyglot_trait_bindings(&content, lang);
+                all_specs.extend(specs);
+                all_bindings.extend(bindings.into_iter().map(|b| (rel_path.clone(), b)));
             }
+        }
     }
     (all_specs, all_bindings)
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub fn scan_project_traits(
+    files: &[String],
+    project_path: &Path,
+) -> (Vec<TraitSpec>, Vec<TraitBinding>) {
+    let (specs, bindings) = scan_project_traits_with_files(files, project_path);
+    (specs, bindings.into_iter().map(|(_, b)| b).collect())
+}
+
+fn is_dispatch_type_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "class" | "struct" | "record" | "interface" | "trait" | "protocol" | "enum" | "type" | "type_alias"
+    )
+}
+
+fn parent_matches_type(parent: Option<&str>, type_name: &str) -> bool {
+    let Some(p) = parent else { return false };
+    let head = p.split('<').next().unwrap_or(p).trim();
+    let leaf = head
+        .rsplit("::")
+        .next()
+        .unwrap_or(head)
+        .rsplit('.')
+        .next()
+        .unwrap_or(head);
+    leaf == type_name
+}
+
+fn imported_target_for<'a>(
+    imports: Option<&'a HashMap<String, Option<String>>>,
+    qualified: &str,
+    leaf: &str,
+) -> Option<&'a str> {
+    let map = imports?;
+    map.get(qualified)
+        .and_then(|opt| opt.as_deref())
+        .or_else(|| map.get(leaf).and_then(|opt| opt.as_deref()))
+}
+
+fn scope_type_candidates<'a>(
+    syms: &'a [SymbolMeta],
+    src_norm: &str,
+    src_dir: &str,
+    imported_target: Option<&str>,
+    allow_same_dir: bool,
+) -> Vec<&'a SymbolMeta> {
+    let type_syms: Vec<&SymbolMeta> = syms
+        .iter()
+        .filter(|s| is_dispatch_type_kind(&s.kind))
+        .collect();
+    let in_src: Vec<&SymbolMeta> = type_syms
+        .iter()
+        .copied()
+        .filter(|s| normalize_cmp(&s.file_path) == src_norm)
+        .collect();
+    if !in_src.is_empty() {
+        return in_src;
+    }
+    if let Some(target_file) = imported_target {
+        let target_cmp = normalize_cmp(target_file);
+        let in_import: Vec<&SymbolMeta> = type_syms
+            .iter()
+            .copied()
+            .filter(|s| normalize_cmp(&s.file_path) == target_cmp)
+            .collect();
+        if !in_import.is_empty() {
+            return in_import;
+        }
+    }
+    if !allow_same_dir {
+        return Vec::new();
+    }
+    let in_dir: Vec<&SymbolMeta> = type_syms
+        .iter()
+        .copied()
+        .filter(|s| {
+            let s_cmp = normalize_cmp(&s.file_path);
+            parent_dir_of(&s_cmp) == src_dir
+        })
+        .collect();
+    if in_dir.len() == 1 { in_dir } else { Vec::new() }
 }
 
 /// Resolves and commits trait implementations and dynamic dispatch edges to SQLite.
@@ -45,27 +136,46 @@ pub fn resolve_dispatch_edges(
     files: &[String],
     project_path: &Path,
     name_to_syms: &HashMap<String, Vec<SymbolMeta>>,
+    file_imports_map: &HashMap<String, HashMap<String, Option<String>>>,
 ) -> Result<usize> {
-    let (_specs, bindings) = scan_project_traits(files, project_path);
-    type DispatchEdge = (String, String, String, f64, f64, String, Option<usize>);
+    let (_specs, bindings) = scan_project_traits_with_files(files, project_path);
+    type DispatchEdge = (String, String, String, f64, f64, String, Option<usize>, Option<String>);
     let mut edges: Vec<DispatchEdge> = Vec::new();
     let mut trait_method_to_impls: HashMap<String, Vec<String>> = HashMap::new();
 
     // 1. Resolve struct -> trait and concrete method -> trait method bindings
-    for binding in &bindings {
+    for (src_rel_path, binding) in &bindings {
+        let src_norm = normalize_cmp(src_rel_path);
+        let src_dir = parent_dir_of(&src_norm);
         let trait_leaf = binding.trait_name.split("::").last()
             .and_then(|s| s.split('.').next_back())
             .unwrap_or(&binding.trait_name);
+        if crate::context::ast::polyglot_traits::NOISE_SUPERTYPES.contains(&trait_leaf) {
+            continue;
+        }
         let struct_leaf = binding.implementor_name.split("::").last()
             .and_then(|s| s.split('.').next_back())
             .unwrap_or(&binding.implementor_name);
 
         let trait_matches = name_to_syms.get(&binding.trait_name).or_else(|| name_to_syms.get(trait_leaf));
         let struct_matches = name_to_syms.get(&binding.implementor_name).or_else(|| name_to_syms.get(struct_leaf));
+        let imports = file_imports_map.get(src_rel_path);
+        let allow_cross_dir_impl = matches!(binding.language.as_str(), "rust" | "go" | "swift" | "csharp");
 
         if let (Some(t_syms), Some(s_syms)) = (trait_matches, struct_matches) {
-            for t_sym in t_syms {
-                for s_sym in s_syms {
+            let trait_import = imported_target_for(imports, &binding.trait_name, trait_leaf);
+            let struct_import = imported_target_for(imports, &binding.implementor_name, struct_leaf);
+            let scoped_t_syms = scope_type_candidates(t_syms, &src_norm, &src_dir, trait_import, true);
+            let scoped_s_syms = if allow_cross_dir_impl {
+                scope_type_candidates(s_syms, &src_norm, &src_dir, struct_import, true)
+            } else {
+                scope_type_candidates(s_syms, &src_norm, &src_dir, None, false)
+            };
+            for t_sym in scoped_t_syms {
+                for s_sym in &scoped_s_syms {
+                    if s_sym.id == t_sym.id {
+                        continue;
+                    }
                     // Struct implements Trait
                     edges.push((
                         s_sym.id.clone(),
@@ -75,15 +185,47 @@ pub fn resolve_dispatch_edges(
                         1.0,
                         "structural".to_string(),
                         Some(binding.line),
+                        Some(src_rel_path.clone()),
                     ));
 
-                    // Concrete methods implement Trait methods
+                    // Concrete methods implement Trait methods (prefer explicit parent match to prevent self-edges).
+                    let s_file_cmp = normalize_cmp(&s_sym.file_path);
+                    let t_file_cmp = normalize_cmp(&t_sym.file_path);
                     for method in &binding.methods {
                         if let Some(method_syms) = name_to_syms.get(method) {
-                            let concrete_opt = method_syms.iter().find(|m| m.parent.as_deref() == Some(&s_sym.name) || m.file_path == s_sym.file_path);
-                            let trait_method_opt = method_syms.iter().find(|m| m.parent.as_deref() == Some(&t_sym.name) || m.file_path == t_sym.file_path);
+                            let concrete_opt = method_syms
+                                .iter()
+                                .find(|m| {
+                                    normalize_cmp(&m.file_path) == src_norm
+                                        && parent_matches_type(m.parent.as_deref(), &s_sym.name)
+                                })
+                                .or_else(|| {
+                                    method_syms.iter().find(|m| {
+                                        normalize_cmp(&m.file_path) == s_file_cmp
+                                            && parent_matches_type(m.parent.as_deref(), &s_sym.name)
+                                    })
+                                })
+                                .or_else(|| {
+                                    method_syms.iter().find(|m| {
+                                        let m_cmp = normalize_cmp(&m.file_path);
+                                        (m_cmp == src_norm || m_cmp == s_file_cmp) && m.parent.is_none()
+                                    })
+                                });
+                            let trait_method_opt = method_syms
+                                .iter()
+                                .find(|m| {
+                                    normalize_cmp(&m.file_path) == t_file_cmp
+                                        && parent_matches_type(m.parent.as_deref(), &t_sym.name)
+                                })
+                                .or_else(|| {
+                                    method_syms.iter().find(|m| {
+                                        normalize_cmp(&m.file_path) == t_file_cmp && m.parent.is_none()
+                                    })
+                                });
 
-                            if let (Some(c_m), Some(t_m)) = (concrete_opt, trait_method_opt) {
+                            if let (Some(c_m), Some(t_m)) = (concrete_opt, trait_method_opt)
+                                && c_m.id != t_m.id
+                            {
                                 edges.push((
                                     c_m.id.clone(),
                                     t_m.id.clone(),
@@ -92,6 +234,7 @@ pub fn resolve_dispatch_edges(
                                     0.95,
                                     "symbol".to_string(),
                                     Some(binding.line),
+                                    Some(src_rel_path.clone()),
                                 ));
                                 trait_method_to_impls.entry(t_m.id.clone()).or_default().push(c_m.id.clone());
                             }
@@ -140,6 +283,7 @@ pub fn resolve_dispatch_edges(
                             conf,
                             "dispatch".to_string(),
                             call_line,
+                            None,
                         ));
                     }
                 }
@@ -152,11 +296,11 @@ pub fn resolve_dispatch_edges(
         let tx = conn.transaction()?;
         {
             let mut insert_stmt = tx.prepare(
-                "INSERT OR REPLACE INTO symbol_edges (source_id, target_id, edge_type, weight, confidence, category, call_line)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                "INSERT OR REPLACE INTO symbol_edges (source_id, target_id, edge_type, weight, confidence, category, call_line, origin_file)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
             )?;
-            for (src, tgt, etype, weight, conf, cat, call_line) in edges {
-                let _ = insert_stmt.execute(params![src, tgt, etype, weight, conf, cat, call_line.map(|l| l as i64)]);
+            for (src, tgt, etype, weight, conf, cat, call_line, origin_file) in edges {
+                let _ = insert_stmt.execute(params![src, tgt, etype, weight, conf, cat, call_line.map(|l| l as i64), origin_file]);
             }
         }
         tx.commit()?;

@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 use crate::mcp::state::ServerState;
-use super::helpers::{validate_path, validate_path_scoped};
+use super::helpers::{validate_path, validate_path_scoped_normalized};
 
 pub(crate) struct ResolvedReadPath {
     pub full_path: PathBuf,
@@ -50,11 +50,12 @@ pub(crate) fn resolve_read_target_path(
             )))
         }
     } else {
-        let full_path = validate_path_scoped(proj_path, target_path, allow_cross)
-            .map_err(ReadPathError::Security)?;
+        let (full_path, norm_subpath) =
+            validate_path_scoped_normalized(proj_path, target_path, allow_cross)
+                .map_err(ReadPathError::Security)?;
         Ok(ResolvedReadPath {
             full_path,
-            resolved_subpath: target_path.to_string(),
+            resolved_subpath: norm_subpath,
             auth_root: proj_path.to_path_buf(),
             is_linked: false,
         })
@@ -271,6 +272,9 @@ pub(crate) fn handle_read(
     };
 
     if let Some((cached_body, age_secs, baseline_tokens)) = state.ast_cache.get(&cache_key, full_path) {
+        if !resolved.is_linked {
+            state.record_inspected_file(resolved_subpath);
+        }
         state.last_raw_baseline_tokens = Some(baseline_tokens);
         let hit_notice = format!("\n[ag: AST Response Cache Hit (freshness: {}s/30s)]", age_secs);
         let auth_footer = eval_auth(state);
@@ -301,6 +305,9 @@ pub(crate) fn handle_read(
                     skeleton,
                     total_lines
                 );
+                if !resolved.is_linked {
+                    state.record_inspected_file(resolved_subpath);
+                }
                 state.ast_cache.insert(cache_key, body.clone(), full_path, full_file_tokens);
                 return format!("{}{}", body, eval_auth(state));
             }
@@ -317,6 +324,9 @@ pub(crate) fn handle_read(
                         slice.folded_functions_count,
                         slice.savings_percent
                     );
+                    if !resolved.is_linked {
+                        state.record_inspected_file(resolved_subpath);
+                    }
                     state.ast_cache.insert(cache_key, body.clone(), full_path, full_file_tokens);
                     return format!("{}{}", body, eval_auth(state));
                 }
@@ -328,6 +338,7 @@ pub(crate) fn handle_read(
             let mut heuristic_capped = false;
             let mut range_notice = String::new();
             let mut range_capped = false;
+            let mut range_out_of_bounds = false;
 
             if let Some(symbol) = target_symbol {
                 let lang = crate::context::ast::AstLanguage::from_path(resolved_subpath);
@@ -401,6 +412,7 @@ pub(crate) fn handle_read(
                     let raw_start = start_line_arg.unwrap_or(1);
                     let raw_end = end_line_arg.unwrap_or(total_lines);
                     if raw_start == 0 || raw_start > total_lines || raw_end < raw_start {
+                        range_out_of_bounds = true;
                         range_notice = format!(
                             "\n\n> [!WARNING] Requested line range ({}-{}) is out of range for `{}` ({} total lines).",
                             raw_start, raw_end, target_path, total_lines
@@ -443,6 +455,9 @@ pub(crate) fn handle_read(
                         "# Symbol Not Found: '{}' in {} ({} total lines)\n\n> [!WARNING] Target symbol `{}` was not found. Falling back to AST Structural Skeleton.\n\n```\n{}\n```",
                         symbol, target_path, total_lines, symbol, skeleton
                     );
+                    if !resolved.is_linked {
+                        state.record_inspected_file(resolved_subpath);
+                    }
                     state.ast_cache.insert(cache_key, body.clone(), full_path, full_file_tokens);
                     return format!("{}{}", body, eval_auth(state));
                 }
@@ -575,7 +590,12 @@ pub(crate) fn handle_read(
                     target_path, slice_start, slice_end, total_lines, indent_note, bounded, range_notice, loc_warning
                 )
             };
-            state.ast_cache.insert(cache_key, main_body.clone(), full_path, full_file_tokens);
+            if !range_out_of_bounds {
+                if !resolved.is_linked {
+                    state.record_inspected_file(resolved_subpath);
+                }
+                state.ast_cache.insert(cache_key, main_body.clone(), full_path, full_file_tokens);
+            }
             let auth_footer = eval_auth(state);
             format!("{}{}", main_body, auth_footer)
         }

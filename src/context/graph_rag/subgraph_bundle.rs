@@ -176,8 +176,8 @@ pub fn build_subgraph_bundle(
     let risk_level = risk_level_str.to_string();
 
     // 5. Budget distribution
-    let budget = loc_budget.clamp(50, 500);
-    let target_budget = (budget * 40 / 100).clamp(25, 100);
+    let budget = loc_budget.clamp(50, 1200);
+    let target_budget = (budget * 40 / 100).clamp(25, 400);
 
     let full_target_path = build_safe_path(proj_path, &target.file_path);
     let target_snippet = extract_symbol_body(

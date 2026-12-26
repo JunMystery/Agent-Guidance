@@ -55,6 +55,9 @@ pub(crate) fn evaluate_read_authorization(
                 state.workflow_stage, state.workflow_stage
             );
         }
+        if let Some(blocked) = super::gate_edit::enforce_edit_boundaries(proj_path, paths, allow_cross, state) {
+            return format!("\n---\n{}", blocked);
+        }
         let raw_arch = arguments
             .get("architecture_pattern")
             .and_then(|a| a.as_str())
@@ -65,9 +68,6 @@ pub(crate) fn evaluate_read_authorization(
                 "\n---\n# Edit Approval Gate Authorization\n\n- Status: BLOCKED (ARCHITECTURE_GATE_BLOCKED)\n- Declared Architecture: '{}'\n\nError: ARCHITECTURE_GATE_BLOCKED: Select a valid `architecture_pattern` before authorizing edits.",
                 if arch_pattern.is_empty() { "NONE" } else { &arch_pattern }
             );
-        }
-        if let Some(blocked) = super::gate_edit::enforce_edit_boundaries(proj_path, paths, allow_cross, state) {
-            return format!("\n---\n{}", blocked);
         }
         let auth_report = super::gate_edit_batch::handle_batch_authorize(
             proj_path, paths, justification, &arch_pattern, allow_cross, state,
@@ -105,14 +105,19 @@ pub(crate) fn evaluate_read_authorization(
         }
 
         state.queue_deferred_authorization(&normalized_paths);
+        let cross_note = if allow_cross {
+            " External path(s) still require `allow_cross_workspace=true` on `approve_plan`/`advance`."
+        } else {
+            ""
+        };
         let adv_section = if advisories.is_empty() {
             String::new()
         } else {
             format!("\n\n### Domain Cohesion Advisory (Soft Warning)\n{}", advisories.join("\n"))
         };
         format!(
-            "\n---\n> [!NOTE] **Deferred Pre-Authorization Queued**: {} file(s) queued (Stage: '{}', Plan Approved: {}). Call `workflow_gate(action=\"approve_plan\", user_confirmed=true)` on plan approval.{}",
-            normalized_paths.len(), state.workflow_stage, state.plan_approved, adv_section
+            "\n---\n> [!NOTE] **Deferred Pre-Authorization Queued**: {} file(s) queued (Stage: '{}', Plan Approved: {}). Call `workflow_gate(action=\"approve_plan\", user_confirmed=true)` on plan approval.{}{}",
+            normalized_paths.len(), state.workflow_stage, state.plan_approved, cross_note, adv_section
         )
     }
 }

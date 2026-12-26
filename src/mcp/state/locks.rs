@@ -106,6 +106,15 @@ pub fn release_session_leases(session_id: &str) {
     guard.retain(|_, entry| entry.owner_session != session_id);
 }
 
+/// Releases all leases belonging to `proj_path` in the active namespace (used on `clear(all=true)`).
+pub fn release_project_leases(proj_path: &Path) {
+    let ns = lease_namespace();
+    let root = super::workspace::canonicalize_or_normalize(proj_path);
+    let folded_root = PathBuf::from(fold_case_for_platform(root.to_string_lossy().into_owned()));
+    let mut guard = leases_map().lock().unwrap_or_else(|e| e.into_inner());
+    guard.retain(|(entry_ns, entry_root, _), _| !(entry_ns == &ns && entry_root == &folded_root));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,5 +166,26 @@ mod tests {
         let conflict = acquire_file_lease(&upper, "SRC/lib.rs", "sess_case_b", Duration::from_secs(30));
         assert_eq!(conflict.unwrap_err().0, s1);
         release_session_leases(&s1);
+    }
+
+    #[test]
+    fn test_release_project_leases_only_clears_target_project() {
+        let proj_a = std::env::temp_dir().join(format!("ag_lease_rel_a_{}", std::process::id()));
+        let proj_b = std::env::temp_dir().join(format!("ag_lease_rel_b_{}", std::process::id()));
+        let ttl = Duration::from_secs(30);
+        acquire_file_lease(&proj_a, "src/a.rs", "sess_1", ttl).unwrap();
+        acquire_file_lease(&proj_a, "src/b.rs", "sess_2", ttl).unwrap();
+        acquire_file_lease(&proj_b, "src/a.rs", "sess_1", ttl).unwrap();
+
+        release_project_leases(&proj_a);
+
+        assert!(acquire_file_lease(&proj_a, "src/a.rs", "sess_new", ttl).is_ok());
+        assert!(acquire_file_lease(&proj_a, "src/b.rs", "sess_new", ttl).is_ok());
+        assert_eq!(
+            acquire_file_lease(&proj_b, "src/a.rs", "sess_other", ttl).unwrap_err().0,
+            "sess_1"
+        );
+        release_project_leases(&proj_a);
+        release_project_leases(&proj_b);
     }
 }

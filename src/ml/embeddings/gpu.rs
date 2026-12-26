@@ -5,12 +5,13 @@ use tracing::info;
 use super::cache::{cached_model, warmup_cache};
 
 /// GPU VRAM-Resident 2D Tensor Matrix for sub-0.1ms Skill Matching
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct GpuSkillMatrix {
     pub matrix: Tensor, // [N, 384] normalized vectors on GPU/CPU device
     pub count: usize,
     pub dim: usize,
     pub fingerprint: u64,
+    pub model_id: String,
 }
 
 fn device_residency_label(device: &Device) -> &'static str {
@@ -22,12 +23,23 @@ fn device_residency_label(device: &Device) -> &'static str {
 }
 
 impl GpuSkillMatrix {
-    pub fn from_vectors(vectors: &[Vec<f32>], fingerprint: u64, device: &Device) -> Result<Self> {
+    pub fn from_vectors(
+        vectors: &[Vec<f32>],
+        fingerprint: u64,
+        model_id: &str,
+        device: &Device,
+    ) -> Result<Self> {
         let count = vectors.len();
         if count == 0 {
             return Err(anyhow::anyhow!("Empty vectors"));
         }
         let dim = vectors[0].len();
+        if vectors.iter().any(|v| v.len() != dim) {
+            return Err(anyhow::anyhow!(
+                "Ragged vector dimensions in GpuSkillMatrix (expected {})",
+                dim
+            ));
+        }
         let mut flat = Vec::with_capacity(count * dim);
         for v in vectors {
             flat.extend_from_slice(v);
@@ -38,6 +50,7 @@ impl GpuSkillMatrix {
             count,
             dim,
             fingerprint,
+            model_id: model_id.to_string(),
         })
     }
 
@@ -45,9 +58,10 @@ impl GpuSkillMatrix {
     pub fn from_vectors_with_fallback(
         vectors: &[Vec<f32>],
         fingerprint: u64,
+        model_id: &str,
         preferred: &Device,
     ) -> Result<(Self, &'static str)> {
-        match Self::from_vectors(vectors, fingerprint, preferred) {
+        match Self::from_vectors(vectors, fingerprint, model_id, preferred) {
             Ok(matrix) => Ok((matrix, device_residency_label(preferred))),
             Err(e) if !matches!(preferred, Device::Cpu) => {
                 tracing::warn!(
@@ -55,7 +69,7 @@ impl GpuSkillMatrix {
                     device_residency_label(preferred),
                     e
                 );
-                let matrix = Self::from_vectors(vectors, fingerprint, &Device::Cpu)?;
+                let matrix = Self::from_vectors(vectors, fingerprint, model_id, &Device::Cpu)?;
                 Ok((matrix, "CPU (RAM fallback)"))
             }
             Err(e) => Err(e),

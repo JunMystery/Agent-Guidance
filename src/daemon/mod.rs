@@ -6,6 +6,7 @@ use tracing::info;
 
 pub mod proxy;
 pub mod handler;
+mod handler_dispatch;
 pub mod server;
 pub mod lock;
 pub mod spawn;

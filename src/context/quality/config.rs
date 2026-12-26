@@ -37,6 +37,8 @@ pub struct WorkflowSectionConfig {
     pub require_plan_critique: Option<bool>,
     /// Require all checklist items in the approved plan artifact to be completed before Proposal/Review (default: true).
     pub require_plan_completion: Option<bool>,
+    /// Opt-in: block creating new files matching existing abstractions until at least one candidate is inspected (default: false — advisory reminder only).
+    pub require_reuse_justification: Option<bool>,
 }
 
 impl ProjectQualityFileConfig {
@@ -63,6 +65,10 @@ impl ProjectQualityFileConfig {
 
     pub fn effective_require_plan_completion(&self) -> bool {
         self.workflow.require_plan_completion.unwrap_or(true)
+    }
+
+    pub fn effective_require_reuse_justification(&self) -> bool {
+        self.workflow.require_reuse_justification.unwrap_or(false)
     }
 }
 

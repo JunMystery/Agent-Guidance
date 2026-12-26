@@ -3,7 +3,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use crate::context::ast::metrics::is_test_file_path;
 use crate::context::db::{bytes_to_f32_vec, CodeGraphDb};
+use super::reuse_guard::{
+    is_abstraction_symbol, is_concrete_type_sym, is_go_struct_sig, normalize_cmp, normalize_rel,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReusableSymbol {
@@ -14,6 +18,16 @@ pub struct ReusableSymbol {
     pub callers: Vec<String>,
     pub is_shared_location: bool,
     pub reusability_score: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BaseAbstractionEntry {
+    pub name: String,
+    pub file_path: String,
+    pub kind: String,
+    pub implementor_count: usize,
+    pub is_shared_location: bool,
+    pub signature: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,7 +52,6 @@ pub fn is_shared_path(path: &str) -> bool {
         || lower.starts_with("helpers/")
         || lower.contains("/core/")
         || lower.starts_with("core/")
-        || lower.contains("/components/shared/")
 }
 
 pub fn calculate_reusability_score(fan_in: usize, is_shared_dir: bool, is_public: bool) -> f32 {
@@ -71,20 +84,38 @@ pub fn compute_cosine_similarity(v1: &[f32], v2: &[f32]) -> f32 {
     }
 }
 
+pub(super) type ClonePairKey = ((String, String), (String, String));
+
+pub(super) fn canonical_clone_key(
+    cmp_a: &str,
+    name_a: &str,
+    cmp_b: &str,
+    name_b: &str,
+) -> (ClonePairKey, bool) {
+    let key_a = (cmp_a.to_string(), name_a.to_ascii_lowercase());
+    let key_b = (cmp_b.to_string(), name_b.to_ascii_lowercase());
+    if key_a <= key_b {
+        ((key_a, key_b), false)
+    } else {
+        ((key_b, key_a), true)
+    }
+}
+
 pub fn analyze_project_reusability(project_path: &Path) -> Result<String> {
     let db = CodeGraphDb::open_for_project(project_path)?;
 
-    // 1. Fetch symbols & compute fan-in topology
+    // 1. Fetch symbols & compute fan-in / inheritance topology
     let mut stmt = db.conn.prepare(
-        "SELECT id, name, kind, file_path, signature FROM symbols WHERE kind IN ('function', 'method', 'struct', 'class')"
+        "SELECT id, name, kind, file_path, signature, COALESCE(is_abstract, 0) FROM symbols WHERE kind IN ('function', 'method', 'struct', 'record', 'class', 'interface', 'trait', 'protocol', 'type', 'type_alias') ORDER BY id ASC"
     )?;
     let symbol_rows = stmt.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
+            normalize_rel(&row.get::<_, String>(3)?),
             row.get::<_, Option<String>>(4)?,
+            row.get::<_, i64>(5)? != 0,
         ))
     })?;
 
@@ -93,23 +124,48 @@ pub fn analyze_project_reusability(project_path: &Path) -> Result<String> {
         symbols.push(row);
     }
 
-    // 2. Fetch edges to calculate fan-in (callers)
-    let mut edge_stmt = db.conn.prepare("SELECT target_id, source_id FROM symbol_edges")?;
+    // 2. Fetch edges to calculate fan-in (callers only) and implementor counts
+    let mut edge_stmt = db.conn.prepare("SELECT target_id, source_id, edge_type FROM symbol_edges")?;
     let mut callers_map: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut impl_counts: HashMap<String, usize> = HashMap::new();
     let edge_rows = edge_stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
     })?;
-    for (target, source) in edge_rows.flatten() {
-        callers_map.entry(target).or_default().insert(source);
+    for (target, source, etype) in edge_rows.flatten() {
+        if matches!(etype.as_str(), "calls" | "dynamic_dispatch") {
+            callers_map.entry(target.clone()).or_default().insert(source);
+        }
+        if etype == "implements_trait" {
+            *impl_counts.entry(target).or_insert(0) += 1;
+        }
     }
 
-    // 3. Compute reusable symbol rankings
+    // 3. Collect base abstractions and reusable symbol rankings
+    let mut base_abstractions = Vec::new();
     let mut reusable_symbols = Vec::new();
-    for (id, name, kind, file_path, sig) in &symbols {
+    for (id, name, kind, file_path, sig, is_abstract) in &symbols {
+        if is_test_file_path(file_path) {
+            continue;
+        }
         let callers = callers_map.get(id).map(|c| c.iter().cloned().collect::<Vec<_>>()).unwrap_or_default();
         let fan_in = callers.len();
+        let impl_count = impl_counts.get(id).copied().unwrap_or(0);
         let is_shared = is_shared_path(file_path);
-        let is_public = sig.as_ref().map(|s| s.contains("pub ") || s.contains("export ")).unwrap_or(false);
+        let is_public = sig
+            .as_ref()
+            .map(|s| s.contains("pub ") || s.contains("export ") || s.contains("public "))
+            .unwrap_or(false);
+
+        if *is_abstract || is_abstraction_symbol(name, kind, sig.as_deref(), impl_count) {
+            base_abstractions.push(BaseAbstractionEntry {
+                name: name.clone(),
+                file_path: file_path.clone(),
+                kind: kind.clone(),
+                implementor_count: impl_count,
+                is_shared_location: is_shared,
+                signature: sig.as_deref().and_then(|s| s.lines().next()).unwrap_or("").trim().to_string(),
+            });
+        }
 
         if is_shared || fan_in > 0 {
             let score = calculate_reusability_score(fan_in, is_shared, is_public);
@@ -124,62 +180,139 @@ pub fn analyze_project_reusability(project_path: &Path) -> Result<String> {
             });
         }
     }
-    reusable_symbols.sort_by(|a, b| b.reusability_score.partial_cmp(&a.reusability_score).unwrap_or(std::cmp::Ordering::Equal));
+    base_abstractions.sort_by(|a, b| {
+        b.implementor_count
+            .cmp(&a.implementor_count)
+            .then_with(|| b.is_shared_location.cmp(&a.is_shared_location))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.file_path.cmp(&b.file_path))
+    });
+    reusable_symbols.sort_by(|a, b| {
+        b.reusability_score
+            .partial_cmp(&a.reusability_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.file_path.cmp(&b.file_path))
+            .then_with(|| a.name.cmp(&b.name))
+    });
 
-    // 4. ML Semantic Duplicate Detection across different files
+    // 4. ML Semantic Duplicate Detection across different files (same kind group: callables vs types)
+    let active_model =
+        crate::ml::embeddings::code_model::active_code_embedding_model_id(project_path);
     let mut vec_stmt = db.conn.prepare(
-        "SELECT s.id, s.name, s.file_path, sv.vector FROM symbols s JOIN symbol_vectors sv ON s.id = sv.symbol_id WHERE s.kind IN ('function', 'method')"
+        "SELECT s.id, s.name, s.kind, s.file_path, s.signature, sv.vector
+         FROM symbols s
+         JOIN symbol_vectors sv ON s.id = sv.symbol_id
+         WHERE sv.model_version = ?1
+           AND s.kind IN ('function', 'method', 'class', 'struct', 'record', 'type')
+         ORDER BY s.id ASC"
     )?;
-    let vec_rows = vec_stmt.query_map([], |row| {
-        let raw_bytes: Vec<u8> = row.get(3)?;
+    let vec_rows = vec_stmt.query_map(rusqlite::params![active_model], |row| {
+        let raw_bytes: Vec<u8> = row.get(5)?;
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
+            normalize_rel(&row.get::<_, String>(3)?),
+            row.get::<_, Option<String>>(4)?.unwrap_or_default(),
             bytes_to_f32_vec(&raw_bytes),
         ))
     })?;
 
-    let mut function_vectors = Vec::new();
+    let mut symbol_vectors = Vec::new();
     for row in vec_rows.flatten() {
-        if !row.3.is_empty() {
-            function_vectors.push(row);
+        if !row.5.is_empty()
+            && !is_test_file_path(&row.3)
+            && (row.2 != "type" || is_go_struct_sig(&row.4.to_ascii_lowercase()))
+        {
+            symbol_vectors.push(row);
         }
     }
 
-    let mut clone_pairs = Vec::new();
-    let count = function_vectors.len();
+    let mut best_pairs: HashMap<ClonePairKey, SemanticClonePair> = HashMap::new();
+    let count = symbol_vectors.len();
     for i in 0..count {
         for j in (i + 1)..count {
-            let (_id_a, name_a, file_a, vec_a) = &function_vectors[i];
-            let (_id_b, name_b, file_b, vec_b) = &function_vectors[j];
+            let (_id_a, name_a, kind_a, file_a, sig_a, vec_a) = &symbol_vectors[i];
+            let (_id_b, name_b, kind_b, file_b, sig_b, vec_b) = &symbol_vectors[j];
+            let same_group =
+                is_concrete_type_sym(kind_a, sig_a) == is_concrete_type_sym(kind_b, sig_b);
 
-            if file_a != file_b {
+            let cmp_a = normalize_cmp(file_a);
+            let cmp_b = normalize_cmp(file_b);
+            if cmp_a != cmp_b && same_group {
                 let sim = compute_cosine_similarity(vec_a, vec_b);
                 if sim >= 0.88 {
-                    clone_pairs.push(SemanticClonePair {
-                        symbol_a: name_a.clone(),
-                        file_a: file_a.clone(),
-                        symbol_b: name_b.clone(),
-                        file_b: file_b.clone(),
-                        similarity: sim,
-                        recommendation: format!("Consider extracting into shared module (e.g. `shared/{}` or common helper)", name_a),
-                    });
+                    let (pair_key, swapped) = canonical_clone_key(&cmp_a, name_a, &cmp_b, name_b);
+                    let (sym_a, f_a, sym_b, f_b) = if swapped {
+                        (name_b, file_b, name_a, file_a)
+                    } else {
+                        (name_a, file_a, name_b, file_b)
+                    };
+                    if best_pairs
+                        .get(&pair_key)
+                        .is_none_or(|prev| sim > prev.similarity)
+                    {
+                        best_pairs.insert(
+                            pair_key,
+                            SemanticClonePair {
+                                symbol_a: sym_a.clone(),
+                                file_a: f_a.clone(),
+                                symbol_b: sym_b.clone(),
+                                file_b: f_b.clone(),
+                                similarity: sim,
+                                recommendation: format!(
+                                    "Consider extending/extracting into shared module (e.g. `shared/{}` or common base)",
+                                    sym_a
+                                ),
+                            },
+                        );
+                    }
                 }
             }
         }
     }
-    clone_pairs.sort_by(|a, b| b.similarity.partial_cmp(&a.similarity).unwrap_or(std::cmp::Ordering::Equal));
+    let mut clone_pairs: Vec<SemanticClonePair> = best_pairs.into_values().collect();
+    clone_pairs.sort_by(|a, b| {
+        b.similarity
+            .partial_cmp(&a.similarity)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.file_a.cmp(&b.file_a))
+            .then_with(|| a.symbol_a.cmp(&b.symbol_a))
+            .then_with(|| a.file_b.cmp(&b.file_b))
+            .then_with(|| a.symbol_b.cmp(&b.symbol_b))
+    });
 
-    Ok(format_reusable_report(&reusable_symbols, &clone_pairs))
+    Ok(format_reusable_report(&base_abstractions, &reusable_symbols, &clone_pairs))
+}
+
+fn escape_md_cell(raw: &str) -> String {
+    raw.replace('|', "\\|")
 }
 
 pub fn format_reusable_report(
+    base_abstractions: &[BaseAbstractionEntry],
     reusable_symbols: &[ReusableSymbol],
     clone_pairs: &[SemanticClonePair],
 ) -> String {
     let mut out = String::new();
     out.push_str("# Code Reusability & Shared Function Analysis\n\n");
+
+    if !base_abstractions.is_empty() {
+        out.push_str("### Existing Base Classes, Interfaces & Traits (Extend/Implement Before Creating New)\n\n");
+        out.push_str("| Symbol | Location | Kind | Implementors | Signature |\n");
+        out.push_str("|---|---|---|---|---|\n");
+        for abs in base_abstractions.iter().take(20) {
+            out.push_str(&format!(
+                "| `{}` | `{}` | `{}` | {} | `{}` |\n",
+                abs.name,
+                abs.file_path,
+                abs.kind,
+                abs.implementor_count,
+                escape_md_cell(&abs.signature)
+            ));
+        }
+        out.push('\n');
+    }
 
     if !reusable_symbols.is_empty() {
         out.push_str("### Identified Shared / Highly-Reusable Functions\n\n");
@@ -206,11 +339,11 @@ pub fn format_reusable_report(
                 clone.similarity * 100.0, clone.recommendation
             ));
         }
-        out.push_str("\n**Action**: Unify duplicated logic into a shared helper module.\n");
+        out.push_str("\n**Action**: Unify duplicated logic into a shared helper module or base abstraction.\n");
     }
 
-    if reusable_symbols.is_empty() && clone_pairs.is_empty() {
-        out.push_str("No duplicate or cross-module shared symbols detected in the current index.\n");
+    if base_abstractions.is_empty() && reusable_symbols.is_empty() && clone_pairs.is_empty() {
+        out.push_str("No duplicate, base abstraction, or cross-module shared symbols detected in the current index.\n");
     }
 
     out
@@ -228,5 +361,110 @@ mod tests {
         assert!(!is_shared_path("src/features/login/login_view.rs"));
         assert_eq!(calculate_reusability_score(3, true, true), 12.5);
         assert_eq!(calculate_reusability_score(0, false, false), 0.0);
+
+        let bases = vec![BaseAbstractionEntry {
+            name: "BaseGateway".into(),
+            file_path: "src/payments/base.py".into(),
+            kind: "class".into(),
+            implementor_count: 2,
+            is_shared_location: false,
+            signature: "class BaseGateway(ABC): # int | str".into(),
+        }];
+        let report = format_reusable_report(&bases, &[], &[]);
+        assert!(report.contains("Existing Base Classes, Interfaces & Traits"));
+        assert!(report.contains("`BaseGateway`") && report.contains("| 2 |"));
+        assert!(report.contains(r"int \| str"));
+
+        // Verify analyze_project_reusability keeps max similarity per (file, name) pair across overloads
+        let temp = std::env::temp_dir().join(format!("ag_reus_dedup_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join(".agent-context")).unwrap();
+        let db_path = temp.join(".agent-context").join("code_graph.db");
+        let mut conn = rusqlite::Connection::open(&db_path).unwrap();
+        crate::context::db::schema::init_schema(&mut conn).unwrap();
+        for f in ["src/a.rs", r".\src\b.rs"] {
+            conn.execute(
+                "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES (?1, 'h', 1, 1, 1)",
+                rusqlite::params![f],
+            ).unwrap();
+        }
+        for (id, f) in [("a1", "src/a.rs"), ("a2", "src/a.rs"), ("b1", r".\src\b.rs")] {
+            conn.execute(
+                "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES (?1, 'parse', 'method', ?2, 1, 5, 'fn parse()')",
+                rusqlite::params![id, f],
+            ).unwrap();
+        }
+        let active_model = crate::ml::embeddings::code_model::active_code_embedding_model_id(&temp);
+        let v_89: Vec<u8> = [0.89f32, 0.456, 0.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let v_100: Vec<u8> = [1.0f32, 0.0, 0.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        for (id, v) in [("a1", &v_89), ("a2", &v_100), ("b1", &v_100)] {
+            conn.execute(
+                "INSERT INTO symbol_vectors (symbol_id, vector, model_version, created_at) VALUES (?1, ?2, ?3, 1)",
+                rusqlite::params![id, v, active_model],
+            ).unwrap();
+        }
+        // Mismatched model vector must be excluded from cross-model cosine comparison
+        conn.execute(
+            "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES ('src/c.rs', 'h', 1, 1, 1)",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES ('c1', 'legacy_parse', 'method', 'src/c.rs', 1, 5, 'fn legacy_parse()')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO symbol_vectors (symbol_id, vector, model_version, created_at) VALUES ('c1', ?1, 'stale-other-model', 1)",
+            rusqlite::params![&v_100],
+        ).unwrap();
+        drop(conn);
+        let full_report = analyze_project_reusability(&temp).unwrap();
+        assert_eq!(full_report.matches("`src/a.rs:parse`").count(), 1, "got: {full_report}");
+        assert!(full_report.contains("`src/b.rs:parse`") && !full_report.contains(r".\src\b.rs"), "got: {full_report}");
+        assert!(!full_report.contains("legacy_parse"), "stale model vector leaked into clones: {full_report}");
+        assert!(full_report.contains("100.0%"), "got: {full_report}");
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_reusability_fan_in_excludes_implements_trait_and_uses_is_abstract() {
+        let temp = std::env::temp_dir().join(format!("ag_reus_edges_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join(".agent-context")).unwrap();
+        let db_path = temp.join(".agent-context").join("code_graph.db");
+        let mut conn = rusqlite::Connection::open(&db_path).unwrap();
+        crate::context::db::schema::init_schema(&mut conn).unwrap();
+        for f in ["src/sink.hpp", "src/impl.hpp", "src/util.java"] {
+            conn.execute(
+                "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES (?1, 'h', 1, 1, 1)",
+                rusqlite::params![f],
+            ).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature, is_abstract) VALUES ('sink', 'StreamSink', 'class', 'src/sink.hpp', 1, 5, 'class StreamSink', 1)",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES ('impl', 'FileSink', 'class', 'src/impl.hpp', 1, 5, 'class FileSink : public StreamSink')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES ('fn', 'formatId', 'method', 'src/util.java', 1, 5, 'public static String formatId()')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, confidence, category) VALUES ('impl', 'sink', 'implements_trait', 1.0, 1.0, 'structural')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, confidence, category) VALUES ('impl', 'fn', 'calls', 1.0, 1.0, 'symbol')",
+            [],
+        ).unwrap();
+        drop(conn);
+
+        let report = analyze_project_reusability(&temp).unwrap();
+        assert!(report.contains("| `StreamSink` | `src/sink.hpp` | `class` | 1 | `class StreamSink` |"), "abstract C++ class missing: {report}");
+        assert!(!report.contains("| `StreamSink` | `src/sink.hpp` | `class` | 1 | No |"), "implements_trait inflated fan_in: {report}");
+        assert!(report.contains("| `formatId` | `src/util.java` | `method` | 1 | No | 3.5 |"), "public visibility missing in score: {report}");
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

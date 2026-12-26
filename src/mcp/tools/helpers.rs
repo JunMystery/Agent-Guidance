@@ -4,8 +4,10 @@ use crate::context::scanner::scan_project;
 use crate::context::watcher::{is_watching, start_watching};
 use crate::mcp::state::ServerState;
 
+#[cfg(test)]
+pub use super::helpers_path::validate_path_scoped;
 pub use super::helpers_path::{
-    detect_project_path, detect_project_path_with_targets, validate_path, validate_path_scoped,
+    detect_project_path, detect_project_path_with_targets, validate_path,
     validate_path_scoped_normalized,
 };
 pub use super::helpers_spec::TargetPathSpec;
@@ -113,10 +115,6 @@ pub fn ensure_indexed(proj_path: &Path) -> Option<CodeGraphDb> {
         }
     }
     Some(db)
-}
-
-pub fn embed_query_for_project(proj_path: &Path, query: &str) -> Option<Vec<f32>> {
-    embed_query_with_model_for_project(proj_path, query).map(|(_, vec)| vec)
 }
 
 pub fn embed_query_with_model_for_project(

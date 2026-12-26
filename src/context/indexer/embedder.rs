@@ -124,6 +124,20 @@ fn embed_symbols_batched_inner(
     embed_symbol_rows(db, proj_path, unindexed, &lookup_version, batch_size, explicit_model)
 }
 
+struct InvalidateOnDrop<'a> {
+    db: &'a CodeGraphDb,
+    table: &'static str,
+    dirty: bool,
+}
+
+impl Drop for InvalidateOnDrop<'_> {
+    fn drop(&mut self) {
+        if self.dirty {
+            self.db.invalidate_vector_cache(self.table);
+        }
+    }
+}
+
 fn embed_symbol_rows(
     db: &CodeGraphDb,
     proj_path: Option<&Path>,
@@ -137,7 +151,11 @@ fn embed_symbol_rows(
     }
 
     let mut cache_hits = 0;
-    let mut wrote_any = false;
+    let mut inv_guard = InvalidateOnDrop {
+        db,
+        table: "symbol_vectors",
+        dirty: false,
+    };
     let mut misses = Vec::new();
 
     for (id, name, kind, file_path, sig, parent, receiver) in unindexed {
@@ -153,7 +171,7 @@ fn embed_symbol_rows(
 
         if let Ok(Some(cached_vec)) = db.get_cached_embedding_for_model(&p_hash, lookup_version) {
             if db.store_symbol_vector_no_invalidate(&id, &cached_vec, lookup_version).is_ok() {
-                wrote_any = true;
+                inv_guard.dirty = true;
             }
             cache_hits += 1;
         } else {
@@ -162,17 +180,11 @@ fn embed_symbol_rows(
     }
 
     if misses.is_empty() {
-        if wrote_any {
-            db.invalidate_vector_cache("symbol_vectors");
-        }
         return Ok(cache_hits);
     }
 
     let texts: Vec<&str> = misses.iter().map(|m| m.2.as_str()).collect();
     let Some((detected_version, vectors)) = run_embed_batch(proj_path, &texts, batch_size)? else {
-        if wrote_any {
-            db.invalidate_vector_cache("symbol_vectors");
-        }
         return Ok(cache_hits);
     };
     let active_version = explicit_model.unwrap_or(&detected_version);
@@ -180,13 +192,10 @@ fn embed_symbol_rows(
     let mut fresh_embedded = 0;
     for ((id, p_hash, _), vec) in misses.iter().zip(vectors.iter()) {
         if db.store_symbol_vector_no_invalidate(id, vec, active_version).is_ok() {
-            wrote_any = true;
+            inv_guard.dirty = true;
         }
         let _ = db.store_cached_embedding(p_hash, vec, active_version);
         fresh_embedded += 1;
-    }
-    if wrote_any {
-        db.invalidate_vector_cache("symbol_vectors");
     }
 
     Ok(cache_hits + fresh_embedded)
@@ -248,7 +257,11 @@ fn embed_chunk_rows(
     }
 
     let mut cache_hits = 0;
-    let mut wrote_any = false;
+    let mut inv_guard = InvalidateOnDrop {
+        db,
+        table: "chunk_vectors",
+        dirty: false,
+    };
     let mut misses = Vec::new();
 
     for (chunk_id, file_path, start, end, text) in unindexed {
@@ -257,7 +270,7 @@ fn embed_chunk_rows(
 
         if let Ok(Some(cached_vec)) = db.get_cached_embedding_for_model(&p_hash, lookup_version) {
             if db.store_chunk_vector_no_invalidate(chunk_id, &cached_vec, lookup_version).is_ok() {
-                wrote_any = true;
+                inv_guard.dirty = true;
             }
             cache_hits += 1;
         } else {
@@ -266,17 +279,11 @@ fn embed_chunk_rows(
     }
 
     if misses.is_empty() {
-        if wrote_any {
-            db.invalidate_vector_cache("chunk_vectors");
-        }
         return Ok(cache_hits);
     }
 
     let texts: Vec<&str> = misses.iter().map(|m| m.2.as_str()).collect();
     let Some((detected_version, vectors)) = run_embed_batch(proj_path, &texts, batch_size)? else {
-        if wrote_any {
-            db.invalidate_vector_cache("chunk_vectors");
-        }
         return Ok(cache_hits);
     };
     let active_version = explicit_model.unwrap_or(&detected_version);
@@ -284,13 +291,10 @@ fn embed_chunk_rows(
     let mut fresh_embedded = 0;
     for ((chunk_id, p_hash, _), vec) in misses.iter().zip(vectors.iter()) {
         if db.store_chunk_vector_no_invalidate(*chunk_id, vec, active_version).is_ok() {
-            wrote_any = true;
+            inv_guard.dirty = true;
         }
         let _ = db.store_cached_embedding(p_hash, vec, active_version);
         fresh_embedded += 1;
-    }
-    if wrote_any {
-        db.invalidate_vector_cache("chunk_vectors");
     }
 
     Ok(cache_hits + fresh_embedded)

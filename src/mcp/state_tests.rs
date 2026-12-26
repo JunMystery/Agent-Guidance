@@ -25,11 +25,12 @@
         assert!(!state.edit_authorized);
         assert!(state.set_stage("Build").is_err());
 
-        assert!(state.process_user_message("Looks good, proceed!"));
+        assert!(ServerState::is_approval_message("Looks good, proceed!"));
+        state.approve_plan();
         assert!(state.plan_approved);
         assert!(state.set_stage("Build").is_ok());
 
-        // Fix circuit breaker persists across Test_Recheck loops and trips on 4th Fix attempt
+        // Fix circuit breaker persists across Test_Recheck loops and trips on (max_fix_attempts + 1)th entry
         for expected in 1..=3 {
             assert_eq!(state.set_stage("Fix").unwrap(), "Fix");
             assert_eq!(state.fix_attempts, expected);
@@ -41,6 +42,42 @@
         assert_eq!(state.workflow_stage, "Ask_Revise");
         assert!(!state.plan_approved && !state.edit_authorized);
         assert_eq!(state.fix_attempts, 0);
+
+        // Transitioning back to Plan resets fix_attempts and failure tracking
+        state.approve_plan();
+        assert_eq!(state.set_stage("Fix").unwrap(), "Fix");
+        assert_eq!(state.fix_attempts, 1);
+        state.record_failure_signature("sig1".into(), "err".into(), String::new());
+        assert_eq!(state.set_stage("Plan").unwrap(), "Plan");
+        assert_eq!(state.fix_attempts, 0);
+        assert!(state.failure_signature_counts.is_empty());
+
+        // max_fix_attempts = 1 allows 1 Fix entry and trips on the 2nd
+        let cfg_dir = std::env::temp_dir().join(format!("ag_max_fix_one_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cfg_dir);
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::write(cfg_dir.join(".agent-guidance.toml"), "[workflow]\nmax_fix_attempts = 1\n").unwrap();
+        let mut s_one = ServerState::new();
+        s_one.project_path = Some(cfg_dir.to_string_lossy().to_string());
+        s_one.priority_gate_pass();
+        s_one.approve_plan();
+        assert_eq!(s_one.set_stage("Fix").unwrap(), "Fix");
+        assert_eq!(s_one.fix_attempts, 1);
+        assert!(s_one.set_stage("Fix").unwrap_err().contains("Circuit breaker"));
+        let _ = std::fs::remove_dir_all(&cfg_dir);
+
+        // Transition guards: block unapproved Test_Recheck and premature jumps to Proposal
+        let mut guard_state = ServerState::new();
+        guard_state.priority_gate_pass();
+        assert!(guard_state.set_stage("Test_Recheck").is_err());
+        assert!(guard_state.set_stage("Proposal").is_err());
+        assert!(guard_state.set_stage("Plan").is_ok());
+        assert!(guard_state.set_stage("Proposal").is_err());
+        guard_state.approve_plan();
+        assert!(guard_state.set_stage("Build").is_ok());
+        assert!(guard_state.set_stage("Ask_Revise").is_ok());
+        assert!(!guard_state.plan_approved && !guard_state.edit_authorized);
+        assert!(guard_state.set_stage("Proposal").is_err());
     }
 
     #[test]
@@ -50,14 +87,10 @@
             "Execute migration script in test sandbox",
             "No, cancel and reject this plan",
         ] {
-            let mut s = ServerState::new();
-            assert!(!s.process_user_message(rejected), "Should reject: {rejected}");
-            assert!(!s.plan_approved);
+            assert!(!ServerState::is_approval_message(rejected), "Should reject: {rejected}");
         }
         for accepted in ["chốt triển khai đi bro", "đồng ý duyệt", "OK, go ahead"] {
-            let mut s = ServerState::new();
-            assert!(s.process_user_message(accepted), "Should accept: {accepted}");
-            assert!(s.plan_approved);
+            assert!(ServerState::is_approval_message(accepted), "Should accept: {accepted}");
         }
     }
 
@@ -178,6 +211,7 @@
 
         fs::write(&path, serde_json::json!({"status": "PASSED", "timestamp": now, "session_id": s_scope.session_id, "project_path": dir.to_string_lossy()}).to_string()).unwrap();
         assert!(s_scope.priority_gate_check().is_ok());
+        assert_eq!(s_scope.workflow_stage, "Plan");
 
         // Corrupt legacy session.json falls back cleanly
         fs::write(dir.join(".agent-context").join("session.json"), "{broken json").unwrap();

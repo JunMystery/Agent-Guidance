@@ -9,6 +9,7 @@ pub struct HybridVectorSearchResult {
     pub hits: Vec<(f32, SkillItem)>,
     pub query_vec: Option<Vec<f32>>,
     pub candidate_vectors: HashMap<String, Vec<f32>>,
+    pub raw_scores: HashMap<String, f32>,
 }
 
 #[inline]
@@ -24,6 +25,15 @@ fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
             .any(|w| w.eq_ignore_ascii_case(nb));
     }
     haystack.to_lowercase().contains(needle_lower)
+}
+
+pub(crate) fn gpu_matrix_matches(
+    matrix: &super::gpu::GpuSkillMatrix,
+    fingerprint: u64,
+    count: usize,
+    model_id: &str,
+) -> bool {
+    matrix.fingerprint == fingerprint && matrix.count == count && matrix.model_id == model_id
 }
 
 pub fn hybrid_vector_search(
@@ -44,6 +54,7 @@ pub fn hybrid_vector_search_with_context(
             hits: Vec::new(),
             query_vec: None,
             candidate_vectors: HashMap::new(),
+            raw_scores: HashMap::new(),
         };
     }
 
@@ -70,7 +81,7 @@ pub fn hybrid_vector_search_with_context(
         _ => (None::<Vec<f32>>, Arc::new(Vec::new())),
     };
 
-    let mut scored: Vec<(f32, usize)> = Vec::new();
+    let mut scored: Vec<(f32, f32, usize)> = Vec::new();
     if let Some(ref qv) = q_vec
         && !c_vecs.is_empty() {
             let fingerprint = catalog_fingerprint(candidates);
@@ -78,7 +89,7 @@ pub fn hybrid_vector_search_with_context(
                 let gpu_slot = GPU_SKILL_MATRIX.get_or_init(|| RwLock::new(None));
                 if let Ok(guard) = gpu_slot.read() {
                     if let Some(ref matrix) = *guard {
-                        if matrix.fingerprint == fingerprint && matrix.count == candidates.len() {
+                        if gpu_matrix_matches(matrix, fingerprint, candidates.len(), model.model_id()) {
                             matrix.score_query(qv, &model.device).ok()
                         } else {
                             None
@@ -143,14 +154,16 @@ pub fn hybrid_vector_search_with_context(
                 }
 
                 let score = base_score + exact_name_boost + lexical_boost.min(0.25);
-                scored.push((score, i));
+                scored.push((score, base_score, i));
             }
 
-            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            scored.sort_by(|a, b| b.0.total_cmp(&a.0));
             let mut hits = Vec::with_capacity(top_k.min(scored.len()));
             let mut candidate_vectors = HashMap::with_capacity(top_k.min(scored.len()));
-            for (s, i) in scored.into_iter().take(top_k) {
+            let mut raw_scores = HashMap::with_capacity(top_k.min(scored.len()));
+            for (s, raw_s, i) in scored.into_iter().take(top_k) {
                 let item = candidates[i].clone();
+                raw_scores.insert(item.name.clone(), raw_s);
                 if let Some(vec_i) = c_vecs.get(i) {
                     candidate_vectors.insert(item.name.clone(), vec_i.clone());
                 }
@@ -160,6 +173,7 @@ pub fn hybrid_vector_search_with_context(
                 hits,
                 query_vec: q_vec,
                 candidate_vectors,
+                raw_scores,
             };
         }
 
@@ -222,7 +236,7 @@ pub fn hybrid_vector_search_with_context(
         }
 
         if score > 0.0 || query.is_empty() {
-            scored.push((score, i));
+            scored.push((score, 0.0, i));
         }
     }
 
@@ -230,12 +244,13 @@ pub fn hybrid_vector_search_with_context(
     let hits = scored
         .into_iter()
         .take(top_k)
-        .map(|(s, i)| (s, candidates[i].clone()))
+        .map(|(s, _, i)| (s, candidates[i].clone()))
         .collect();
     HybridVectorSearchResult {
         hits,
         query_vec: q_vec,
         candidate_vectors: HashMap::new(),
+        raw_scores: HashMap::new(),
     }
 }
 

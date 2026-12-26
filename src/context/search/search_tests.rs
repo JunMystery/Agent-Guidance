@@ -197,6 +197,27 @@ fn test_hybrid_rrf_nl_code_bypass_and_model_isolation() {
     let iso_res = execute_ranked_search_for_model(&iso_db, "jwt middleware token signer", Some("universal"), 5, Some("snowflake-arctic-embed-s"), |_| Some(vec![1.0, 0.0, 0.0]));
     assert_eq!((iso_res.source, iso_res.results.len(), iso_res.results[0].path.as_str(), iso_res.results[0].source), ("hybrid_rrf", 1, "src/auth.rs", "hybrid_rrf"));
     assert!(iso_res.results[0].score > 1.5, "got {}", iso_res.results[0].score);
+    assert!(iso_res.top_raw_vector_score.is_some_and(|s| (s - 0.9).abs() < 1e-4));
+
+    // Overlapping symbol + chunk lines fuse into one hybrid_rrf entry; low raw vector score preserved
+    let overlap_db = CodeGraphDb::open(&temp_dir.join("overlap.db")).unwrap();
+    overlap_db.upsert_file("src/pay.rs", "hp", 100, 0).unwrap();
+    overlap_db
+        .insert_symbol_full("s_pay", "charge_card", "function", "src/pay.rs", None, 10, 30, Some("fn charge_card()"), Some("rust"), None, None)
+        .unwrap();
+    let cid = overlap_db
+        .insert_chunk("src/pay.rs", 8, 28, "h_chunk", "billing helper charge_card flow")
+        .unwrap();
+    overlap_db.store_chunk_vector(cid, &[0.46, 0.0, 0.0], "m1").unwrap();
+    let overlap_res = execute_ranked_search_for_model(&overlap_db, "billing flow", Some("universal"), 5, Some("m1"), |_| Some(vec![1.0, 0.0, 0.0]));
+    assert_eq!(overlap_res.results.len(), 1, "overlapping symbol & chunk must fuse: {:?}", overlap_res.results);
+    assert!(overlap_res.top_raw_vector_score.is_some_and(|s| (0.42..0.65).contains(&s)));
+    // Verify FTS symbol (L10) + chunk vector (L8-28) fused cleanly into hybrid_rrf
+    let fused_sym_chunk = execute_ranked_search_for_model(&overlap_db, "charge_card", Some("universal"), 5, Some("m1"), |_| Some(vec![1.0, 0.0, 0.0]));
+    assert_eq!(fused_sym_chunk.results.len(), 1, "expected 1 fused entry: {:?}", fused_sym_chunk.results);
+    assert_eq!(fused_sym_chunk.results[0].source, "hybrid_rrf");
+    assert_eq!(fused_sym_chunk.results[0].line, 10);
+    drop(overlap_db);
     drop(iso_db);
 
     drop(db);

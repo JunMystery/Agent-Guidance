@@ -38,11 +38,13 @@ pub(crate) mod context_enrich;
 pub(crate) mod context_lsp;
 pub(crate) mod context_dataflow;
 mod continuity;
-mod continuity_sessions;
+pub(crate) mod continuity_sessions;
 mod gate;
 mod gate_stage;
 pub(crate) mod gate_approval;
+pub(crate) mod gate_verification;
 pub(crate) mod gate_failure;
+pub(crate) mod gate_plan_checklist;
 pub(crate) mod gate_plan_parser;
 pub(crate) mod gate_exemptions;
 pub(crate) mod gate_edit;
@@ -262,35 +264,67 @@ pub(crate) fn build_structured_content(
 ) -> Value {
     // Inspect only the leading response header lines so source code containing
     // literal "Status: BLOCKED" (e.g. from project_context read) never causes a false block.
-    let is_blocked = raw_text.lines().take(8).any(|line| {
+    let is_workflow_tool = matches!(tool_name, "workflow_gate" | "task_pipeline");
+    let header_lines = raw_text.lines().take(8);
+    let mut is_blocked = false;
+    let mut is_partial = false;
+    for line in header_lines {
         let t = line.trim_start();
-        t.starts_with("Status: BLOCKED")
+        if t.starts_with("Status: PARTIAL_PASSED") || t.starts_with("- Status: PARTIAL_PASSED") {
+            is_partial = true;
+        }
+        if t.starts_with("Status: BLOCKED")
             || t.starts_with("- Status: BLOCKED")
             || t.starts_with("PRIORITY_REQUIRED")
             || t.starts_with("WORKFLOW_STAGE_BLOCKED")
+            || t.starts_with("SKILL_PROPOSAL_PENDING")
+            || t.starts_with("ARCHITECTURE_GATE_BLOCKED")
+            || t.starts_with("FAST_PATH_HIGH_RISK_BLOCKED")
             || t.starts_with("CONCURRENT_EDIT_CONFLICT")
             || t.starts_with("PATH_TRAVERSAL_PROHIBITED")
             || t.starts_with("HIGH_RISK_JUSTIFICATION_REQUIRED")
+            || t.starts_with("REUSE_ABSTRACTION_CHECK_REQUIRED")
+            || t.starts_with("RELATIVE_PATH_REQUIRED")
             || t.starts_with("Error:")
             || t.starts_with("Security Error:")
             || t.starts_with("Failed to ")
-    });
-    if matches!(tool_name, "workflow_gate" | "task_pipeline") {
+        {
+            is_blocked = true;
+            break;
+        }
+    }
+    if is_workflow_tool && !is_blocked {
+        // Composite `approve_plan` / `advance` responses wrap batch authorization after line 8.
+        if raw_text.contains("\nStatus: BLOCKED (0/") {
+            is_blocked = true;
+        } else if raw_text.contains("\nStatus: PARTIAL_PASSED (") {
+            is_partial = true;
+        }
+    }
+    let status = if is_blocked {
+        "blocked"
+    } else if is_partial {
+        "partial"
+    } else {
+        "ok"
+    };
+    if is_workflow_tool {
         serde_json::json!({
             "tool": tool_name,
             "operation": op,
-            "status": if is_blocked { "blocked" } else { "ok" },
+            "status": status,
             "stage": state.workflow_stage,
             "plan_approved": state.plan_approved,
             "edit_allowed": state.is_edit_allowed(),
             "fix_attempts": state.fix_attempts,
-            "verification_passed": state.verification_passed
+            "verification_passed": state.verification_passed,
+            "pending_checklist_count": state.pending_checklist_items().len()
         })
     } else {
         serde_json::json!({
             "tool": tool_name,
             "operation": op,
-            "status": if is_blocked { "blocked" } else { "ok" }
+            "status": status
         })
     }
 }

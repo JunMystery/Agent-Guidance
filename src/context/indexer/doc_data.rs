@@ -64,6 +64,7 @@ pub fn extract_doc_or_data_symbol(
         language: Some(category.as_str().to_string()),
         namespace: None,
         receiver: None,
+        is_abstract: false,
     }
 }
 

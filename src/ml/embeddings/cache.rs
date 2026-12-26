@@ -1,11 +1,9 @@
-use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use tracing::info;
 
-use crate::catalog::store::{SkillItem, SkillSource, get_embedded_skill, list_embedded_skills};
-use crate::ml::inference_pool;
+use crate::catalog::store::{SkillItem, SkillSource, load_embedded_skills};
 use super::gpu::GpuSkillMatrix;
 use super::model::EmbeddingModel;
 use super::precomputed::{
@@ -16,6 +14,7 @@ use super::precomputed::{
 #[derive(Clone)]
 pub struct PassageCache {
     pub fingerprint: u64,
+    pub model_id: String,
     pub vectors: Arc<Vec<Vec<f32>>>,
 }
 
@@ -29,9 +28,10 @@ static WARMUP_DONE: OnceLock<AtomicBool> = OnceLock::new();
 pub(crate) fn insert_passage_cache_entry(
     entries: &mut Vec<PassageCache>,
     fingerprint: u64,
+    model_id: &str,
     vectors: Arc<Vec<Vec<f32>>>,
 ) {
-    entries.retain(|entry| entry.fingerprint != fingerprint);
+    entries.retain(|entry| !(entry.fingerprint == fingerprint && entry.model_id == model_id));
     while entries.len() >= MAX_PASSAGE_CACHE_ENTRIES {
         // Prefer retaining full catalog entries (>= MIN_GPU_MATRIX_SKILLS); evict oldest small slice first.
         let evict_idx = entries
@@ -42,6 +42,7 @@ pub(crate) fn insert_passage_cache_entry(
     }
     entries.push(PassageCache {
         fingerprint,
+        model_id: model_id.to_string(),
         vectors,
     });
 }
@@ -49,6 +50,7 @@ pub(crate) fn insert_passage_cache_entry(
 pub(crate) fn store_passage_cache_into(
     cache: &RwLock<Vec<PassageCache>>,
     gpu_slot: &RwLock<Option<GpuSkillMatrix>>,
+    model_id: &str,
     vectors: Vec<Vec<f32>>,
     skills: &[SkillItem],
     allow_gpu_matrix: bool,
@@ -57,14 +59,14 @@ pub(crate) fn store_passage_cache_into(
     let vec_count = vectors.len();
     let shared = Arc::new(vectors);
     if let Ok(mut guard) = cache.write() {
-        insert_passage_cache_entry(&mut guard, fingerprint, Arc::clone(&shared));
+        insert_passage_cache_entry(&mut guard, fingerprint, model_id, Arc::clone(&shared));
     }
 
     if allow_gpu_matrix && skills.len() >= MIN_GPU_MATRIX_SKILLS && vec_count >= MIN_GPU_MATRIX_SKILLS
     {
         let (device, _) = super::device::resolve_optimal_device();
         if let Ok((gpu_matrix, dev_name)) =
-            GpuSkillMatrix::from_vectors_with_fallback(&shared, fingerprint, &device)
+            GpuSkillMatrix::from_vectors_with_fallback(&shared, fingerprint, model_id, &device)
             && let Ok(mut g_guard) = gpu_slot.write()
         {
             *g_guard = Some(gpu_matrix);
@@ -90,25 +92,40 @@ pub fn store_passage_cache_with_options(
 ) {
     let cache = PASSAGE_CACHE.get_or_init(|| RwLock::new(Vec::new()));
     let gpu_slot = GPU_SKILL_MATRIX.get_or_init(|| RwLock::new(None));
-    let _ = store_passage_cache_into(cache, gpu_slot, vectors, skills, allow_gpu_matrix);
+    let _ = store_passage_cache_into(
+        cache,
+        gpu_slot,
+        super::model::DEFAULT_EMBEDDING_MODEL_ID,
+        vectors,
+        skills,
+        allow_gpu_matrix,
+    );
 }
 
 pub(crate) fn lookup_passage_vectors_in(
     cache: &RwLock<Vec<PassageCache>>,
     skills: &[SkillItem],
+    model_id: &str,
 ) -> Option<Arc<Vec<Vec<f32>>>> {
     let fingerprint = catalog_fingerprint(skills);
     cache.read().ok().and_then(|guard| {
         guard
             .iter()
-            .find(|entry| entry.fingerprint == fingerprint && entry.vectors.len() == skills.len())
+            .find(|entry| {
+                entry.fingerprint == fingerprint
+                    && entry.model_id == model_id
+                    && entry.vectors.len() == skills.len()
+            })
             .map(|entry| entry.vectors.clone())
     })
 }
 
 pub fn lookup_passage_vectors(skills: &[SkillItem]) -> Option<Arc<Vec<Vec<f32>>>> {
     let cache = PASSAGE_CACHE.get()?;
-    lookup_passage_vectors_in(cache, skills)
+    let active_model_id = try_cached_model()
+        .map(|m| m.model_id().to_string())
+        .unwrap_or_else(|| super::model::DEFAULT_EMBEDDING_MODEL_ID.to_string());
+    lookup_passage_vectors_in(cache, skills, &active_model_id)
 }
 
 fn precomputed_vec_for_embedded<'a>(
@@ -178,17 +195,7 @@ pub fn cached_model() -> Result<std::sync::RwLockReadGuard<'static, EmbeddingMod
 }
 
 pub fn warmup_cache() {
-    let candidates: Vec<SkillItem> = list_embedded_skills()
-        .iter()
-        .filter_map(|path| {
-            get_embedded_skill(path).map(|content| SkillItem {
-                name: path.split('/').next().unwrap_or(path).to_string(),
-                relative_path: path.clone(),
-                source: SkillSource::Embedded,
-                content,
-            })
-        })
-        .collect();
+    let candidates: Vec<SkillItem> = load_embedded_skills().to_vec();
 
     let custom_onnx_env = std::env::var("AGENT_GUIDANCE_ONNX_PATH")
         .ok()
@@ -265,26 +272,29 @@ pub fn warmup_cache() {
     if !missing_indices.is_empty()
         && let Ok(guard) = cached_model()
     {
-        let missing_vecs: Vec<(usize, Option<Vec<f32>>)> = inference_pool().install(|| {
-            missing_indices
-                .par_iter()
-                .map(|&idx| {
-                    let text = candidates[idx].to_search_passage();
-                    (idx, guard.embed_text(&text, Some("passage")).ok())
-                })
-                .collect()
-        });
-        for (idx, maybe_vec) in missing_vecs {
-            slots[idx] = maybe_vec;
+        let passages: Vec<String> = missing_indices
+            .iter()
+            .map(|&idx| candidates[idx].to_search_passage())
+            .collect();
+        let refs: Vec<&str> = passages.iter().map(String::as_str).collect();
+        if let Ok(batch_vecs) = guard.embed_batch(&refs, Some("passage"), 32) {
+            for (&idx, vec) in missing_indices.iter().zip(batch_vecs) {
+                slots[idx] = Some(vec);
+            }
         }
     }
 
+    let active_model_id = try_cached_model()
+        .map(|m| m.model_id().to_string())
+        .unwrap_or_else(|| super::model::DEFAULT_EMBEDDING_MODEL_ID.to_string());
     let vecs: Vec<Vec<f32>> = slots.into_iter().flatten().collect();
     if vecs.len() == candidates.len() {
         if uses_default_model {
             save_passage_cache(&vecs, &candidates);
         }
-        store_passage_cache(vecs, &candidates);
+        let cache = PASSAGE_CACHE.get_or_init(|| RwLock::new(Vec::new()));
+        let gpu_slot = GPU_SKILL_MATRIX.get_or_init(|| RwLock::new(None));
+        let _ = store_passage_cache_into(cache, gpu_slot, &active_model_id, vecs, &candidates, true);
         mark_warmup_complete();
         info!(
             "Passage embedding warmup complete ({} skills).",
@@ -359,18 +369,19 @@ pub fn clear_passage_cache() {
 pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> Arc<Vec<Vec<f32>>> {
     let cache = PASSAGE_CACHE.get_or_init(|| RwLock::new(Vec::new()));
     let gpu_slot = GPU_SKILL_MATRIX.get_or_init(|| RwLock::new(None));
-    if let Some(vectors) = lookup_passage_vectors_in(cache, candidates) {
+    let model_id = model.model_id();
+    if let Some(vectors) = lookup_passage_vectors_in(cache, candidates, model_id) {
         return vectors;
     }
 
-    let uses_default_model = model.model_id() == super::model::DEFAULT_EMBEDDING_MODEL_ID;
+    let uses_default_model = model_id == super::model::DEFAULT_EMBEDDING_MODEL_ID;
     if uses_default_model {
         if let Some(cached) = load_precomputed_cache(candidates) {
-            return store_passage_cache_into(cache, gpu_slot, cached, candidates, true);
+            return store_passage_cache_into(cache, gpu_slot, model_id, cached, candidates, true);
         }
 
         if let Some(cached) = load_passage_cache(candidates) {
-            return store_passage_cache_into(cache, gpu_slot, cached, candidates, true);
+            return store_passage_cache_into(cache, gpu_slot, model_id, cached, candidates, true);
         }
     }
 
@@ -400,27 +411,52 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
                 .name("ag-passage-bg".to_string())
                 .spawn(move || {
                     let _guard = BgEmbedGuard;
+                    let _permit = crate::ml::bg_embed_queue().acquire();
                     if let Ok(model_guard) = cached_model() {
+                        let bg_model_id = model_guard.model_id().to_string();
                         let bg_uses_default =
-                            model_guard.model_id() == super::model::DEFAULT_EMBEDDING_MODEL_ID;
+                            bg_model_id == super::model::DEFAULT_EMBEDDING_MODEL_ID;
                         let pre_map = if bg_uses_default {
                             load_precomputed_map().map(|(_, m)| m)
                         } else {
                             None
                         };
-                        let mut vecs = Vec::with_capacity(cand_owned.len());
-                        for cand in &cand_owned {
-                            if let Some(v) = precomputed_vec_for_embedded(pre_map.as_ref(), cand) {
-                                vecs.push(v.clone());
-                            } else if let Ok(v) = model_guard.embed_text(&cand.to_search_passage(), Some("passage")) {
-                                vecs.push(v);
+                        let mut slots: Vec<Option<Vec<f32>>> = cand_owned
+                            .iter()
+                            .map(|c| precomputed_vec_for_embedded(pre_map.as_ref(), c).cloned())
+                            .collect();
+                        let bg_missing: Vec<usize> = slots
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, s)| s.is_none().then_some(i))
+                            .collect();
+                        if !bg_missing.is_empty() {
+                            let passages: Vec<String> = bg_missing
+                                .iter()
+                                .map(|&i| cand_owned[i].to_search_passage())
+                                .collect();
+                            let refs: Vec<&str> = passages.iter().map(String::as_str).collect();
+                            if let Ok(batch_vecs) = model_guard.embed_batch(&refs, Some("passage"), 32) {
+                                for (&i, vec) in bg_missing.iter().zip(batch_vecs) {
+                                    slots[i] = Some(vec);
+                                }
                             }
                         }
+                        let vecs: Vec<Vec<f32>> = slots.into_iter().flatten().collect();
                         if vecs.len() == cand_owned.len() {
                             if bg_uses_default && cand_owned.len() >= MIN_GPU_MATRIX_SKILLS {
                                 save_passage_cache(&vecs, &cand_owned);
                             }
-                            store_passage_cache(vecs, &cand_owned);
+                            let cache = PASSAGE_CACHE.get_or_init(|| RwLock::new(Vec::new()));
+                            let gpu_slot = GPU_SKILL_MATRIX.get_or_init(|| RwLock::new(None));
+                            let _ = store_passage_cache_into(
+                                cache,
+                                gpu_slot,
+                                &bg_model_id,
+                                vecs,
+                                &cand_owned,
+                                true,
+                            );
                         }
                     }
                 })
@@ -437,21 +473,21 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
         missing_indices.len(),
         candidates.len()
     );
-    let missing_vecs: Vec<(usize, Option<Vec<f32>>)> = inference_pool().install(|| {
-        missing_indices
-            .par_iter()
-            .map(|&idx| {
-                let text = candidates[idx].to_search_passage();
-                (idx, model.embed_text(&text, Some("passage")).ok())
-            })
-            .collect()
-    });
     let mut vecs: Vec<Option<Vec<f32>>> = candidates
         .iter()
         .map(|cand| precomputed_vec_for_embedded(precomputed_map.as_ref(), cand).cloned())
         .collect();
-    for (idx, maybe_vec) in missing_vecs {
-        vecs[idx] = maybe_vec;
+    if !missing_indices.is_empty() {
+        let passages: Vec<String> = missing_indices
+            .iter()
+            .map(|&idx| candidates[idx].to_search_passage())
+            .collect();
+        let refs: Vec<&str> = passages.iter().map(String::as_str).collect();
+        if let Ok(batch_vecs) = model.embed_batch(&refs, Some("passage"), 32) {
+            for (&idx, vec) in missing_indices.iter().zip(batch_vecs) {
+                vecs[idx] = Some(vec);
+            }
+        }
     }
     let vecs: Vec<Vec<f32>> = vecs.into_iter().flatten().collect();
     if vecs.len() != candidates.len() {
@@ -460,12 +496,13 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
     if uses_default_model && candidates.len() >= MIN_GPU_MATRIX_SKILLS {
         save_passage_cache(&vecs, candidates);
     }
-    store_passage_cache_into(cache, gpu_slot, vecs, candidates, true)
+    store_passage_cache_into(cache, gpu_slot, model_id, vecs, candidates, true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::store::{get_embedded_skill, list_embedded_skills};
 
     #[test]
     fn test_lookup_cached_skill_vectors_ignores_modified_workspace_override() {

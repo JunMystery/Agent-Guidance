@@ -1,6 +1,6 @@
 {
   "name": "agent-guidance",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "Cross-platform launcher for Agent Guidance Rust MCP Server & GraphRAG Intelligence Engine",
   "main": "packaging/npm/bin/agent-guidance.js",
   "bin": {

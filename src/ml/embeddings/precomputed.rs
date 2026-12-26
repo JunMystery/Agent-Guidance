@@ -1,5 +1,5 @@
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,19 +34,21 @@ pub fn skills_bin_path() -> PathBuf {
     cache_dir().join("skills.bin")
 }
 
-fn atomic_write_bytes(path: &PathBuf, data: &[u8]) {
+pub(crate) fn atomic_write_bytes_result(path: &Path, data: &[u8]) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
     let seq = PASSAGE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), seq));
-    if std::fs::write(&tmp, data).is_ok() {
-        if std::fs::rename(&tmp, path).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-    } else {
+    if let Err(err) = std::fs::write(&tmp, data).and_then(|()| std::fs::rename(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
+        return Err(err.into());
     }
+    Ok(())
+}
+
+fn atomic_write_bytes(path: &Path, data: &[u8]) {
+    let _ = atomic_write_bytes_result(path, data);
 }
 
 pub fn catalog_fingerprint(skills: &[SkillItem]) -> u64 {

@@ -82,23 +82,12 @@ pub fn is_minor_task(task: &str, arguments: &Value) -> bool {
         return false;
     }
 
-    // 1. Explicit argument flag
-    if arguments
-        .get("is_minor")
-        .or_else(|| arguments.get("fast_path"))
-        .or_else(|| arguments.get("minor"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
-        return true;
-    }
-
     let t = task.trim().to_lowercase();
     if t.is_empty() {
         return false;
     }
 
-    // 2. Negative guardrails: major/architectural changes can never be fast-path
+    // 1. Negative guardrails always win — even over explicit `is_minor: true`.
     let negative_keywords = [
         "refactor", "refactoring", "redesign", "rewrite", "rewriting",
         "migrate", "migration", "migrating", "architecture", "architectural",
@@ -109,7 +98,27 @@ pub fn is_minor_task(task: &str, arguments: &Value) -> bool {
         return false;
     }
 
-    // 3. Positive keyword heuristics (multilingual EN + VI)
+    // 2. Explicit argument flag (after negative guardrails)
+    if arguments
+        .get("is_minor")
+        .or_else(|| arguments.get("fast_path"))
+        .or_else(|| arguments.get("minor"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        return true;
+    }
+
+    // 3. Heuristic fast-path rejects tasks pairing doc keywords with major implementation verbs.
+    let major_verbs = [
+        "implement", "build", "create", "integrate", "webhook", "oauth", "billing",
+        "deploy", "auth", "triển khai", "xây dựng", "tích hợp",
+    ];
+    if contains_any_word(&t, &major_verbs) {
+        return false;
+    }
+
+    // 4. Positive keyword heuristics (multilingual EN + VI)
     let positive_keywords = [
         "typo", "spelling", "fix spelling", "fix comment", "update comment",
         "update docs", "update readme", "fix doc", "fix docs",
@@ -121,12 +130,27 @@ pub fn is_minor_task(task: &str, arguments: &Value) -> bool {
     contains_any_word(&t, &positive_keywords)
 }
 
+/// Detects short continuation/resume prompts so an active approved plan is not wiped.
+pub fn is_continuation_task(task: &str) -> bool {
+    let t = task.trim().to_lowercase();
+    if t.is_empty() || t.split_whitespace().count() > 8 {
+        return false;
+    }
+    contains_any_word(
+        &t,
+        &[
+            "continue", "resume", "keep going", "next item", "next step", "carry on",
+            "tiếp tục", "làm tiếp", "tiếp", "bước tiếp",
+        ],
+    )
+}
+
 /// Generates the concise, actionable fast-path activation response.
 pub fn build_fast_path_response(task: &str, proj_path: &Path) -> String {
     format!(
         "# Task Pipeline Activated [Minor Task Fast-Path Exemption]\n\n\
         Task: {} | Workspace: `{}` | Stage: `Build` (`plan_approved: true`, `is_fast_path: true`)\n\
-        Bypassed: skill proposal & plan file. Authorize via `project_context(read, authorize=true)` or `workflow_gate(authorize_edit)` (max 1 code or 3 doc/config files, project-adaptive soft cohesion; verify code edits).\n",
+        Bypassed: skill proposal & plan file. Authorize via `project_context(read, authorize=true)` or `workflow_gate(authorize_edit)` (max 1 code and up to 3 doc/config files, project-adaptive soft cohesion; verify code edits).\n",
         task,
         proj_path.display()
     )
@@ -149,8 +173,13 @@ mod tests {
             ("rename variable foo to bar", json!({}), true),
             ("Fix typo and refactor database schema", json!({}), false),
             ("Update docs and rewrite architecture", json!({}), false),
+            ("Refactor database schema", json!({"is_minor": true}), false),
+            ("Implement OAuth2 billing webhook and update docs", json!({}), false),
         ] {
             assert_eq!(is_minor_task(task, &args), expected, "task={task:?} args={args}");
         }
+        assert!(is_continuation_task("continue"));
+        assert!(is_continuation_task("tiếp tục làm checklist"));
+        assert!(!is_continuation_task("Build a completely new billing dashboard service"));
     }
 }

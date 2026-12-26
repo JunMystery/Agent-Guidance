@@ -113,7 +113,8 @@
         .unwrap();
         assert!(res_alpha["content"][0]["text"].as_str().unwrap().contains("Build"));
         assert_eq!(state.session_id, "conv-alpha");
-        assert!(state.priority_gate_passed && state.plan_approved);
+        // Zero-Trust: reloading a persisted session from disk resets approval/gate/edit flags.
+        assert!(!state.priority_gate_passed && !state.plan_approved && !state.edit_authorized);
         assert_eq!(state.modified_files, vec!["src/a.rs"]);
 
         let _ = std::fs::remove_dir_all(&temp_dir);

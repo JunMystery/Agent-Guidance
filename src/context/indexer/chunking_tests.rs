@@ -9,8 +9,8 @@ mod tests {
     fn test_semantic_chunking_atomic_oversized_and_fallback() {
         let code = "\n// File Header\nuse std::collections::HashMap;\nuse std::path::Path;\n\npub fn calculate_metrics(data: &[i32]) -> i32 {\n    let mut sum = 0;\n    for x in data {\n        sum += *x;\n    }\n    sum\n}\n\npub struct Config {\n    pub timeout: u64,\n}\n";
         let symbols = vec![
-            ExtractedSymbol { id: "test::function::calculate_metrics::L6".into(), name: "calculate_metrics".into(), kind: "function".into(), parent: None, start_line: 6, end_line: 12, signature: Some("pub fn calculate_metrics(data: &[i32]) -> i32".into()), language: None, namespace: None, receiver: None },
-            ExtractedSymbol { id: "test::struct::Config::L14".into(), name: "Config".into(), kind: "struct".into(), parent: None, start_line: 14, end_line: 16, signature: Some("pub struct Config".into()), language: None, namespace: None, receiver: None },
+            ExtractedSymbol { id: "test::function::calculate_metrics::L6".into(), name: "calculate_metrics".into(), kind: "function".into(), parent: None, start_line: 6, end_line: 12, signature: Some("pub fn calculate_metrics(data: &[i32]) -> i32".into()), language: None, namespace: None, receiver: None, is_abstract: false },
+            ExtractedSymbol { id: "test::struct::Config::L14".into(), name: "Config".into(), kind: "struct".into(), parent: None, start_line: 14, end_line: 16, signature: Some("pub struct Config".into()), language: None, namespace: None, receiver: None, is_abstract: false },
         ];
         let chunks = build_semantic_chunks("test.rs", code, &symbols, 50, 10);
         assert!(chunks.iter().any(|c| c.text.contains("use std::collections::HashMap;")));
@@ -23,7 +23,7 @@ mod tests {
             lines.push(format!("    let step_{} = {};", i, i));
         }
         lines.push("}".to_string());
-        let big_syms = vec![ExtractedSymbol { id: "test::function::big_processor::L1".into(), name: "big_processor".into(), kind: "function".into(), parent: None, start_line: 1, end_line: 102, signature: Some("pub fn big_processor()".into()), language: None, namespace: None, receiver: None }];
+        let big_syms = vec![ExtractedSymbol { id: "test::function::big_processor::L1".into(), name: "big_processor".into(), kind: "function".into(), parent: None, start_line: 1, end_line: 102, signature: Some("pub fn big_processor()".into()), language: None, namespace: None, receiver: None, is_abstract: false }];
         let big_chunks = build_semantic_chunks("test.rs", &lines.join("\n"), &big_syms, 50, 10);
         assert!(big_chunks.len() >= 2 && big_chunks[0].text.contains("pub fn big_processor") && big_chunks[1].text.contains("// Context: function big_processor (continued from L1)"));
 

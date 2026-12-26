@@ -23,7 +23,10 @@ pub(crate) fn handle(
     let proj_path = detect_project_path(proj_path_arg, state);
 
     let resp = match op {
-        "save" => handle_save(state, &proj_path),
+        "save" => {
+            learnings::matching::promote_snapshot_changed_files(&proj_path, state);
+            handle_save(state, &proj_path)
+        }
         "load" => handle_load(state, &proj_path),
         "clear" => handle_clear(&arguments, state, &proj_path),
         "learn" => {
@@ -46,6 +49,7 @@ pub(crate) fn handle(
             }
         }
         "handoff" => {
+            learnings::matching::promote_snapshot_changed_files(&proj_path, state);
             let next_action = arguments
                 .get("next_action")
                 .and_then(|n| n.as_str())
@@ -55,7 +59,10 @@ pub(crate) fn handle(
                 Err(e) => format!("Failed to generate handoff protocol: {}", e),
             }
         }
-        "diff" | "changes" => learnings::generate_session_diff_summary(&proj_path, state),
+        "diff" | "changes" => {
+            learnings::matching::promote_snapshot_changed_files(&proj_path, state);
+            learnings::generate_session_diff_summary(&proj_path, state)
+        }
         "list" | "sessions" => handle_list(state, &proj_path),
         "switch" => handle_switch(&arguments, state, &proj_path),
         _ => return Err((-32602, format!("Unknown session_continuity operation '{}'.", op))),

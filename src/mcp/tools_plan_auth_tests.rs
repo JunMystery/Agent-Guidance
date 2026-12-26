@@ -86,21 +86,21 @@ fn test_approve_plan_auto_auth_dedup_and_modularity_guard() {
     let proj = &temp;
 
     // 1. End-to-end discovery + auto-auth
-    fs::write(proj.join("implementation_plan.md"), "# Plan\n## Critical Challenge & Trade-offs\n- Keep clean boundary\n## Cross-Feature Impact\n- Review domain and adapter callers\n## Proposed Changes\n| File Path | Description |\n|---|---|\n| `src/domain/user.rs` | Domain entity |\n| `src/adapter/repo.rs` | Repository implementation |\n").unwrap();
+    fs::write(proj.join("implementation_plan.md"), "# Plan\n## Critical Challenge & Trade-offs\n- Keep clean boundary\n## Cross-Feature Impact\n- Review domain and adapter callers\n## Proposed Changes\n| File Path | Description |\n|---|---|\n| `src/domain/user.rs` | Domain entity |\n| `src/adapter/repo.rs` | Repository implementation |\n## Checklist\n- [ ] Implement user entity and repo\n").unwrap();
     let mut state = ServerState::new();
     let res = handle_approve_plan(&json!({ "justification": "Implement domain and repository" }), &mut state, true, None, proj);
     assert!(res.contains("PASSED") && res.contains("Plan Approved: true") && res.contains("Plan Artifact Auto-Auth: 2 file(s) automatically discovered") && res.contains("src/domain/user.rs") && res.contains("src/adapter/repo.rs"));
     assert!(state.edit_authorized && state.workflow_stage == "Build");
 
     // 2. Multi-tier deduplication
-    fs::write(proj.join("implementation_plan.md"), "## Critical Challenge & Trade-offs\n- Deduplicate paths\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/main.rs`: Entrypoint\n- `src/domain/user.rs`: Model\n").unwrap();
+    fs::write(proj.join("implementation_plan.md"), "## Critical Challenge & Trade-offs\n- Deduplicate paths\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/main.rs`: Entrypoint\n- `src/domain/user.rs`: Model\n## Checklist\n- [ ] Update entrypoint and model\n").unwrap();
     let mut s_dedup = ServerState::new();
     s_dedup.queue_deferred_authorization(&["src/lib.rs".to_string()]);
     let r_dedup = handle_approve_plan(&json!({ "relative_paths": ["src/main.rs"], "justification": "Multi-tier deduplication test" }), &mut s_dedup, true, None, proj);
     assert!(r_dedup.contains("Batch Pre-Authorization: 3 file(s) processed") && r_dedup.contains("Plan Artifact Auto-Auth: 1 file(s) automatically discovered") && r_dedup.contains("src/main.rs") && r_dedup.contains("src/lib.rs") && r_dedup.contains("src/domain/user.rs"));
 
     // 3. Modularity guard advisory
-    fs::write(proj.join("implementation_plan.md"), "## Critical Challenge & Trade-offs\n- Avoid vague service bag\n## Cross-Feature Impact\n- Check shared dependents\n## Proposed Changes\n| File | Action |\n|---|---|\n| `src/shared_services.rs` | Compound plural anti-pattern |\n").unwrap();
+    fs::write(proj.join("implementation_plan.md"), "## Critical Challenge & Trade-offs\n- Avoid vague service bag\n## Cross-Feature Impact\n- Check shared dependents\n## Proposed Changes\n| File | Action |\n|---|---|\n| `src/shared_services.rs` | Compound plural anti-pattern |\n## Checklist\n- [ ] Create shared module\n").unwrap();
     let mut s_mod = ServerState::new();
     let r_mod = handle_approve_plan(&json!({ "justification": "Test compound plural guard" }), &mut s_mod, true, None, proj);
     assert!(r_mod.contains("PASSED") && r_mod.contains("DOMAIN_COHESION_ADVISORY") && r_mod.contains("shared_services.rs"));

@@ -33,6 +33,31 @@ pub struct SearchExecutionResult {
     pub results: Vec<RankedResult>,
     pub intent: SearchIntent,
     pub source: &'static str,
+    pub top_raw_vector_score: Option<f32>,
+}
+
+fn find_fusion_key(
+    fused: &HashMap<(String, usize), RrfEntry>,
+    hit: &RankedResult,
+    is_symbol: bool,
+) -> (String, usize) {
+    let exact = (hit.path.clone(), hit.line);
+    if fused.contains_key(&exact) {
+        return exact;
+    }
+    let hit_end = hit.end_line.unwrap_or(hit.line);
+    // Only merge across symbol <-> chunk boundaries so distinct sibling methods never collapse.
+    fused
+        .iter()
+        .find(|((path, line), entry)| {
+            if path != &hit.path || entry.has_symbol_name == is_symbol {
+                return false;
+            }
+            let entry_end = entry.hit.end_line.unwrap_or(*line);
+            hit.line <= entry_end && *line <= hit_end
+        })
+        .map(|(k, _)| k.clone())
+        .unwrap_or(exact)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -46,7 +71,7 @@ fn accumulate_rrf_hit(
     is_vector: bool,
     is_symbol: bool,
 ) {
-    let key = (hit.path.clone(), hit.line);
+    let key = find_fusion_key(fused, &hit, is_symbol);
     if !seen_in_channel.insert(key.clone()) {
         return;
     }
@@ -60,6 +85,8 @@ fn accumulate_rrf_hit(
             entry.has_vector |= is_vector;
             if is_symbol && !entry.has_symbol_name {
                 entry.hit.name = hit.name;
+                entry.hit.line = hit.line;
+                entry.hit.end_line = hit.end_line.or(entry.hit.end_line);
                 entry.has_symbol_name = true;
             }
             if entry.hit.end_line.is_none() && hit.end_line.is_some() {
@@ -202,6 +229,7 @@ where
                 results: sorted,
                 intent,
                 source: "alias_cache",
+                top_raw_vector_score: None,
             };
         } else if !sorted.is_empty() {
             primary_source = "alias_cache";
@@ -371,6 +399,7 @@ where
     let total_lexical_hits = direct_hits.len() + sym_hits.len() + content_hits_count;
     let should_vector_search =
         !is_code_query || total_lexical_hits < limit || max_lexical_score < 0.85;
+    let mut top_raw_vector_score: Option<f32> = None;
 
     if should_vector_search && let Some(qv) = embed_fn(query) {
         let mut sym_vec_count = 0;
@@ -382,6 +411,8 @@ where
                 }
                 let mut seen = HashSet::new();
                 for (idx, v) in vec_syms.into_iter().enumerate() {
+                    top_raw_vector_score =
+                        Some(top_raw_vector_score.map_or(v.score, |prev| prev.max(v.score)));
                     let snippet = v.signature.as_ref().map(|s| {
                         if let Some(ref p) = v.parent {
                             format!("{} in {}", s, p)
@@ -420,6 +451,8 @@ where
             }
             let mut seen = HashSet::new();
             for (idx, c) in chunks.into_iter().enumerate() {
+                top_raw_vector_score =
+                    Some(top_raw_vector_score.map_or(c.score, |prev| prev.max(c.score)));
                 let snip_preview: String = c.chunk_text.chars().take(120).collect();
                 accumulate_rrf_hit(
                     &mut fused,
@@ -474,6 +507,7 @@ where
         results: sorted,
         intent,
         source: primary_source,
+        top_raw_vector_score,
     }
 }
 

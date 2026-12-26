@@ -38,6 +38,7 @@ pub fn create_graph_tables(tx: &Transaction) -> Result<()> {
             confidence REAL DEFAULT 1.0,
             category TEXT DEFAULT 'symbol',
             call_line INTEGER,
+            origin_file TEXT,
             FOREIGN KEY (source_id) REFERENCES symbols(id) ON DELETE CASCADE,
             FOREIGN KEY (target_id) REFERENCES symbols(id) ON DELETE CASCADE,
             PRIMARY KEY (source_id, target_id, edge_type)
@@ -49,6 +50,7 @@ pub fn create_graph_tables(tx: &Transaction) -> Result<()> {
     let _ = tx.execute("ALTER TABLE symbol_edges ADD COLUMN confidence REAL DEFAULT 1.0;", []);
     let _ = tx.execute("ALTER TABLE symbol_edges ADD COLUMN category TEXT DEFAULT 'symbol';", []);
     let _ = tx.execute("ALTER TABLE symbol_edges ADD COLUMN call_line INTEGER;", []);
+    let _ = tx.execute("ALTER TABLE symbol_edges ADD COLUMN origin_file TEXT;", []);
 
     tx.execute(
         "CREATE INDEX IF NOT EXISTS idx_edges_source ON symbol_edges(source_id);",
@@ -62,6 +64,10 @@ pub fn create_graph_tables(tx: &Transaction) -> Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_edges_src_tgt ON symbol_edges(source_id, target_id);",
         [],
     )?;
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS idx_edges_origin_file ON symbol_edges(origin_file);",
+        [],
+    )?;
 
     // Plan 02 & 03: Symbol Vectors
     tx.execute(
@@ -72,6 +78,10 @@ pub fn create_graph_tables(tx: &Transaction) -> Result<()> {
             created_at INTEGER NOT NULL,
             FOREIGN KEY (symbol_id) REFERENCES symbols(id) ON DELETE CASCADE
         );",
+        [],
+    )?;
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS idx_symbol_vectors_model ON symbol_vectors(model_version);",
         [],
     )?;
 

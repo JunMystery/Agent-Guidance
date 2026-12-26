@@ -119,16 +119,31 @@ impl FileQualityReport {
     }
 }
 
+fn has_pascal_test_suffix(raw_file_name: &str) -> bool {
+    let Some((stem, ext)) = raw_file_name.rsplit_once('.') else {
+        return false;
+    };
+    let ext_low = ext.to_ascii_lowercase();
+    matches!(ext_low.as_str(), "java" | "cs" | "kt" | "php" | "swift")
+        && (stem.ends_with("Test") || stem.ends_with("Tests"))
+}
+
 /// Returns true for dedicated test files so long linear test cases do not trigger function-size noise.
 pub fn is_test_file_path(rel_path: &str) -> bool {
-    let lower = rel_path.trim().replace('\\', "/").to_lowercase();
-    let file_name = Path::new(&lower)
+    let normalized = rel_path.trim().replace('\\', "/");
+    let raw_file_name = Path::new(&normalized)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("");
+    let lower = normalized.to_lowercase();
+    let file_name = raw_file_name.to_lowercase();
     lower.starts_with("tests/")
+        || lower.starts_with("test/")
+        || lower.starts_with("spec/")
+        || lower.starts_with("__tests__/")
         || lower.contains("/tests/")
-        || lower.contains("/src/test/")
+        || lower.contains("/test/")
+        || lower.contains("/spec/")
         || lower.contains("/__tests__/")
         || lower.ends_with("_test.rs")
         || lower.ends_with("_tests.rs")
@@ -138,15 +153,17 @@ pub fn is_test_file_path(rel_path: &str) -> bool {
         || lower.ends_with(".spec.tsx")
         || lower.ends_with(".test.js")
         || lower.ends_with(".spec.js")
+        || lower.ends_with(".test.jsx")
+        || lower.ends_with(".spec.jsx")
         || lower.ends_with("_test.go")
         || lower.ends_with("_test.py")
+        || lower.ends_with("_test.dart")
+        || lower.ends_with("_test.rb")
+        || lower.ends_with("_spec.rb")
         || lower.ends_with("_test.c")
         || lower.ends_with("_test.cc")
         || lower.ends_with("_test.cpp")
-        || file_name.ends_with("test.java")
-        || file_name.ends_with("tests.java")
-        || file_name.ends_with("test.cs")
-        || file_name.ends_with("tests.cs")
+        || has_pascal_test_suffix(raw_file_name)
         || (file_name.starts_with("test_") && file_name.ends_with(".py"))
 }
 

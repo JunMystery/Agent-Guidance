@@ -8,8 +8,6 @@ on:
       - 'README.md'
       - 'CHANGELOG.md'
       - 'LICENSE'
-      - 'AGENTS.md'
-      - 'GEMINI.md'
       - 'docs/**'
   pull_request:
     branches:
@@ -18,8 +16,6 @@ on:
       - 'README.md'
       - 'CHANGELOG.md'
       - 'LICENSE'
-      - 'AGENTS.md'
-      - 'GEMINI.md'
       - 'docs/**'
   workflow_dispatch:
 
@@ -55,11 +51,26 @@ jobs:
             exit 1
           fi
 
-      - name: Cargo check
-        run: cargo check --all-targets
+      - name: Cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Cargo test
-        run: cargo test --bin agent-guidance -- --nocapture
+        run: cargo test --tests
+
+      - name: Verify rule sync & project quality check
+        if: runner.os == 'Linux'
+        run: |
+          cargo run --quiet -- --sync-rules --check --project .
+          cargo run --quiet -- --check --project .
+
+  security-audit:
+    name: RustSec Advisory Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
 
   test-npm:
     name: NPM Package Tests

@@ -26,6 +26,7 @@ pub fn create_core_tables(tx: &Transaction) -> Result<()> {
             language TEXT DEFAULT 'unknown',
             namespace TEXT,
             receiver TEXT,
+            is_abstract INTEGER DEFAULT 0,
             FOREIGN KEY (file_path) REFERENCES files(path) ON DELETE CASCADE
         );",
         [],
@@ -35,6 +36,7 @@ pub fn create_core_tables(tx: &Transaction) -> Result<()> {
     let _ = tx.execute("ALTER TABLE symbols ADD COLUMN language TEXT DEFAULT 'unknown';", []);
     let _ = tx.execute("ALTER TABLE symbols ADD COLUMN namespace TEXT;", []);
     let _ = tx.execute("ALTER TABLE symbols ADD COLUMN receiver TEXT;", []);
+    let _ = tx.execute("ALTER TABLE symbols ADD COLUMN is_abstract INTEGER DEFAULT 0;", []);
 
     tx.execute(
         "CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(

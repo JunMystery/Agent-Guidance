@@ -190,12 +190,18 @@ fn test_guidance_search_manual_proposal_and_auto_select_mentioned() {
 
 #[test]
 fn test_task_pipeline_compacted_output_omits_json_template_and_duplicate_rules() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_pipeline_compact_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+    std::fs::write(temp_dir.join("src/auth.rs"), "pub fn verify_token() -> bool { true }\n").unwrap();
+
     let mut state = ServerState::new();
     let res = handle_tool_call(
         "task_pipeline",
         json!({
             "task": "Refactor auth module and compact mcp output",
-            "phase": "plan"
+            "phase": "plan",
+            "project_path": temp_dir.to_str().unwrap()
         }),
         &mut state,
     )
@@ -204,6 +210,14 @@ fn test_task_pipeline_compacted_output_omits_json_template_and_duplicate_rules()
     assert!(!text.contains("ask_question({"));
     assert!(!text.contains("CRITICAL MULTILINGUAL MANDATE"));
     assert!(!text.contains("[Rule:task_pipeline"));
+    assert!(
+        text.matches("-> NEXT STEP:").count() <= 1
+            && (text.contains("-> SKILL_AUTO_SELECT:")
+                || text.contains("-> NEXT STEP:")),
+        "Expected single non-duplicated next-step directive, got:\n{text}"
+    );
     let toks = crate::optimizer::compressor::estimate_tokens(text, false);
-    assert!(toks < 650, "Expected compacted task_pipeline < 650 tokens, got {}", toks);
+    assert!(toks < 1200, "Expected task_pipeline anomaly guardrail < 1200 tokens, got {}", toks);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }

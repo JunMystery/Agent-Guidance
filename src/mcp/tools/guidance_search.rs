@@ -201,8 +201,12 @@ pub(crate) fn handle_search(
     let cfg = current_config();
     if cfg.server.is_remote() {
         let client = crate::client::default_client();
-        match client.search_skills(&search_query, max_results) {
+        let remote_candidate_k = max_results.saturating_mul(3).clamp(max_results, 30);
+        match client.search_skills(&search_query, remote_candidate_k) {
             Ok(remote_res) => {
+                let profile =
+                    crate::catalog::language_detector::detect_language_fast(&proj_path, &search_query);
+                let task_lower = search_query.to_lowercase();
                 let mut seen_remote = std::collections::HashSet::new();
                 let mut mentioned_bucket = Vec::new();
                 let mut domain_bucket = Vec::new();
@@ -211,6 +215,17 @@ pub(crate) fn handle_search(
                 for item in remote_res.skills {
                     let is_mentioned = intent.mentioned_skills.contains(&item.name);
                     if (!is_mentioned && item.score < 0.65) || !seen_remote.insert(item.name.clone()) {
+                        continue;
+                    }
+                    if !is_mentioned
+                        && let Some(local_skill) =
+                            all_skills.iter().find(|s| s.name == item.name)
+                        && !crate::ml::llm_selector_filter::is_skill_candidate_compatible(
+                            local_skill,
+                            &task_lower,
+                            &profile,
+                        )
+                    {
                         continue;
                     }
                     if let Some(m_idx) = intent.mentioned_skills.iter().position(|m| m == &item.name) {

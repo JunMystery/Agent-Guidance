@@ -52,7 +52,12 @@ fn switch_session_state(state: &mut ServerState, clean_id: &str, proj_hint: Opti
 
     let load_root = proj_hint
         .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != ".")
+        .filter(|s| {
+            !s.is_empty()
+                && *s != "."
+                && (state.workspace_roots.is_empty()
+                    || state.is_path_inside_workspace(Path::new(s)))
+        })
         .or(state.project_path.as_deref())
         .or_else(|| state.workspace_roots.first().map(|s| s.as_str()));
 
@@ -61,9 +66,11 @@ fn switch_session_state(state: &mut ServerState, clean_id: &str, proj_hint: Opti
         if root_path.is_dir()
             && let Ok(mut loaded) = ServerState::load_session_by_id(root_path, clean_id)
         {
-            if loaded.workspace_roots.is_empty() {
-                loaded.workspace_roots = state.workspace_roots.clone();
-            }
+            crate::mcp::tools::continuity_sessions::sanitize_loaded_session_workspace(
+                &mut loaded,
+                &state.workspace_roots,
+            );
+            crate::mcp::tools::continuity_sessions::apply_zero_trust_reset(&mut loaded, false);
             if loaded.agent_client_name.is_none() {
                 loaded.agent_client_name = state.agent_client_name.clone();
             }
@@ -231,6 +238,8 @@ pub fn handle_request(
     }
 }
 
+/// Telemetry-only read classification: `daemon/handler.rs` always acquires `write_owned()`
+/// because read/diff calls still update `inspected_files`, `modified_files`, caches, and counters.
 pub fn is_read_only_request(method: &str, params: &Option<Value>) -> bool {
     match method {
         "notifications/initialized"
@@ -292,7 +301,7 @@ pub fn is_read_only_request(method: &str, params: &Option<Value>) -> bool {
                             .and_then(|a| a.get("action"))
                             .and_then(|act| act.as_str())
                             .unwrap_or("check");
-                        matches!(action, "check" | "status")
+                        matches!(action, "check" | "status" | "validate_plan")
                     }
                     "session_continuity" => {
                         let op = args

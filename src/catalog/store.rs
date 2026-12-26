@@ -29,6 +29,7 @@ type SemanticDocCacheMap =
     HashMap<(String, String), Arc<super::indexer::SkillSemanticDocument>>;
 
 static SEMANTIC_DOC_CACHE: OnceLock<RwLock<SemanticDocCacheMap>> = OnceLock::new();
+static EMBEDDED_SKILLS_CACHE: OnceLock<Vec<SkillItem>> = OnceLock::new();
 
 impl SkillItem {
     /// Returns a shared reference to the cached semantic document, extracting and memoizing it on first access.
@@ -92,24 +93,47 @@ pub fn get_embedded_skill(path: &str) -> Option<String> {
     None
 }
 
+/// Decodes the compile-time embedded skill catalog once per process.
+pub fn load_embedded_skills() -> &'static [SkillItem] {
+    EMBEDDED_SKILLS_CACHE
+        .get_or_init(|| {
+            list_embedded_skills()
+                .into_iter()
+                .filter_map(|path| {
+                    get_embedded_skill(&path).map(|content| SkillItem {
+                        name: path.split('/').next().unwrap_or(&path).to_string(),
+                        relative_path: path,
+                        source: SkillSource::Embedded,
+                        content,
+                    })
+                })
+                .collect()
+        })
+        .as_slice()
+}
+
+pub(crate) fn filter_embedded_skills(
+    embedded: &[SkillItem],
+    tombstones: &std::collections::HashSet<String>,
+) -> Vec<SkillItem> {
+    embedded
+        .iter()
+        .filter(|s| !tombstones.contains(&s.name.to_lowercase()))
+        .cloned()
+        .collect()
+}
+
+pub(crate) fn active_embedded_skills(
+    tombstones: &std::collections::HashSet<String>,
+) -> Vec<SkillItem> {
+    filter_embedded_skills(load_embedded_skills(), tombstones)
+}
+
 pub fn load_all_skills(proj_path: &Path) -> Vec<SkillItem> {
     let tombstones = super::tombstone::load_tombstones();
 
-    // 1. Embedded skills (filtered by tombstones)
-    let mut embedded = Vec::new();
-    for path in list_embedded_skills() {
-        if let Some(content) = get_embedded_skill(&path) {
-            let name = path.split('/').next().unwrap_or(&path).to_string();
-            if !tombstones.contains(&name.to_lowercase()) {
-                embedded.push(SkillItem {
-                    name,
-                    relative_path: path.clone(),
-                    source: SkillSource::Embedded,
-                    content,
-                });
-            }
-        }
-    }
+    // 1. Embedded skills (cached decode, dynamically filtered by tombstones)
+    let embedded = active_embedded_skills(&tombstones);
 
     // 2. Staged skills (override embedded skills with identical slug)
     let staged = super::staging::scan_staging_skills();
@@ -198,5 +222,20 @@ mod tests {
         assert!(owasp[0].content.contains("Defense in depth against SQLi"));
 
         let _ = fs::remove_dir_all(tmp_dir);
+    }
+
+    #[test]
+    fn test_load_embedded_skills_cached_and_filters_tombstones() {
+        let first = load_embedded_skills();
+        let second = load_embedded_skills();
+        assert!(!first.is_empty());
+        assert!(std::ptr::eq(first.as_ptr(), second.as_ptr()), "embedded catalog must be cached in OnceLock");
+
+        let target = first[0].name.to_lowercase();
+        let mut tombstones = std::collections::HashSet::new();
+        tombstones.insert(target.clone());
+        let filtered = filter_embedded_skills(first, &tombstones);
+        assert_eq!(filtered.len(), first.len() - 1);
+        assert!(filtered.iter().all(|s| s.name.to_lowercase() != target));
     }
 }

@@ -111,6 +111,7 @@ pub(crate) fn handle_cluster_read(
                 let lines: Vec<&str> = content.lines().collect();
                 let total_lines = lines.len();
                 record_valid();
+                let mut content_shown = true;
 
                 let is_exempt = crate::mcp::tools::gate_edit::is_exempt_from_loc_limit(&resolved.resolved_subpath);
                 let ext = Path::new(&resolved.resolved_subpath)
@@ -130,6 +131,7 @@ pub(crate) fn handle_cluster_read(
                             idx + 1, max_files, display_name, lang_str
                         ));
                     } else if start == 0 || start > total_lines || end < start {
+                        content_shown = false;
                         sections.push(format!(
                             "### [{}/{}] File: `{}`\n\n> [!WARNING] Requested line range ({}-{}) is out of range ({} total lines).",
                             idx + 1, max_files, display_name, start, end, total_lines
@@ -240,6 +242,9 @@ pub(crate) fn handle_cluster_read(
                         idx + 1, max_files, display_name, total_lines, total_lines, lang_str, rendered
                     ));
                 }
+                if content_shown && !resolved.is_linked {
+                    state.record_inspected_file(&resolved.resolved_subpath);
+                }
             }
             Err(e) => {
                 sections.push(format!(
@@ -292,7 +297,7 @@ pub(crate) fn handle_cluster_read(
                 } else {
                     super::helpers_auth::evaluate_read_authorization(
                         arguments,
-                        auth_root,
+                        proj_path,
                         std::slice::from_ref(abs_target),
                         state,
                     )

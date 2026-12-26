@@ -95,7 +95,8 @@ fn test_select_skill_singular_alias_and_logging() {
     );
     assert!(res_name.is_ok(), "select_skill with name alias failed: {:?}", res_name);
 
-    // Verify stats query top_skills records custom-audit
+    // Verify stats query top_skills records custom-audit (flush async logger first)
+    crate::mcp::db::logger::flush_usage_logs();
     let db_path = crate::mcp::db::get_db_path();
     let stats = crate::dashboard::stats_query::query_usage_stats(&db_path, None, "past_24h").expect("query stats");
     let top = stats["top_skills"].as_array().expect("top skills array");

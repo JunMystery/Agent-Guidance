@@ -27,7 +27,13 @@ pub fn discover_skills_two_stage(
         stage1_ctx.query_vec.as_deref(),
         Some(&stage1_ctx.candidate_vectors),
     );
-    let stage1_reranked = selector.rerank(search_query, stage1_gated, &profile, 20);
+    let stage1_reranked = selector.rerank_with_raw_scores(
+        search_query,
+        stage1_gated,
+        &profile,
+        20,
+        Some(&stage1_ctx.raw_scores),
+    );
 
     let high_conf_count = stage1_reranked.iter().filter(|(score, _)| *score >= 0.70).count();
 
@@ -45,7 +51,13 @@ pub fn discover_skills_two_stage(
             stage2_ctx.query_vec.as_deref(),
             Some(&stage2_ctx.candidate_vectors),
         );
-        let stage2_reranked = selector.rerank(search_query, stage2_gated, &profile, 20);
+        let stage2_reranked = selector.rerank_with_raw_scores(
+            search_query,
+            stage2_gated,
+            &profile,
+            20,
+            Some(&stage2_ctx.raw_scores),
+        );
 
         // Merge stage1 and stage2 (preferring higher scores)
         let mut merged = stage1_reranked;

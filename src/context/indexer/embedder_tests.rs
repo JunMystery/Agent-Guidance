@@ -160,4 +160,40 @@ mod tests {
         drop(db);
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn test_invalidate_on_drop_clears_cache_even_on_early_return() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "test_inv_drop_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db = CodeGraphDb::open(&temp_dir.join("code_graph.db")).unwrap();
+
+        let model = "drop-guard-model";
+        db.upsert_file("src/a.rs", "ha", 10, 100).unwrap();
+        db.insert_symbol("src/a.rs::fn::f1::L1", "f1", "function", "src/a.rs", None, 1, 5, Some("fn f1()")).unwrap();
+        db.store_symbol_vector("src/a.rs::fn::f1::L1", &[1.0, 0.0], model).unwrap();
+        // Prime flat vector cache on disk-backed DB
+        let initial = db.vector_search_symbols_for_model(&[1.0, 0.0], 5, 0.1, Some(model)).unwrap();
+        assert_eq!(initial.len(), 1);
+
+        // Insert a second symbol with cached vector and replace f1 without direct invalidation;
+        // embed_symbol_rows drops InvalidateOnDrop before returning on cache-hit/error paths.
+        db.insert_symbol("src/a.rs::fn::f2::L10", "f2", "function", "src/a.rs", None, 10, 15, Some("fn f2()")).unwrap();
+        db.store_cached_embedding(
+            &compute_hash(&format_symbol_passage("function", "src/a.rs", "f2", Some("fn f2()"), None, None)),
+            &[0.9, 0.0],
+            model,
+        )
+        .unwrap();
+        let _ = embed_symbols_batched_with_model(&db, 10, 32, model).unwrap();
+        let after = db.vector_search_symbols_for_model(&[1.0, 0.0], 5, 0.1, Some(model)).unwrap();
+        assert_eq!(after.len(), 2, "flat vector cache must reflect newly written symbol");
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

@@ -2,9 +2,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::mcp::state::ServerState;
-use super::helpers::{
-    embed_query_for_project, embed_query_with_model_for_project, ensure_indexed,
-};
+use super::helpers::{embed_query_with_model_for_project, ensure_indexed};
 
 pub(crate) fn handle_search(
     query: &str,
@@ -21,20 +19,37 @@ pub(crate) fn handle_search(
     let mut source = "fallback_scan";
     let mut detected_intent = crate::context::search::SearchIntent::Universal;
     let mut top_hit: Option<(String, Option<String>, usize, f64, &'static str)> = None;
+    let mut top_raw_vector_score: Option<f32> = None;
 
     if let Some(ref db) = db_opt {
-        let active_model =
-            crate::ml::embeddings::code_model::active_code_embedding_model_id(proj_path);
+        let code_model = crate::ml::embeddings::code_model::try_code_embedding_model(proj_path);
+        let primary_model = if code_model.is_none() {
+            crate::ml::embeddings::try_cached_model()
+        } else {
+            None
+        };
+        let active_model = code_model
+            .as_ref()
+            .map(|m| m.model_id())
+            .or_else(|| primary_model.as_ref().map(|m| m.model_id()));
         let exec = crate::context::search::execute_ranked_search_for_model(
             db,
             query,
             intent,
             10,
-            Some(active_model.as_str()),
-            |q| embed_query_for_project(proj_path, q),
+            active_model,
+            |q| {
+                let _permit = crate::ml::ml_queue().acquire();
+                if let Some(ref m) = code_model {
+                    m.embed_text(q, Some("query")).ok()
+                } else {
+                    primary_model.as_ref()?.embed_text(q, Some("query")).ok()
+                }
+            },
         );
         source = exec.source;
         detected_intent = exec.intent;
+        top_raw_vector_score = exec.top_raw_vector_score;
 
         if let Some(first) = exec.results.first() {
             let is_synthetic_range = first.name.starts_with('L')
@@ -129,10 +144,18 @@ pub(crate) fn handle_search(
         && let (Some(db), Some((top_path, top_sym, top_line, top_score, top_src))) =
             (&db_opt, &top_hit)
         && *top_score >= 0.70
-        && *top_src != "alias_cache"
         && !top_path.trim().is_empty()
     {
-        let _ = db.upsert_alias(query, top_path, top_sym.as_deref(), Some(*top_line));
+        let alias_eligible = match *top_src {
+            "file_match" | "symbol_fts" | "hybrid_rrf" => true,
+            "symbol_vector" | "content_vector" => {
+                top_raw_vector_score.is_some_and(|s| s >= 0.65)
+            }
+            _ => false,
+        };
+        if alias_eligible {
+            let _ = db.upsert_alias(query, top_path, top_sym.as_deref(), Some(*top_line));
+        }
     }
 
     let intent_tag = match detected_intent {

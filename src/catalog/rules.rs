@@ -14,20 +14,18 @@ pub fn get_phase_rules(phase: &str) -> &'static str {
             - `/generative_ui`: NEVER call `ask_question`; emit HTML artifact + `<agent-embed>`."
         }
         "plan" | "architecture" | "design" | "init" => {
-            "## Planning & Architecture Mandates\n\
-            - Minimum code solving the task; align with repo topology, keep fns focused, and respect project-adaptive soft cohesion limits.\n\
-            - Critical Challenge: scrutinize premises, hidden risks, edge cases, and unjustified scope upfront; push back with concrete trade-offs or simpler alternatives when warranted (do not stall clear/trivial requests).\n\
-            - Cross-Feature Impact: map related features, shared state/configs, callers/callees, and overlapping side effects (`references`/`blast_radius`) so coupled touchpoints are planned together.\n\
-            - End-to-End Persistence: include `Critical Challenge / Trade-offs`, `Cross-Feature Impact`, and `- [ ]` checklist sections in `implementation_plan.md` (`PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE` gates); track every item through completion without premature stop.\n\
-            - Reusability-First (all GUIs & languages): search existing shared code/components/tokens/configs first; design reusable assets, parameterized functions, and data-driven constants over hardcoded one-offs (avoid premature over-abstraction).\n\
-            - Complete `/grill-me` `ask_question` turns BEFORE `implementation_plan.md` (`SIMULTANEOUS_PLAN_AND_QUESTION_PROHIBITED`, `FALSE_PLAN_APPROVAL_PROHIBITED`).\n\
-            - `/generative_ui`: NEVER call `ask_question`; emit HTML artifact (`UserFacing: true`) + `<agent-embed>`."
+            "## Planning Mandates\n\
+            - Critical Challenge: test premises, risks, and scope; push back with trade-offs or simpler options.\n\
+            - Cross-Feature Impact: trace shared state, callers/callees, and overlaps (`references`/`blast_radius`).\n\
+            - Persistence: include `Critical Challenge / Trade-offs`, `Cross-Feature Impact`, and `- [ ]` checklist in `implementation_plan.md` (`PLAN_CRITIQUE_REQUIRED`, `PLAN_INCOMPLETE`).\n\
+            - Reusability-First: inspect base classes, interfaces, traits/protocols, tokens/configs (`reusable`) first (`REUSE_ABSTRACTION_REMINDER`).\n\
+            - `/grill-me` before plan; `/generative_ui`: emit HTML + `<agent-embed>` (no `ask_question`)."
         }
         "build" | "skills" | "implement" | "code" => {
             "## Code Construction Mandates\n\
             - Batch `workflow_gate(action=\"authorize_edit\", relative_paths=[...])`; follow repo sibling conventions & adaptive cohesion limits.\n\
             - Cross-Feature Impact & Persistence: keep related dependents/co-change files in sync, complete ALL approved plan checklist items end-to-end, and self-repair failing related files before reporting done (no premature stop).\n\
-            - Reusability-First: prefer reusable UI components, design tokens/assets, parameterized helpers, and data-driven configs/constants over hardcoded code across all languages; reuse existing shared code before adding new abstractions.\n\
+            - Reusability-First: inspect and extend/implement/compose existing base classes, abstract classes, interfaces, traits/protocols, shared modules, UI components, design tokens/assets, parameterized helpers, and data-driven configs/constants before creating new standalone files/classes (`REUSE_ABSTRACTION_REMINDER`).\n\
             - Add/update focused tests for new logic or public APIs (skip new tests for docs/configs/already-covered refactors).\n\
             - No `unwrap()` or empty catch in prod; atomic writes + empty-payload guards; isolate test data."
         }
@@ -47,7 +45,7 @@ pub fn get_phase_rules(phase: &str) -> &'static str {
             "## Code Review & Refactoring Mandates\n\
             - Keep cohesive files intact; split only mixed domains or complex functions matching repo topology.\n\
             - Critically challenge brittle assumptions, incomplete requirement coverage, and unintended cross-feature side effects.\n\
-            - Flag hardcoded UI values/assets, magic literals, or duplicated logic across languages that belong in reusable components, design tokens, parameterized functions, or configs.\n\
+            - Flag hardcoded UI values/assets, magic literals, standalone classes ignoring sibling base classes/interfaces/traits/protocols, or duplicated logic across languages that belong in shared abstractions, reusable components, design tokens, parameterized functions, or configs.\n\
             - Group related domain files together; verify with static linters."
         }
         _ => {
@@ -66,12 +64,14 @@ mod tests {
         let plan = get_phase_rules("plan");
         assert!(plan.contains("Reusability-First"));
         assert!(plan.contains("design tokens") || plan.contains("tokens"));
+        assert!(plan.contains("base classes") && plan.contains("REUSE_ABSTRACTION_REMINDER"));
 
         let build = get_phase_rules("build");
         assert!(build.contains("focused tests for new logic"));
         assert!(build.contains("skip new tests for docs"));
         assert!(build.contains("Reusability-First"));
         assert!(build.contains("parameterized helpers"));
+        assert!(build.contains("traits/protocols"));
 
         let fix = get_phase_rules("fix");
         assert!(fix.contains("regression test"));
@@ -81,6 +81,7 @@ mod tests {
         assert!(test.contains("exempt docs/configs/covered refactors"));
 
         assert!(get_phase_rules("review").contains("reusable components"));
+        assert!(get_phase_rules("review").contains("base classes/interfaces/traits/protocols"));
     }
 
     #[test]

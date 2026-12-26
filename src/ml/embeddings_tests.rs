@@ -49,8 +49,12 @@
     fn test_gpu_skill_matrix_scoring_and_batch_cosine_and_fallback() {
         let dev = Device::Cpu;
         let vectors = vec![vec![1.0, 0.0, 0.0], vec![0.0, 1.0, 0.0], vec![0.7071, 0.7071, 0.0]];
-        let matrix = GpuSkillMatrix::from_vectors(&vectors, 12345, &dev).unwrap();
-        assert_eq!((matrix.count, matrix.dim), (3, 3));
+        let matrix = GpuSkillMatrix::from_vectors(&vectors, 12345, "model-a", &dev).unwrap();
+        assert_eq!((matrix.count, matrix.dim, matrix.model_id.as_str()), (3, 3, "model-a"));
+        assert!(search::gpu_matrix_matches(&matrix, 12345, 3, "model-a"));
+        assert!(!search::gpu_matrix_matches(&matrix, 12345, 3, "model-b"));
+        let ragged = vec![vec![1.0, 0.0], vec![1.0, 0.0, 0.0]];
+        assert!(GpuSkillMatrix::from_vectors(&ragged, 1, "model-a", &dev).unwrap_err().to_string().contains("Ragged"));
         let scores = matrix.score_query(&[1.0, 0.0, 0.0], &dev).unwrap();
         assert_eq!(scores.len(), 3);
         assert!((scores[0] - 1.0).abs() < 1e-5 && (scores[1] - 0.0).abs() < 1e-5 && (scores[2] - 0.7071).abs() < 1e-4);
@@ -62,7 +66,7 @@
         ).unwrap();
         assert!((batch_scores[0] - 0.0).abs() < 1e-5 && (batch_scores[1] - 1.0).abs() < 1e-5 && (batch_scores[2] + 1.0).abs() < 1e-5);
 
-        let (fb_matrix, label) = GpuSkillMatrix::from_vectors_with_fallback(&vectors[..2], 99, &dev).unwrap();
+        let (fb_matrix, label) = GpuSkillMatrix::from_vectors_with_fallback(&vectors[..2], 99, "model-a", &dev).unwrap();
         assert_eq!((label, fb_matrix.count), ("CPU (RAM)", 2));
         let fb_scores = fb_matrix.score_query(&[1.0, 0.0, 0.0], &dev).unwrap();
         assert!((fb_scores[0] - 1.0).abs() < 1e-5 && (fb_scores[1] - 0.0).abs() < 1e-5);
@@ -112,7 +116,7 @@
 
         let (full_skills, full_vecs) = make_dummy_skills("full", cache::MIN_GPU_MATRIX_SKILLS);
         let full_fp = precomputed::catalog_fingerprint(&full_skills);
-        let _ = cache::store_passage_cache_into(&cache, &gpu_slot, full_vecs, &full_skills, true);
+        let _ = cache::store_passage_cache_into(&cache, &gpu_slot, "model-a", full_vecs, &full_skills, true);
         assert_eq!(cache.read().unwrap().len(), 1);
         assert_eq!(gpu_slot.read().unwrap().as_ref().unwrap().count, cache::MIN_GPU_MATRIX_SKILLS);
         assert_eq!(gpu_slot.read().unwrap().as_ref().unwrap().fingerprint, full_fp);
@@ -120,15 +124,16 @@
         let mut slice_batches = Vec::new();
         for idx in 0..5 {
             let (slice_skills, slice_vecs) = make_dummy_skills(&format!("slice{}", idx), 20);
-            let _ = cache::store_passage_cache_into(&cache, &gpu_slot, slice_vecs, &slice_skills, true);
+            let _ = cache::store_passage_cache_into(&cache, &gpu_slot, "model-a", slice_vecs, &slice_skills, true);
             slice_batches.push(slice_skills);
         }
         assert_eq!(cache.read().unwrap().len(), cache::MAX_PASSAGE_CACHE_ENTRIES);
-        assert!(cache::lookup_passage_vectors_in(&cache, &full_skills).is_some(), "Full catalog must be retained");
-        assert!(cache::lookup_passage_vectors_in(&cache, &slice_batches[0]).is_none());
-        assert!(cache::lookup_passage_vectors_in(&cache, &slice_batches[1]).is_none());
+        assert!(cache::lookup_passage_vectors_in(&cache, &full_skills, "model-a").is_some(), "Full catalog must be retained");
+        assert!(cache::lookup_passage_vectors_in(&cache, &full_skills, "model-b").is_none(), "Mismatched model_id must miss cache");
+        assert!(cache::lookup_passage_vectors_in(&cache, &slice_batches[0], "model-a").is_none());
+        assert!(cache::lookup_passage_vectors_in(&cache, &slice_batches[1], "model-a").is_none());
         for s in &slice_batches[2..] {
-            assert!(cache::lookup_passage_vectors_in(&cache, s).is_some());
+            assert!(cache::lookup_passage_vectors_in(&cache, s, "model-a").is_some());
         }
         // Small 20-skill slices must not overwrite GPU matrix
         assert_eq!(gpu_slot.read().unwrap().as_ref().unwrap().count, cache::MIN_GPU_MATRIX_SKILLS);

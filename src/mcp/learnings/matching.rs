@@ -228,6 +228,40 @@ fn resolve_snapshot_file(proj_path: &Path, snapshots_dir: &Path, file: &str) -> 
     }
 }
 
+/// Promotes any authorized files that were modified, newly created, or deleted since their
+/// pre-edit session snapshot into `state.modified_files` so diff, handoff, test advisories,
+/// and co-change tracking stay accurate.
+pub fn promote_snapshot_changed_files(proj_path: &Path, state: &mut ServerState) {
+    if state.authorized_files.is_empty() {
+        return;
+    }
+    let snapshots_dir = crate::mcp::snapshots::get_session_snapshot_dir(proj_path, &state.session_id);
+    let authorized = state.authorized_files.clone();
+    for file in authorized {
+        if state.has_modified_file(&file) {
+            continue;
+        }
+        let Ok(curr_path) = crate::mcp::tools::validate_path(proj_path, &file) else {
+            continue;
+        };
+        let snap_opt = resolve_snapshot_file(proj_path, &snapshots_dir, &file);
+        match (snap_opt, curr_path.is_file()) {
+            (Some(snap_path), true) => {
+                if let (Ok(orig), Ok(curr)) = (fs::read(&snap_path), fs::read(&curr_path))
+                    && orig != curr
+                {
+                    state.record_modified_file(&file);
+                }
+            }
+            (Some(_), false) | (None, true) => {
+                // Deleted tracked file or newly created file without a pre-edit snapshot.
+                state.record_modified_file(&file);
+            }
+            (None, false) => {}
+        }
+    }
+}
+
 /// Generates a comprehensive markdown modification summary for the active session.
 pub fn generate_session_diff_summary(proj_path: &Path, state: &ServerState) -> String {
     if state.modified_files.is_empty() {
@@ -300,8 +334,52 @@ pub fn write_handoff_summary(proj_path: &Path, state: &ServerState, next_action:
         table
     };
 
+    let pending_items = state.pending_checklist_items();
+    let plan_section = if state.plan_artifact_path.is_some() || !pending_items.is_empty() {
+        let artifact = state.plan_artifact_path.as_deref().unwrap_or("(in-memory)");
+        let lock = state
+            .plan_checklist_hash
+            .as_deref()
+            .filter(|h| !h.is_empty())
+            .map(|h| format!("`{}`", crate::mcp::tools::gate_plan_parser::short_lock_hash(h)))
+            .unwrap_or_else(|| "none".to_string());
+        let list = if pending_items.is_empty() {
+            "All tracked checklist items completed.".to_string()
+        } else {
+            pending_items
+                .iter()
+                .map(|t| format!("- [ ] {}", t))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        format!(
+            "\n\n## Plan Tracking\n- Artifact: `{}`\n- Checklist Lock: {}\n- Pending Items ({}):\n{}",
+            artifact,
+            lock,
+            pending_items.len(),
+            list
+        )
+    } else {
+        String::new()
+    };
+
+    let impacted_section = if !state.impacted_related_files.is_empty() {
+        format!(
+            "\n\n## Impacted Related Files\n{}",
+            state
+                .impacted_related_files
+                .iter()
+                .take(15)
+                .map(|f| format!("- `{}`", f))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    } else {
+        String::new()
+    };
+
     let summary = format!(
-        "# Cross-Agent Handoff Protocol\n\n- Active Session ID: `{}`\n- Workflow Stage: `{}` (Plan Approved: {})\n- Active Architecture Pattern: `{}`\n- Total Tool Calls: {}\n\n## Modified Files in This Session:\n{}\n\n## Target Goal / Intent:\n{}\n\n## Next Action for Incoming Agent:\n{}\n\n---\n*Written to `.agent-context/handoff.md` for zero-delay multi-IDE handoff.*",
+        "# Cross-Agent Handoff Protocol\n\n- Active Session ID: `{}`\n- Workflow Stage: `{}` (Plan Approved: {})\n- Active Architecture Pattern: `{}`\n- Total Tool Calls: {}\n\n## Modified Files in This Session:\n{}\n\n## Target Goal / Intent:\n{}{}{}\n\n## Next Action for Incoming Agent:\n{}\n\n---\n*Written to `.agent-context/handoff.md` for zero-delay multi-IDE handoff.*",
         state.session_id,
         state.workflow_stage,
         state.plan_approved,
@@ -309,6 +387,8 @@ pub fn write_handoff_summary(proj_path: &Path, state: &ServerState, next_action:
         state.tool_calls,
         modified_section,
         state.user_intent_summary.as_deref().unwrap_or("Active development task in progress."),
+        plan_section,
+        impacted_section,
         next_step
     );
 

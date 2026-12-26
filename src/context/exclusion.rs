@@ -70,7 +70,9 @@ pub fn is_excluded_path(rel_path: &str) -> bool {
         }
     }
 
-    let last = parts.last().unwrap();
+    let Some(last) = parts.last() else {
+        return false;
+    };
     if is_excluded_dir_name(last) || is_excluded_file_name(last) {
         return true;
     }

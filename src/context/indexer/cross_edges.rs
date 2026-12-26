@@ -18,6 +18,7 @@ pub struct SymbolMeta {
     pub id: String,
     #[cfg_attr(not(test), allow(dead_code))]
     pub name: String,
+    pub kind: String,
     pub file_path: String,
     pub parent: Option<String>,
 }
@@ -81,10 +82,12 @@ fn resolve_cross_edges_inner(
                 language: None,
                 namespace: None,
                 receiver: None,
+                is_abstract: false,
             });
             name_to_syms.entry(name.clone()).or_default().push(SymbolMeta {
                 id,
                 name,
+                kind,
                 file_path,
                 parent,
             });
@@ -105,6 +108,14 @@ fn resolve_cross_edges_inner(
     };
 
     // 1. Resolve imports and file-to-file relationships
+    // Include files present in `symbols` even when a synthetic module symbol is absent.
+    let mut tracked_files: HashMap<String, String> = file_symbols
+        .keys()
+        .map(|f| (f.clone(), file_modules.get(f).cloned().unwrap_or_default()))
+        .collect();
+    for (f, m) in &file_modules {
+        tracked_files.entry(f.clone()).or_insert_with(|| m.clone());
+    }
     for file_path in &active_files {
         let full_path = project_path.join(file_path);
         let content = match std::fs::read_to_string(&full_path) {
@@ -120,7 +131,7 @@ fn resolve_cross_edges_inner(
                 let mut target_file_opt = None;
                 // File-to-file import resolution
                 if let Some(import_target) = extract_import_path(trimmed)
-                    && let Some(target_file) = resolve_relative_import_path(file_path, &import_target, &file_modules) {
+                    && let Some(target_file) = resolve_relative_import_path(file_path, &import_target, &tracked_files) {
                         if let Some(target_mod_id) = file_modules.get(&target_file)
                             && !mod_id.is_empty() && &mod_id != target_mod_id {
                                 edges.push((mod_id.clone(), target_mod_id.clone(), "imports_file".to_string(), 0.95, 0.95, "file".to_string(), None));
@@ -211,6 +222,7 @@ fn resolve_cross_edges_inner(
         &active_files,
         project_path,
         &name_to_syms,
+        &file_imports_map,
     ).unwrap_or(0);
 
     // Resolve intra-procedural data flow edges

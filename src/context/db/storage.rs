@@ -50,18 +50,29 @@ impl CodeGraphDb {
         let lower = format!("{}::", target_file);
         let upper = format!("{}:;", target_file);
         let mut stmt = self.conn.prepare_cached(
-            "SELECT DISTINCT source_id FROM symbol_edges WHERE target_id >= ?1 AND target_id < ?2",
+            "SELECT DISTINCT source_id, origin_file FROM symbol_edges
+             WHERE (target_id >= ?1 AND target_id < ?2)
+                OR (source_id >= ?1 AND source_id < ?2 AND origin_file IS NOT NULL)",
         )?;
-        let rows = stmt.query_map(params![lower, upper], |row| row.get::<_, String>(0))?;
+        let rows = stmt.query_map(params![lower, upper], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
         let mut seen = std::collections::HashSet::new();
         let mut files = Vec::new();
-        for src_id in rows.flatten() {
+        for (src_id, origin_file) in rows.flatten() {
             if let Some(file) = src_id.split("::").next()
                 && !file.is_empty()
                 && file != target_file
                 && seen.insert(file.to_string())
             {
                 files.push(file.to_string());
+            }
+            if let Some(origin) = origin_file
+                && !origin.is_empty()
+                && origin != target_file
+                && seen.insert(origin.clone())
+            {
+                files.push(origin);
             }
         }
         Ok(files)
@@ -71,6 +82,13 @@ impl CodeGraphDb {
         // Cascade will automatically clear symbols, symbol_edges, symbol_vectors, content_chunks, chunk_vectors
         self.conn.execute("DELETE FROM symbols WHERE file_path = ?", params![file_path])?;
         self.conn.execute("DELETE FROM content_chunks WHERE file_path = ?", params![file_path])?;
+        if let Ok(mut origin_stmt) = self
+            .conn
+            .prepare_cached("DELETE FROM symbol_edges WHERE origin_file = ?1")
+            && let Err(e) = origin_stmt.execute(params![file_path])
+        {
+            tracing::warn!(file = %file_path, error = %e, "failed to clear origin_file symbol_edges");
+        }
         // Indexed half-open BINARY range deletes (`;` == `:` + 1 in ASCII) matching `clear_file_edges`.
         let lower = format!("{}::", file_path);
         let upper = format!("{}:;", file_path);
@@ -180,6 +198,14 @@ impl CodeGraphDb {
                 namespace = excluded.namespace,
                 receiver = excluded.receiver",
             params![id, name, kind, file_path, parent, start_line as i64, end_line as i64, signature, language.unwrap_or("unknown"), namespace, receiver],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_symbol_abstract(&self, id: &str, is_abstract: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE symbols SET is_abstract = ?1 WHERE id = ?2",
+            params![if is_abstract { 1i64 } else { 0i64 }, id],
         )?;
         Ok(())
     }

@@ -1,14 +1,11 @@
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{Context, Result};
 use tracing::info;
-
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use super::binary_format::{SkillsBinary, VectorBinary};
 #[cfg(test)]
 use super::binary_format::SkillRecord;
-use super::precomputed::{skills_bin_path, vectors_path};
+use super::precomputed::{atomic_write_bytes_result, skills_bin_path, vectors_path};
 use crate::catalog::checksum::{compute_catalog_hash, load_manifest, save_manifest};
 use crate::catalog::staging::purge_staging_skill;
 use crate::catalog::tombstone::add_tombstones;
@@ -63,15 +60,20 @@ pub fn delete_skills_and_compact(slugs: &[String], purge_staging: bool) -> Resul
 
         let sb = SkillsBinary::deserialize(&skills_data)?;
         let vb = VectorBinary::deserialize(&vectors_data)?;
+        if sb.skills.len() != vb.vectors.len() {
+            anyhow::bail!(
+                "Corrupt catalog binaries: skills.bin has {} entries but vectors.bin has {} vectors",
+                sb.skills.len(),
+                vb.vectors.len()
+            );
+        }
 
-        for (idx, skill) in sb.skills.into_iter().enumerate() {
+        for (skill, vec) in sb.skills.into_iter().zip(vb.vectors) {
             if slug_set.contains(&skill.name.to_lowercase()) {
                 deleted_count += 1;
                 continue;
             }
-            if let Some(v) = vb.vectors.get(idx) {
-                remaining_vectors.push(v.clone());
-            }
+            remaining_vectors.push(vec);
             remaining_skills.push(skill);
         }
 
@@ -79,15 +81,8 @@ pub fn delete_skills_and_compact(slugs: &[String], purge_staging: bool) -> Resul
         let new_sb = SkillsBinary::new(remaining_skills.clone());
         let new_vb = VectorBinary::new(remaining_vectors);
 
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let pid = std::process::id();
-        let sb_tmp = skills_path.with_extension(format!("tmp.{}.{}", pid, seq));
-        std::fs::write(&sb_tmp, new_sb.serialize())?;
-        std::fs::rename(&sb_tmp, &skills_path)?;
-
-        let vb_tmp = v_path.with_extension(format!("tmp.{}.{}", pid, seq));
-        std::fs::write(&vb_tmp, new_vb.serialize())?;
-        std::fs::rename(&vb_tmp, &v_path)?;
+        atomic_write_bytes_result(&skills_path, &new_sb.serialize())?;
+        atomic_write_bytes_result(&v_path, &new_vb.serialize())?;
 
         info!(
             "Compacted binaries: removed {} skills, {} remaining",
@@ -191,5 +186,27 @@ mod tests {
         assert_eq!(final_sb.skills[6].name, "skill-9"); // skipped 8
 
         assert_eq!(final_vb.vectors[2], vec![3.0, 6.0, 9.0, 12.0]);
+    }
+
+    #[test]
+    fn test_compaction_rejects_mismatched_skill_and_vector_counts() {
+        let s_path = skills_bin_path();
+        let v_path = vectors_path();
+        if let Some(parent) = s_path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let sb = SkillsBinary::new(vec![
+            SkillRecord { name: "a".into(), relative_path: "a/SKILL.md".into(), content: "# a".into() },
+            SkillRecord { name: "b".into(), relative_path: "b/SKILL.md".into(), content: "# b".into() },
+        ]);
+        let vb = VectorBinary::new(vec![vec![1.0, 0.0]]);
+        std::fs::write(&s_path, sb.serialize()).unwrap();
+        std::fs::write(&v_path, vb.serialize()).unwrap();
+
+        let err = delete_skills_and_compact(&["a".to_string()], false).unwrap_err();
+        assert!(err.to_string().contains("Corrupt catalog binaries"), "got: {err}");
+
+        let _ = std::fs::remove_file(&s_path);
+        let _ = std::fs::remove_file(&v_path);
     }
 }

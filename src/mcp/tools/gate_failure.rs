@@ -104,7 +104,10 @@ fn extract_failing_tests(output: &str) -> BTreeSet<String> {
             if !id.is_empty() {
                 tests.insert(id.to_string());
             }
-        } else if let Some(rest) = trimmed.strip_prefix("FAIL ") {
+        } else if let Some(rest) = trimmed
+            .strip_prefix("FAIL ")
+            .or_else(|| trimmed.strip_prefix("FAIL\t"))
+        {
             let id = rest.split_whitespace().next().unwrap_or(rest).trim();
             if !id.is_empty() {
                 tests.insert(id.to_string());
@@ -127,10 +130,21 @@ fn is_diagnostic_line(trimmed: &str, lower: &str) -> bool {
     trimmed.contains("error[E")
         || trimmed.contains("error TS")
         || trimmed.contains("AssertionError")
+        || trimmed.contains("TypeError:")
+        || trimmed.contains("ValueError:")
+        || trimmed.contains("ImportError:")
+        || trimmed.contains("SyntaxError:")
+        || trimmed.contains("AttributeError:")
+        || trimmed.contains("KeyError:")
+        || trimmed.contains("ReferenceError:")
+        || trimmed.contains("Exception:")
         || trimmed.contains("panicked at")
-        || contains_zero_passed(lower)
+        || trimmed.starts_with("error:")
+        || trimmed.starts_with("e: file://")
         || trimmed.starts_with("FAIL ")
+        || trimmed.starts_with("FAIL\t")
         || trimmed.starts_with("FAILED ")
+        || contains_zero_passed(lower)
 }
 
 fn extract_diagnostics(output: &str) -> BTreeSet<String> {
@@ -226,7 +240,11 @@ pub(crate) fn fingerprint_failure(
         let kept_diags: Vec<String> = if has_tests {
             diags
                 .into_iter()
-                .filter(|d| d.contains("error[e") || d.contains("error ts"))
+                .filter(|d| {
+                    d.contains("error[e")
+                        || d.contains("error ts")
+                        || d.starts_with("error:")
+                })
                 .collect()
         } else {
             diags.into_iter().collect()
@@ -318,6 +336,13 @@ mod tests {
         let fp_a2 = fingerprint_failure(Some(rust_a), Some(1), "f", &dir, &state);
         assert_eq!(fp_a.signature_hash, fp_a2.signature_hash);
         assert_ne!(fp_a.files_hash, fp_a2.files_hash);
+
+        // Distinct Python/JS errors must produce distinct signatures instead of colliding on exit_code:1
+        let py_type = "TypeError: unsupported operand type(s) for +: 'int' and 'str'";
+        let py_val = "ValueError: invalid literal for int() with base 10";
+        let fp_t = fingerprint_failure(Some(py_type), Some(1), "f", &dir, &state);
+        let fp_v = fingerprint_failure(Some(py_val), Some(1), "f", &dir, &state);
+        assert_ne!(fp_t.signature_hash, fp_v.signature_hash);
 
         let _ = fs::remove_dir_all(&dir);
     }

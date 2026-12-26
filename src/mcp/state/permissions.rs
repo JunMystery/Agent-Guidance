@@ -45,6 +45,7 @@ fn is_non_edit_gate_or_continuity(tool_name: &str, args: &Value) -> bool {
                 args.get("action").and_then(|a| a.as_str()).unwrap_or("check"),
                 "check"
                     | "status"
+                    | "validate_plan"
                     | "approve_plan"
                     | "approve"
                     | "set_stage"
@@ -128,30 +129,34 @@ impl ServerState {
             "Ask_Revise" => {
                 if tool_name == "project_context" {
                     let op = args.get("operation").and_then(|o| o.as_str()).unwrap_or("");
-                    if matches!(
-                        op,
-                        "read"
-                            | "cluster_read"
-                            | "read_cluster"
-                            | "read_and_authorize"
-                            | "read_auth"
-                            | "search"
-                            | "graph_rag"
-                            | "navigate"
-                            | "subgraph_bundle"
-                            | "bundle"
-                            | "data_flow"
-                            | "dataflow"
-                            | "symbols"
-                            | "references"
-                            | "structure"
-                            | "callers"
-                            | "incoming_calls"
-                            | "callees"
-                            | "outgoing_calls"
-                    ) {
+                    let req_auth = args
+                        .get("authorize")
+                        .or_else(|| args.get("pre_authorize"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    if req_auth
+                        || matches!(
+                            op,
+                            "read_and_authorize"
+                                | "read_auth"
+                                | "search"
+                                | "graph_rag"
+                                | "navigate"
+                                | "subgraph_bundle"
+                                | "bundle"
+                                | "data_flow"
+                                | "dataflow"
+                                | "symbols"
+                                | "references"
+                                | "structure"
+                                | "callers"
+                                | "incoming_calls"
+                                | "callees"
+                                | "outgoing_calls"
+                        )
+                    {
                         return Err(format!(
-                            "WORKFLOW_STAGE_BLOCKED: Code reading operation '{}' is blocked in 'Ask_Revise' stage.",
+                            "WORKFLOW_STAGE_BLOCKED: Operation '{}' (or authorize=true) is blocked in 'Ask_Revise' stage.",
                             op
                         ));
                     }

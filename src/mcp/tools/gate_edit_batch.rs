@@ -28,7 +28,6 @@ pub(crate) fn handle_batch_authorize(
         if clean_path.is_empty() {
             continue;
         }
-
         let outcome = evaluate_single_file_auth_with_db(
             proj_path,
             &clean_path,
@@ -64,10 +63,14 @@ pub(crate) fn handle_batch_authorize(
                     .error_msg
                     .unwrap_or_else(|| "Validation failed".to_string())
             ));
+            if !state.plan_approved {
+                // Fast-Path revocation mid-batch stops authorizing remaining files.
+                break;
+            }
         }
     }
 
-    if passed_count > 0 {
+    if passed_count > 0 && state.plan_approved {
         state.edit_authorized = true;
         state.active_architecture_pattern = Some(arch_pattern.to_string());
     }
@@ -75,8 +78,11 @@ pub(crate) fn handle_batch_authorize(
     let _ = state.auto_checkpoint(proj_path);
 
     let total = passed_count + blocked_count;
+    let revoked_mid_batch = !state.plan_approved;
     let overall_status = if total == 0 {
         "BLOCKED (0/0 authorized)".to_string()
+    } else if revoked_mid_batch {
+        format!("BLOCKED (0/{} authorized — batch revoked)", total)
     } else if blocked_count == 0 {
         format!("PASSED ({}/{} authorized)", passed_count, total)
     } else if passed_count > 0 {
@@ -89,10 +95,11 @@ pub(crate) fn handle_batch_authorize(
     };
 
     let mut out = format!(
-        "# Batch Edit Authorization Gate\n\nStatus: {} | Stage: {} | Pattern: {} | Plan Approved: true\n{}\n",
+        "# Batch Edit Authorization Gate\n\nStatus: {} | Stage: {} | Pattern: {} | Plan Approved: {}\n{}\n",
         overall_status,
         state.workflow_stage,
         arch_pattern,
+        state.plan_approved,
         details.join("\n")
     );
 
@@ -112,7 +119,7 @@ pub(crate) fn handle_batch_authorize(
     let pending_related: Vec<&String> = state
         .impacted_related_files
         .iter()
-        .filter(|f| !state.authorized_files.contains(*f) && !state.modified_files.contains(*f))
+        .filter(|f| !state.has_authorized_file(f) && !state.has_modified_file(f))
         .collect();
     if !pending_related.is_empty() {
         out.push_str("\n### Related Files to Inspect / Keep in Sync\n");

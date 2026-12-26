@@ -138,6 +138,7 @@ mod tests {
                 language: Some("java".to_string()),
                 namespace: None,
                 receiver: None,
+                is_abstract: false,
             },
             ExtractedSymbol {
                 id: "src/foo.java::class::Foo::L1".to_string(),
@@ -150,6 +151,7 @@ mod tests {
                 language: Some("java".to_string()),
                 namespace: None,
                 receiver: None,
+                is_abstract: false,
             },
         ];
 

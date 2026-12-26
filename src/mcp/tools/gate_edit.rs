@@ -70,7 +70,7 @@ pub(crate) fn enforce_edit_boundaries(
                         .trim_start_matches(['/', '\\'])
                         .replace('\\', "/")
                 });
-            if !norm.is_empty() && !projected.iter().any(|f| f == &norm) {
+            if !norm.is_empty() && !ServerState::contains_normalized_path(&projected, &norm) {
                 projected.push(norm);
             }
         }
@@ -84,15 +84,12 @@ pub(crate) fn enforce_edit_boundaries(
             }
         }
         if code_count > 1 || doc_count > 3 {
-            state.clear_fast_path();
-            state.workflow_stage = "Plan".to_string();
-            state.plan_approved = false;
-            state.edit_authorized = false;
+            state.revoke_fast_path();
             let _ = state.auto_checkpoint(proj_path);
             return Some(format!(
                 "# Edit Approval Gate: BLOCKED (FAST_PATH_BOUNDARY_EXCEEDED)\n\n\
                 - Status: BLOCKED\n\
-                - Reason: Fast-Path Exemption is strictly limited to at most 1 code file or 3 doc/config files (attempted {} code file(s), {} doc file(s)).\n\n\
+                - Reason: Fast-Path Exemption is strictly limited to at most 1 code file and up to 3 doc/config files (attempted {} code file(s), {} doc file(s)).\n\n\
                 **Action Required**: Fast-Path has been revoked and workflow reset to `Plan`. You must formulate a complete `implementation_plan.md` (`RequestFeedback: true`) and obtain explicit user approval before proceeding with multi-file modifications.",
                 code_count, doc_count
             ));
@@ -120,13 +117,12 @@ pub(crate) fn handle_authorize_edit(
         .get("architecture_pattern")
         .and_then(|a| a.as_str())
         .unwrap_or("Auto");
-    let arch_pattern = resolve_architecture_pattern(raw_arch, &proj_path, state);
 
     if paths.is_empty() {
         return format!(
             "# Edit Approval Gate Authorization\n\nStatus: BLOCKED (RELATIVE_PATH_REQUIRED) | Project: {} | Arch: '{}'\nError: RELATIVE_PATH_REQUIRED: Pass `relative_path` or `relative_paths=[...]` (needed for cohesion check, impact guard, and rollback snapshot).",
             proj_path.display(),
-            if arch_pattern.is_empty() { "Auto" } else { &arch_pattern }
+            if raw_arch.trim().is_empty() { "Auto" } else { raw_arch.trim() }
         );
     }
 
@@ -139,27 +135,48 @@ pub(crate) fn handle_authorize_edit(
         return blocked_msg;
     }
 
-    state.update_project_path(&proj_path);
+    if !allow_cross
+        && let Some(ref prev) = state.project_path
+        && (state.plan_approved || state.workflow_stage != "Context")
+    {
+        use crate::mcp::state::workspace::{canonicalize_or_normalize, path_starts_with_platform};
+        let can_prev = canonicalize_or_normalize(std::path::Path::new(prev));
+        let can_new = canonicalize_or_normalize(&proj_path);
+        let same_project = path_starts_with_platform(&can_prev, &can_new)
+            && path_starts_with_platform(&can_new, &can_prev);
+        if !same_project {
+            return format!(
+                "# Edit Approval Gate Authorization\n\n- Status: BLOCKED (WORKFLOW_STAGE_BLOCKED)\n- Active Project: `{}`\n- Target Project: `{}`\n\nError: WORKFLOW_STAGE_BLOCKED: Active session is bound to `{}`. Call `task_pipeline(project_path=\"{}\")` before authorizing edits in another project (previous task state preserved).",
+                prev,
+                proj_path.display(),
+                prev,
+                proj_path.display()
+            );
+        }
+    }
 
     // Zero-Turn Predictive Transition: if plan approved and in Plan stage, auto-advance to Build
     if state.plan_approved && state.workflow_stage == "Plan" {
         let _ = state.set_stage("Build");
     }
 
+    if !matches!(state.workflow_stage.as_str(), "Build" | "Fix") || !state.plan_approved {
+        return format!(
+            "# Edit Approval Gate Authorization\n\n- Status: BLOCKED\n- Project Path: {}\n- Active Stage: {}\n- Plan Approved: {}\n\nError: WORKFLOW_STAGE_BLOCKED: Edits require Build or Fix stage and plan_approved=true. After explicit user approval, invoke `workflow_gate(action=\"approve_plan\", user_confirmed=true)`.",
+            proj_path.display(),
+            state.workflow_stage,
+            state.plan_approved
+        );
+    }
+
+    let arch_pattern = resolve_architecture_pattern(raw_arch, &proj_path, state);
+    state.update_project_path(&proj_path);
+
     if !is_valid_architecture_pattern(&arch_pattern) {
         return format!(
             "# Edit Approval Gate Authorization\n\n- Status: BLOCKED (ORCHESTRATION MANDATE VIOLATION)\n- Project Path: {}\n- Declared Architecture: '{}'\n\nError: ARCHITECTURE_GATE_BLOCKED: Trigger IDE/CLI `ask_question` tool to let user choose a valid `architecture_pattern` ('Clean_Architecture', 'Layered_Architecture', 'Package_By_Feature', 'Orchestrator', 'CLI_Pipeline', 'Flat_Library', or 'Auto'), then re-invoke `workflow_gate(action=\"authorize_edit\", ...) `.",
             proj_path.display(),
             if arch_pattern.is_empty() { "NONE" } else { &arch_pattern }
-        );
-    }
-
-    if !matches!(state.workflow_stage.as_str(), "Build" | "Fix") || !state.plan_approved {
-        return format!(
-            "# Edit Approval Gate Authorization\n\n- Status: BLOCKED\n- Project Path: {}\n- Active Stage: {}\n- Plan Approved: {}\n\nError: WORKFLOW_STAGE_BLOCKED: Edits require Build or Fix stage and plan_approved=true. If user approved via GUI/chat, invoke `workflow_gate(action=\"set_stage\", target_stage=\"Build\", user_confirmed=true)`. Only trigger `ask_question` if interactive user approval is required.",
-            proj_path.display(),
-            state.workflow_stage,
-            state.plan_approved
         );
     }
 
@@ -249,7 +266,7 @@ pub(crate) fn handle_authorize_edit(
     let pending_related: Vec<&String> = outcome
         .related_files
         .iter()
-        .filter(|f| !state.authorized_files.contains(*f) && !state.modified_files.contains(*f))
+        .filter(|f| !state.has_authorized_file(f) && !state.has_modified_file(f))
         .collect();
     if !pending_related.is_empty() {
         resp.push_str("\n\n### Related Files to Inspect / Keep in Sync\n");

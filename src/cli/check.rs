@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::context::ast::{analyze_file_path_for_project, analyze_safety_path};
 use crate::context::db::CodeGraphDb;
+use crate::context::quality::config::{is_ignored_arch_path, load_project_config};
 use crate::context::scanner::scan_project;
 
 pub fn handle_check(args: &[String]) -> Result<bool> {
@@ -38,6 +39,7 @@ pub(crate) fn run_quality_check(proj_path: &Path) -> (Vec<String>, Vec<String>) 
         .is_file()
         .then(|| CodeGraphDb::open_read_only(&db_path).ok())
         .flatten();
+    let ignore_dirs = load_project_config(proj_path).effective_arch_ignore_dirs();
     let entries = scan_project(proj_path, 8);
     let mut blockers = Vec::new();
     let mut advisories = Vec::new();
@@ -47,7 +49,9 @@ pub(crate) fn run_quality_check(proj_path: &Path) -> (Vec<String>, Vec<String>) 
             continue;
         }
         let rel = entry.path.replace('\\', "/");
-        if crate::mcp::tools::gate_exemptions::is_exempt_from_loc_limit(&rel) {
+        if is_ignored_arch_path(&rel, &ignore_dirs)
+            || crate::mcp::tools::gate_exemptions::is_exempt_from_loc_limit(&rel)
+        {
             continue;
         }
         let full = proj_path.join(&rel);
@@ -62,7 +66,7 @@ pub(crate) fn run_quality_check(proj_path: &Path) -> (Vec<String>, Vec<String>) 
         if let Some(q) = analyze_file_path_for_project(proj_path, &full, &rel, db.as_ref(), "Auto")
             && let Some(adv) = q.format_advisory(&rel)
         {
-            advisories.push(adv);
+            advisories.push(format!("[{}]\n{}", rel, adv));
         }
     }
     (blockers, advisories)
@@ -81,6 +85,30 @@ mod tests {
 
         let (blockers, _) = run_quality_check(&dir);
         assert!(blockers.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_run_quality_check_skips_ignored_skills_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "ag_cli_check_ignore_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("skills/vendor")).unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let deep_fn = "pub fn deep(x: i32) -> i32 {\n    if x > 0 {\n        if x > 1 {\n            if x > 2 {\n                if x > 3 {\n                    if x > 4 {\n                        return 5;\n                    }\n                }\n            }\n        }\n    }\n    0\n}\n";
+        std::fs::write(dir.join("skills/vendor/script.rs"), deep_fn).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), deep_fn).unwrap();
+
+        let (blockers, advisories) = run_quality_check(&dir);
+        assert!(blockers.is_empty());
+        assert!(advisories.iter().any(|a| a.contains("src/lib.rs")), "expected src/lib.rs advisory, got: {advisories:?}");
+        assert!(!advisories.iter().any(|a| a.contains("skills/")), "skills/ should be ignored, got: {advisories:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

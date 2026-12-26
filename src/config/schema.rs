@@ -157,7 +157,7 @@ pub struct ToolRuleItem {
 }
 
 impl ToolRuleItem {
-    pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+    pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
     pub fn new(enabled: bool, rule: impl Into<String>) -> Self {
         Self {
@@ -195,7 +195,7 @@ impl ToolRulesConfig {
             "task_pipeline".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; trace related features & overlapping impacts; stay on every approved plan item until fully complete and verified (no premature stop). Plan around reusable assets/components/functions and project-adaptive cohesion.",
+                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; trace related features & overlapping impacts; stay on every approved plan item until fully complete and verified (no premature stop). Check existing base classes, abstract classes, interfaces, traits/protocols, shared modules, and reusable assets before proposing new files/classes.",
             ),
         );
         m.insert(
@@ -216,14 +216,14 @@ impl ToolRulesConfig {
             "project_context".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs first. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.",
+                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search and inspect existing base classes, abstract classes, interfaces, traits/protocols, shared helpers, UI components, design tokens/assets, and configs (`operation=\"reusable\"`) before creating new code. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.",
             ),
         );
         m.insert(
             "workflow_gate".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "Include Critical Challenge/Trade-offs, Cross-Feature Impact, and `- [ ]` checklist sections in `implementation_plan.md` (enforced by `PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE`). Batch-authorize all affected files upfront (including dependents/co-change files); stay on every approved checklist item end-to-end and self-repair failing related files before reporting done (no premature stop). Prefer reusable components/tokens/parameterized functions over hardcoded code.",
+                "Include Critical Challenge/Trade-offs, Cross-Feature Impact, and `- [ ]` checklist sections in `implementation_plan.md` (enforced by `PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE`). Batch-authorize all affected files upfront (including dependents/co-change files); stay on every approved checklist item end-to-end and self-repair failing related files before reporting done (no premature stop). `REUSE_ABSTRACTION_REMINDER` flags matching base classes, interfaces, traits/protocols, or shared modules before creating new standalone code (opt-in read check via `[workflow] require_reuse_justification = true`).",
             ),
         );
         m.insert(
@@ -258,6 +258,7 @@ impl ToolRulesConfig {
                 "CALL FIRST before coding. Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
                 "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
                 "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, plan around reusable assets/components/functions over hardcoded code, and respect project-adaptive soft cohesion thresholds.",
+                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; trace related features & overlapping impacts; stay on every approved plan item until fully complete and verified (no premature stop). Plan around reusable assets/components/functions and project-adaptive cohesion.",
             ],
             "select_skills" => &[
                 "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.",
@@ -273,12 +274,14 @@ impl ToolRulesConfig {
                 "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.",
                 "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
                 "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs before creating new code. Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
+                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs first. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.",
             ],
             "workflow_gate" => &[
                 "Always authorize file edits (prefer batch). Files >= 300 LOC require paired batch auth with new sub-module file(s) (< 150 LOC).",
                 "Batch-authorize file edits upfront. 300 LOC is a soft warning—review cohesion, function size/complexity, and domain grouping instead of splitting blindly.",
                 "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
                 "Batch-authorize file edits upfront. Prefer reusable UI components, design tokens/assets, parameterized functions, and data-driven configs/constants over hardcoded code across all GUIs and languages (reuse existing first; avoid premature over-abstraction). Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
+                "Include Critical Challenge/Trade-offs, Cross-Feature Impact, and `- [ ]` checklist sections in `implementation_plan.md` (enforced by `PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE`). Batch-authorize all affected files upfront (including dependents/co-change files); stay on every approved checklist item end-to-end and self-repair failing related files before reporting done (no premature stop). Prefer reusable components/tokens/parameterized functions over hardcoded code.",
             ],
             "session_continuity" => &[
                 "Save milestones, record high-signal learnings, and summarize state across agent handoffs.",

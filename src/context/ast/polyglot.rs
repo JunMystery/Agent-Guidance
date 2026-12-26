@@ -10,7 +10,7 @@ static PKG_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static TYPE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?m)^\s*(?:(?:pub|public|protected|private|internal|abstract|sealed|open|data|final|static|const)\s+)*(?:enum\s+class|class|interface|struct|enum|record|protocol|trait|union|defmodule)\s+([A-Za-z0-9_]+)|^\s*(?:pub\s+)?const\s+([A-Za-z0-9_]+)\s*=\s*(?:packed\s+)?(?:struct|enum|union)"#).unwrap()
+    Regex::new(r#"(?m)^\s*(?:(?:pub|public|protected|private|internal|fileprivate|abstract|sealed|open|data|final|static|const|readonly|indirect|base|inner|fun)\s+)*(enum\s+class|(?:interface|mixin)\s+class|class|interface|struct|enum|record|protocol|trait|mixin|actor|object|union|defmodule)\s+([A-Za-z_]\w*)|^\s*(?:pub\s+)?const\s+([A-Za-z_]\w*)\s*=\s*(?:packed\s+)?(?:struct|enum|union)"#).unwrap()
 });
 
 static FN_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -42,9 +42,9 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
 
     // 1. Extract types (classes, interfaces, structs, enums, Zig types, Elixir modules)
     for cap in TYPE_RE.captures_iter(content) {
-        let (m, full_cap) = if let Some(m) = cap.get(1) {
-            (m, cap.get(0).map_or("", |c| c.as_str()))
-        } else if let Some(m) = cap.get(2) {
+        let (m, kind_kw) = if let Some(m) = cap.get(2) {
+            (m, cap.get(1).map_or("", |c| c.as_str()))
+        } else if let Some(m) = cap.get(3) {
             (m, cap.get(0).map_or("", |c| c.as_str()))
         } else {
             continue;
@@ -54,13 +54,17 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
         let start_line = line_number(content, byte_idx);
         let end_line = estimate_block_end(&lines, start_line, is_end_delimited);
         let sig = lines.get(start_line - 1).unwrap_or(&"").trim().to_string();
-        let kind = if full_cap.contains("interface") || full_cap.contains("protocol") {
+        let kind = if kind_kw.contains("interface") || kind_kw.contains("protocol") {
             "interface"
-        } else if full_cap.contains("enum") {
+        } else if kind_kw.contains("trait") || kind_kw.contains("mixin") {
+            "trait"
+        } else if kind_kw.contains("enum") {
             "enum"
-        } else if full_cap.contains("struct") {
+        } else if kind_kw.contains("struct") {
             "struct"
-        } else if full_cap.contains("defmodule") {
+        } else if kind_kw.contains("record") {
+            "record"
+        } else if kind_kw.contains("defmodule") {
             "module"
         } else {
             "class"
@@ -120,6 +124,13 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
                 let name = m.as_str().to_string();
                 let byte_idx = m.start();
                 let start_line = line_number(content, byte_idx);
+                // Skip Kotlin `fun interface Foo` already captured as a type on the same line.
+                if lang == AstLanguage::Kotlin
+                    && name == "interface"
+                    && symbols.iter().any(|s| s.start_line == start_line && s.kind == "interface")
+                {
+                    continue;
+                }
                 let end_line = estimate_block_end(&lines, start_line, is_end_delimited);
                 let sig = lines.get(start_line - 1).unwrap_or(&"").trim().to_string();
 
@@ -178,7 +189,7 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
     // Attach enclosing class/struct as parent_symbol if not already set
     let type_spans: Vec<(String, usize, usize)> = symbols
         .iter()
-        .filter(|s| s.kind == "class" || s.kind == "interface" || s.kind == "struct" || s.kind == "module")
+        .filter(|s| matches!(s.kind.as_str(), "class" | "interface" | "trait" | "struct" | "record" | "module"))
         .map(|s| (s.name.clone(), s.start_line, s.end_line))
         .collect();
 

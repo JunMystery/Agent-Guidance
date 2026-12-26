@@ -104,11 +104,124 @@ fn test_session_list_switch_safety_and_clear() {
     state_b.priority_gate_pass();
     state_b.save_to_dir(&temp_dir).unwrap();
     let (id_a, id_b) = (state_a.session_id.clone(), state_b.session_id.clone());
+
+    // Clear releases active session leases immediately so subsequent sessions are not blocked
+    let ttl = std::time::Duration::from_secs(30);
+    crate::mcp::state::locks::acquire_file_lease(&temp_dir, "src/a.rs", &id_a, ttl).unwrap();
     handle_tool_call("session_continuity", json!({"operation": "clear", "project_path": proj}), &mut state_a).unwrap();
     assert!(!temp_dir.join(format!(".agent-context/sessions/{id_a}.json")).exists());
     assert!(temp_dir.join(format!(".agent-context/sessions/{id_b}.json")).exists());
+    assert!(crate::mcp::state::locks::acquire_file_lease(&temp_dir, "src/a.rs", &id_b, ttl).is_ok());
+    crate::mcp::state::locks::release_session_leases(&id_b);
+
+    // Loading a fresh session_id that has no file on disk must NOT pull state_b via legacy session.json
+    let mut fresh_c = ServerState::new();
+    let load_miss = handle_tool_call("session_continuity", json!({"operation": "load", "project_path": proj}), &mut fresh_c)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(load_miss.contains("Failed to load session") && fresh_c.session_id != id_b, "got={load_miss}");
+
     handle_tool_call("session_continuity", json!({"operation": "clear", "all": true, "project_path": proj}), &mut state_a).unwrap();
     assert!(!temp_dir.join(".agent-context/sessions").exists());
 
+    // clear(all=true) releases leases held by OTHER sessions in the same project, not unrelated projects
+    let other_proj = std::env::temp_dir().join(format!("tools_sess_sw_other_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&other_proj);
+    std::fs::create_dir_all(&other_proj).unwrap();
+    crate::mcp::state::locks::acquire_file_lease(&temp_dir, "src/shared.rs", "sess_foreign", ttl).unwrap();
+    crate::mcp::state::locks::acquire_file_lease(&other_proj, "src/shared.rs", "sess_other_proj", ttl).unwrap();
+    handle_tool_call("session_continuity", json!({"operation": "clear", "all": true, "project_path": proj}), &mut state_a).unwrap();
+    assert!(crate::mcp::state::locks::acquire_file_lease(&temp_dir, "src/shared.rs", "sess_after_clear", ttl).is_ok());
+    assert_eq!(
+        crate::mcp::state::locks::acquire_file_lease(&other_proj, "src/shared.rs", "sess_probe", ttl).unwrap_err().0,
+        "sess_other_proj"
+    );
+    crate::mcp::state::locks::release_project_leases(&temp_dir);
+    crate::mcp::state::locks::release_project_leases(&other_proj);
+    let _ = std::fs::remove_dir_all(&other_proj);
+
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_load_and_switch_sanitize_out_of_workspace_plan_artifact() {
+    let base = std::env::temp_dir().join(format!("ag_sess_plan_san_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let repo = base.join("repo");
+    let other = base.join("other");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let in_plan = repo.join("implementation_plan.md");
+    let ext_plan = other.join("implementation_plan.md");
+    std::fs::write(&in_plan, "# In\n- [ ] Task\n").unwrap();
+    std::fs::write(&ext_plan, "# Ext\n- [ ] Task\n").unwrap();
+
+    let mut s_ext = ServerState::new();
+    s_ext.plan_artifact_path = Some(ext_plan.to_string_lossy().to_string());
+    s_ext.plan_checklist = vec![crate::mcp::state::types::PlanChecklistItem {
+        text: "Task".into(),
+        done: false,
+    }];
+    s_ext.plan_checklist_hash = Some("abc123".into());
+    s_ext.save_to_dir(&repo).unwrap();
+
+    let mut active = ServerState::new();
+    active.workspace_roots = vec![repo.to_string_lossy().to_string()];
+    active.project_path = Some(repo.to_string_lossy().to_string());
+    let proj = repo.to_str().unwrap();
+
+    // Direct verify_and_sync_plan_from_disk rejects out-of-workspace locked plan path
+    let mut direct_ext = s_ext.clone();
+    direct_ext.workspace_roots = vec![repo.to_string_lossy().to_string()];
+    assert!(
+        crate::mcp::tools::gate_plan_parser::verify_and_sync_plan_from_disk(&mut direct_ext, &repo)
+            .is_err()
+    );
+
+    // switch clears out-of-workspace plan_artifact_path and checklist
+    handle_tool_call(
+        "session_continuity",
+        json!({ "operation": "switch", "session_id": s_ext.session_id, "project_path": proj }),
+        &mut active,
+    )
+    .unwrap();
+    assert!(active.plan_artifact_path.is_none());
+    assert!(active.plan_checklist.is_empty());
+    assert!(active.plan_checklist_hash.is_none());
+
+    // in-workspace plan_artifact_path is preserved on switch and load
+    let mut s_in = ServerState::new();
+    s_in.plan_artifact_path = Some(in_plan.to_string_lossy().to_string());
+    s_in.plan_checklist = vec![crate::mcp::state::types::PlanChecklistItem {
+        text: "Task".into(),
+        done: false,
+    }];
+    s_in.plan_checklist_hash = Some("def456".into());
+    s_in.save_to_dir(&repo).unwrap();
+
+    handle_tool_call(
+        "session_continuity",
+        json!({ "operation": "switch", "session_id": s_in.session_id, "project_path": proj }),
+        &mut active,
+    )
+    .unwrap();
+    assert_eq!(
+        active.plan_artifact_path.as_deref(),
+        Some(in_plan.to_string_lossy().as_ref())
+    );
+    assert_eq!(active.plan_checklist.len(), 1);
+    assert_eq!(active.plan_checklist_hash.as_deref(), Some("def456"));
+
+    // load also preserves in-workspace plan artifact while resetting approval flags
+    handle_tool_call(
+        "session_continuity",
+        json!({ "operation": "load", "project_path": proj }),
+        &mut active,
+    )
+    .unwrap();
+    assert_eq!(
+        active.plan_artifact_path.as_deref(),
+        Some(in_plan.to_string_lossy().as_ref())
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
 }

@@ -57,6 +57,18 @@ pub(crate) fn collect_post_edit_safety_findings(
     (blockers, advisories)
 }
 
+fn extract_inline_rust_test_tail(src: &str) -> Option<&str> {
+    let mut offset = 0;
+    for line in src.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("#[cfg(test)]") || trimmed.starts_with("#[test]") {
+            return Some(&src[offset..]);
+        }
+        offset += line.len();
+    }
+    None
+}
+
 pub(crate) fn collect_missing_test_advisory(
     proj_path: &Path,
     state: &ServerState,
@@ -74,11 +86,24 @@ pub(crate) fn collect_missing_test_advisory(
         .modified_files
         .iter()
         .any(|f| crate::context::ast::metrics::is_test_file_path(f));
+    let snap_dir = crate::mcp::snapshots::get_session_snapshot_dir(proj_path, &state.session_id);
     let has_inline_rust_tests = modified_prod_sources.iter().any(|f| {
-        f.ends_with(".rs")
-            && std::fs::read_to_string(proj_path.join(f))
-                .map(|src| src.contains("#[cfg(test)]") || src.contains("#[test]"))
-                .unwrap_or(false)
+        if !f.ends_with(".rs") {
+            return false;
+        }
+        let Ok(curr) = std::fs::read_to_string(proj_path.join(f)) else {
+            return false;
+        };
+        let Some(curr_tail) = extract_inline_rust_test_tail(&curr) else {
+            return false;
+        };
+        let snap_path = snap_dir.join(f);
+        if let Ok(orig) = std::fs::read_to_string(&snap_path) {
+            extract_inline_rust_test_tail(&orig) != Some(curr_tail)
+        } else {
+            // Newly created Rust source containing inline tests.
+            true
+        }
     });
     if has_test_file || has_inline_rust_tests {
         return None;
@@ -181,6 +206,7 @@ pub(crate) fn check_proposal_exit_gates(
         ));
     }
 
+    crate::mcp::learnings::matching::promote_snapshot_changed_files(proj_path, state);
     let advisories = collect_post_edit_quality_advisories(proj_path, state);
     let mut out = String::new();
     if !advisories.is_empty() {
@@ -198,13 +224,32 @@ pub(crate) fn check_proposal_exit_gates(
     if let Some(test_adv) = collect_missing_test_advisory(proj_path, state) {
         out.push_str(&format!("\n\n## Test Coverage Advisory\n{}", test_adv));
     }
+    let mut touched = Vec::new();
+    let mut seen_touched = std::collections::HashSet::new();
+    for f in state.modified_files.iter().chain(state.authorized_files.iter()) {
+        if seen_touched.insert(crate::context::graph_rag::reuse_guard::normalize_cmp(f)) {
+            touched.push(f.clone());
+        }
+    }
+    if !touched.is_empty() && proj_path.join(".agent-context").join("code_graph.db").is_file() {
+        let _ = crate::context::indexer::invalidator::sync_dirty_files(proj_path, &touched);
+    }
+    let reuse_advs = crate::context::graph_rag::reuse_guard::collect_post_edit_reuse_advisories(
+        proj_path,
+        &touched,
+    );
+    if !reuse_advs.is_empty() {
+        out.push_str(&format!(
+            "\n\n## Reuse & Duplicate Logic Advisory\n{}",
+            reuse_advs.join("\n")
+        ));
+    }
     Ok(out)
 }
 
 pub(crate) fn handle_set_stage(
     state: &mut ServerState,
     stage_target: Option<&str>,
-    inline_approved: bool,
     proj_path: &Path,
     arguments: &Value,
 ) -> String {
@@ -215,9 +260,6 @@ pub(crate) fn handle_set_stage(
                 Ok(adv) => adv,
                 Err(blocked_msg) => return blocked_msg,
             };
-        if matches!(target.trim().to_ascii_lowercase().as_str(), "build" | "fix") && inline_approved {
-            state.approve_plan();
-        }
         match state.set_stage(target) {
             Ok(new_stage) => {
                 let _ = state.auto_checkpoint(proj_path);
@@ -229,7 +271,7 @@ pub(crate) fn handle_set_stage(
             Err(err_msg) => {
                 let _ = state.auto_checkpoint(proj_path);
                 format!(
-                    "# Workflow Gate: [set_stage]\n\nStatus: BLOCKED | Error: {}. If user approved via GUI or chat, pass user_confirmed=true (or trigger ask_question only if interactive clarification needed).",
+                    "# Workflow Gate: [set_stage]\n\nStatus: BLOCKED | Error: {}. Present `implementation_plan.md` (`RequestFeedback: true`) and call `workflow_gate(action=\"approve_plan\", user_confirmed=true)` once the user approves.",
                     err_msg
                 )
             }
@@ -242,7 +284,6 @@ pub(crate) fn handle_set_stage(
 pub(crate) fn handle_advance(
     arguments: &Value,
     state: &mut ServerState,
-    inline_approved: bool,
     proj_path: &Path,
 ) -> String {
     let target_stage = arguments
@@ -267,11 +308,14 @@ pub(crate) fn handle_advance(
         .get("architecture_pattern")
         .and_then(|a| a.as_str())
         .unwrap_or("Auto");
+    let raw_arch_trimmed = raw_arch.trim();
+    let raw_arch_is_auto = raw_arch_trimmed.is_empty()
+        || raw_arch_trimmed.eq_ignore_ascii_case("auto")
+        || raw_arch_trimmed.eq_ignore_ascii_case("none");
     let risk_level = arguments
         .get("risk_level")
         .and_then(|r| r.as_str())
         .unwrap_or("LOW");
-    let arch_pattern = resolve_architecture_pattern(raw_arch, proj_path, state);
 
     let norm_target = target_stage.trim().to_ascii_lowercase();
     let will_be_edit_stage = matches!(norm_target.as_str(), "build" | "fix");
@@ -285,6 +329,35 @@ pub(crate) fn handle_advance(
         }
     }
 
+    if has_explicit_arch && !raw_arch_is_auto && !is_valid_architecture_pattern(raw_arch_trimmed) {
+        return format!(
+            "# Workflow Gate: [advance]\n\nStatus: BLOCKED (ARCHITECTURE_GATE_BLOCKED)\n- Declared Architecture: '{}'\n\nError: ARCHITECTURE_GATE_BLOCKED: Invalid `architecture_pattern`. Allowed: 'Clean_Architecture', 'Layered_Architecture', 'Package_By_Feature', 'Orchestrator', 'CLI_Pipeline', 'Flat_Library', or 'Auto'.",
+            raw_arch_trimmed
+        );
+    }
+
+    let allow_cross = arguments
+        .get("allow_cross_workspace")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    if !paths.is_empty()
+        && will_be_edit_stage
+        && state.plan_approved
+        && let Some(blocked_msg) = super::gate_edit::enforce_edit_boundaries(
+            proj_path,
+            &paths,
+            allow_cross,
+            state,
+        )
+    {
+        if !state.plan_approved {
+            let _ = state.auto_checkpoint(proj_path);
+        }
+        return blocked_msg;
+    }
+
+    let arch_pattern = resolve_architecture_pattern(raw_arch, proj_path, state);
     if (has_explicit_arch || (will_be_edit_stage && !paths.is_empty()))
         && !is_valid_architecture_pattern(&arch_pattern)
     {
@@ -294,27 +367,6 @@ pub(crate) fn handle_advance(
         );
     }
 
-    let allow_cross = arguments
-        .get("allow_cross_workspace")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-
-    let will_be_approved = state.plan_approved || (will_be_edit_stage && inline_approved);
-    if !paths.is_empty()
-        && will_be_edit_stage
-        && will_be_approved
-        && let Some(blocked_msg) =
-            super::gate_edit::enforce_edit_boundaries(proj_path, &paths, allow_cross, state)
-    {
-        if !state.plan_approved {
-            let _ = state.auto_checkpoint(proj_path);
-        }
-        return blocked_msg;
-    }
-
-    if will_be_edit_stage && inline_approved {
-        state.approve_plan();
-    }
     state.last_risk_level = Some(risk_level.to_string());
     let stage_res = state.set_stage(target_stage);
 
@@ -332,6 +384,9 @@ pub(crate) fn handle_advance(
                 && state.plan_approved
             {
                 state.clear_deferred_authorized_paths();
+                let related_on_advance =
+                    super::gate_edit_single::collect_related_files_for_paths(proj_path, &paths);
+                state.record_impacted_related_files(&related_on_advance);
                 let justification = arguments
                     .get("justification")
                     .and_then(|j| j.as_str())
@@ -344,8 +399,10 @@ pub(crate) fn handle_advance(
                     allow_cross,
                     state,
                 );
+                let header_status = super::gate_approval::batch_header_status(&batch_report);
                 format!(
-                    "# Workflow Gate: [advance & pre-authorized]\n\n{}\n- Edit Authorized: {}\n- Architecture Pattern: {}\nBatch Pre-Authorization: {} file(s) processed.\n\n{}{}",
+                    "# Workflow Gate: [advance & pre-authorized]\n\nStatus: {} | Stage: {}\n- Edit Authorized: {}\n- Architecture Pattern: {}\nBatch Pre-Authorization: {} file(s) processed.\n\n{}{}",
+                    header_status,
                     msg,
                     state.edit_authorized,
                     arch_pattern,

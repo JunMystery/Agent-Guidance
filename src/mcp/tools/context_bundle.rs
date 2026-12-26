@@ -65,6 +65,9 @@ pub(crate) fn handle_subgraph_bundle(
     // 1. Target Implementation
     out.push("\n## Target Implementation".to_string());
     if let Some(ref snip) = bundle.target_snippet {
+        if !clean_target_file.is_empty() {
+            state.record_inspected_file(&clean_target_file);
+        }
         out.push(format!(
             "```\n// [{}:L{}-L{}]\n{}\n```",
             snip.file_path.replace('\\', "/"),
@@ -100,6 +103,7 @@ pub(crate) fn handle_subgraph_bundle(
                 c.weight
             ));
             if let Some(ref snip) = c.snippet {
+                state.record_inspected_file(&c.file_path);
                 out.push(format!("```\n{}\n```", snip.format_with_line_numbers()));
             } else {
                 out.push("*(Call-site snippet omitted to conserve LOC budget)*".to_string());
@@ -128,6 +132,7 @@ pub(crate) fn handle_subgraph_bundle(
                 c.weight
             ));
             if let Some(ref snip) = c.snippet {
+                state.record_inspected_file(&c.file_path);
                 out.push(format!("```\n{}\n```", snip.format_with_line_numbers()));
             } else {
                 out.push("*(Callee definition snippet omitted to conserve LOC budget)*".to_string());

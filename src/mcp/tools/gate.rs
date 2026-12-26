@@ -3,7 +3,7 @@ use serde_json::Value;
 use crate::mcp::state::ServerState;
 use super::gate_approval::{
     handle_approve_plan, handle_pass_verification, handle_rollback, handle_set_architecture,
-    validate_approval_not_question_response,
+    handle_validate_plan,
 };
 use super::gate_edit::handle_authorize_edit;
 use super::gate_stage::{handle_advance, handle_check, handle_set_stage, handle_status};
@@ -33,29 +33,6 @@ pub(crate) fn handle(
         .unwrap_or(false);
     let user_msg = arguments.get("user_message").and_then(|u| u.as_str());
 
-    let can_accept_inline_approval = matches!(action, "set_stage" | "advance" | "advance_stage");
-    let mut inline_approved = false;
-    if can_accept_inline_approval && (user_confirmed || user_msg.is_some()) {
-        let justification = arguments
-            .get("justification")
-            .and_then(|j| j.as_str())
-            .unwrap_or("");
-        if let Some(blocked) = validate_approval_not_question_response(user_msg, justification) {
-            state.plan_approved = false;
-            return Ok(blocked);
-        }
-        if user_msg.is_some_and(ServerState::is_negated_message) {
-            state.plan_approved = false;
-            if user_confirmed {
-                return Ok("# Workflow Gate: [approval]\n\nStatus: BLOCKED | Error: USER_APPROVAL_NEGATED: Explicit negation detected in `user_message`. `user_confirmed=true` cannot override user rejection or pause.".to_string());
-            }
-            inline_approved = false;
-        } else {
-            let msg_approves = user_msg.map(ServerState::is_approval_message).unwrap_or(false);
-            inline_approved = user_confirmed || msg_approves;
-        }
-    }
-
     let proj_path_arg = arguments
         .get("project_path")
         .and_then(|p| p.as_str())
@@ -65,14 +42,30 @@ pub(crate) fn handle(
 
     let resp = match action {
         "check" => handle_check(state),
+        "validate_plan" => {
+            let allow_cross = arguments
+                .get("allow_cross_workspace")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if let Some(blocked_msg) = super::helpers_path::check_cross_workspace_guard(
+                &proj_path,
+                &[],
+                state,
+                allow_cross,
+            ) {
+                blocked_msg
+            } else {
+                handle_validate_plan(&arguments, state, &proj_path)
+            }
+        }
         "approve" | "approve_plan" => {
             handle_approve_plan(&arguments, state, user_confirmed, user_msg, &proj_path)
         }
         "pass_verification" => handle_pass_verification(&arguments, state, &proj_path),
-        "set_stage" => handle_set_stage(state, stage_target, inline_approved, &proj_path, &arguments),
+        "set_stage" => handle_set_stage(state, stage_target, &proj_path, &arguments),
         "status" => handle_status(state),
         "set_architecture" => handle_set_architecture(&arguments, state, &proj_path),
-        "advance" | "advance_stage" => handle_advance(&arguments, state, inline_approved, &proj_path),
+        "advance" | "advance_stage" => handle_advance(&arguments, state, &proj_path),
         "authorize_edit" => handle_authorize_edit(&arguments, state),
         "invalidate" | "sync_file" => {
             let rel_path = arguments
@@ -99,6 +92,15 @@ pub(crate) fn handle(
                         match crate::context::indexer::invalidator::invalidate_and_sync_file(&proj_path, &norm_rel) {
                             Ok(rep) => {
                                 state.ast_cache.invalidate_file(&rep.rel_path);
+                                if rep.reindexed || rep.is_dirty {
+                                    if state.has_authorized_file(&rep.rel_path) {
+                                        state.record_modified_file(&rep.rel_path);
+                                    }
+                                    if !super::gate_edit::is_exempt_from_loc_limit(&rep.rel_path) {
+                                        state.verification_passed = false;
+                                    }
+                                    let _ = state.auto_checkpoint(&proj_path);
+                                }
                                 format!(
                                     "# Workflow Gate: [invalidate]\n\n- File: `{}`\n- Reindexed: {}\n- Symbols: {}\n- Edges: {}\n- Duration: {}ms\n\nWrite-through AST sync complete.",
                                     rep.rel_path, rep.reindexed, rep.symbols_extracted, rep.edges_created, rep.duration_ms
@@ -115,7 +117,7 @@ pub(crate) fn handle(
             return Err((
                 -32602,
                 format!(
-                    "Unknown workflow_gate action '{}'. Valid actions: check, status, set_stage, set_architecture, advance, advance_stage, approve_plan, approve, pass_verification, authorize_edit, invalidate, sync_file, rollback.",
+                    "Unknown workflow_gate action '{}'. Valid actions: check, status, validate_plan, set_stage, set_architecture, advance, advance_stage, approve_plan, approve, pass_verification, authorize_edit, invalidate, sync_file, rollback.",
                     action
                 ),
             ));

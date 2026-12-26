@@ -85,20 +85,22 @@ pub(crate) fn compute_lexical_boost_prepared(
     let mut boost = 0.0f32;
     if name_lower == q_lower {
         boost += 0.5;
-    } else if name_lower.contains(q_lower) {
+    } else if crate::catalog::language_detector::contains_word(&name_lower, q_lower) {
         boost += 0.3;
-    } else if !sf.intent_lower.is_empty() && sf.intent_lower.contains(q_lower) {
+    } else if !sf.intent_lower.is_empty()
+        && crate::catalog::language_detector::contains_word(&sf.intent_lower, q_lower)
+    {
         boost += 0.25;
     }
 
     for clean_w in clean_words {
-        if name_lower.contains(clean_w.as_str()) {
+        if crate::catalog::language_detector::contains_word(&name_lower, clean_w.as_str()) {
             boost += 0.1;
         }
-        if sf.actions_lower.contains(clean_w.as_str()) {
+        if crate::catalog::language_detector::contains_word(&sf.actions_lower, clean_w.as_str()) {
             boost += 0.12;
         }
-        if sf.intent_lower.contains(clean_w.as_str()) {
+        if crate::catalog::language_detector::contains_word(&sf.intent_lower, clean_w.as_str()) {
             boost += 0.08;
         }
     }
@@ -135,6 +137,13 @@ impl WorkerState {
 
         let sb = SkillsBinary::deserialize(&s_data)?;
         let vb = VectorBinary::deserialize(&v_data)?;
+        if sb.skills.len() != vb.vectors.len() {
+            anyhow::bail!(
+                "Corrupt catalog binaries: skills.bin has {} entries but vectors.bin has {} vectors",
+                sb.skills.len(),
+                vb.vectors.len()
+            );
+        }
 
         let manifest = load_manifest();
         let (cat_hash, last_reindex) = manifest
@@ -185,13 +194,13 @@ impl WorkerState {
         }
     }
 
-    fn search_scored_top_k(
+    fn search_scored_top_k_with_raw(
         &self,
         query: Option<&str>,
         query_vec: &[f32],
         max_k: usize,
         threshold: f32,
-    ) -> Vec<(usize, f32)> {
+    ) -> Vec<(usize, f32, f32)> {
         let guard = match self.catalog.read() {
             Ok(g) => g,
             Err(_) => return Vec::new(),
@@ -199,7 +208,7 @@ impl WorkerState {
 
         let prepared_q = prepare_query_vec(query_vec, guard.vectors_unit_normalized);
         let prepared_lex = query.map(prepare_lexical_terms);
-        let mut scored: Vec<(usize, f32)> = guard
+        let mut scored: Vec<(usize, f32, f32)> = guard
             .vectors
             .iter()
             .enumerate()
@@ -223,21 +232,25 @@ impl WorkerState {
                     }
                     _ => 0.0,
                 };
-                (idx, base + boost)
+                (idx, base, base + boost)
             })
-            .filter(|&(_, s)| s >= threshold)
+            .filter(|&(_, _, s)| s >= threshold)
             .collect();
 
-        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        scored.sort_by(|a, b| b.2.total_cmp(&a.2));
         scored.truncate(max_k);
         scored
     }
 
     #[cfg(test)]
     pub fn search_top_k(&self, query_vec: &[f32], max_k: usize, threshold: f32) -> Vec<(usize, f32)> {
-        self.search_scored_top_k(None, query_vec, max_k, threshold)
+        self.search_scored_top_k_with_raw(None, query_vec, max_k, threshold)
+            .into_iter()
+            .map(|(idx, _, score)| (idx, score))
+            .collect()
     }
 
+    #[cfg(test)]
     pub fn search_hybrid_top_k(
         &self,
         query: &str,
@@ -245,6 +258,19 @@ impl WorkerState {
         max_k: usize,
         threshold: f32,
     ) -> Vec<(usize, f32)> {
-        self.search_scored_top_k(Some(query), query_vec, max_k, threshold)
+        self.search_hybrid_top_k_with_raw(query, query_vec, max_k, threshold)
+            .into_iter()
+            .map(|(idx, _, score)| (idx, score))
+            .collect()
+    }
+
+    pub fn search_hybrid_top_k_with_raw(
+        &self,
+        query: &str,
+        query_vec: &[f32],
+        max_k: usize,
+        threshold: f32,
+    ) -> Vec<(usize, f32, f32)> {
+        self.search_scored_top_k_with_raw(Some(query), query_vec, max_k, threshold)
     }
 }

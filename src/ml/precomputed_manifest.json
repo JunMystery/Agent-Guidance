@@ -1,29 +1,10 @@
 {
-  "catalog_fingerprint": 161906069833727122,
-  "count": 629,
-  "created_at": 1796654034,
+  "catalog_fingerprint": 3014734837938234768,
+  "count": 623,
+  "created_at": 1798303949,
   "dimension": 384,
   "model": "Snowflake/snowflake-arctic-embed-s",
   "skills": [
-    {
-      "action_triggers": [
-        "abuse",
-        "audit",
-        "case",
-        "security"
-      ],
-      "applicable_phases": [
-        "implement",
-        "refactor"
-      ],
-      "file_patterns": [],
-      "intent": "Reviewers have identified that abuse cases are rarely used in practice",
-      "micro_rules": [
-        "Reviewers have identified that abuse cases are rarely used in practice"
-      ],
-      "name": "abuse-case-cheat-sheet",
-      "title": "Abuse Case Cheat Sheet (Historical)"
-    },
     {
       "action_triggers": [
         "academy",
@@ -40,25 +21,6 @@
       ],
       "name": "academy-guide",
       "title": "Claude Academy guide"
-    },
-    {
-      "action_triggers": [
-        "access",
-        "auth",
-        "control",
-        "security"
-      ],
-      "applicable_phases": [
-        "implement",
-        "refactor"
-      ],
-      "file_patterns": [],
-      "intent": "The Access Control cheatsheet has been deprecated",
-      "micro_rules": [
-        "The Access Control cheatsheet has been deprecated"
-      ],
-      "name": "access-control-cheat-sheet",
-      "title": "DEPRECATED: Access Control Cheatsheet"
     },
     {
       "action_triggers": [
@@ -1881,23 +1843,6 @@
     },
     {
       "action_triggers": [
-        "claude",
-        "devfleet"
-      ],
-      "applicable_phases": [
-        "implement",
-        "refactor"
-      ],
-      "file_patterns": [],
-      "intent": "Deprecated compatibility shim for devfleet",
-      "micro_rules": [
-        "Deprecated compatibility shim for devfleet"
-      ],
-      "name": "claude-devfleet",
-      "title": "Deprecated: use `devfleet`"
-    },
-    {
-      "action_triggers": [
         "audit",
         "click",
         "path"
@@ -2514,28 +2459,6 @@
       ],
       "name": "continuous-agent-loop",
       "title": "Continuous Agent Loop"
-    },
-    {
-      "action_triggers": [
-        "continuous",
-        "learning"
-      ],
-      "applicable_phases": [
-        "implement",
-        "refactor"
-      ],
-      "file_patterns": [
-        "controllers/*",
-        "routes/*"
-      ],
-      "intent": "[DEPRECATED - use continuous-learning-v2] Legacy v1 stop-hook skill extractor",
-      "micro_rules": [
-        "Setting up automatic pattern extraction from Claude Code sessions",
-        "Configuring the Stop hook for session evaluation",
-        "Reviewing or curating learned skills in `~/.claude/skills/learned/`"
-      ],
-      "name": "continuous-learning",
-      "title": "Continuous Learning Skill - DEPRECATED"
     },
     {
       "action_triggers": [
@@ -12631,26 +12554,6 @@
     },
     {
       "action_triggers": [
-        "audit",
-        "cipher",
-        "security",
-        "string",
-        "tls"
-      ],
-      "applicable_phases": [
-        "implement",
-        "refactor"
-      ],
-      "file_patterns": [],
-      "intent": "The TLS Cipher String Cheat Sheet has been deprecated",
-      "micro_rules": [
-        "The TLS Cipher String Cheat Sheet has been deprecated"
-      ],
-      "name": "tls-cipher-string-cheat-sheet",
-      "title": "DEPRECATED: TLS Cipher String Cheat Sheet"
-    },
-    {
-      "action_triggers": [
         "advisor",
         "auth",
         "budget",
@@ -12754,26 +12657,6 @@
       ],
       "name": "transaction-authorization-cheat-sheet",
       "title": "Transaction Authorization Cheat Sheet"
-    },
-    {
-      "action_triggers": [
-        "audit",
-        "layer",
-        "protection",
-        "security",
-        "transport"
-      ],
-      "applicable_phases": [
-        "implement",
-        "refactor"
-      ],
-      "file_patterns": [],
-      "intent": "The Transport Layer Protection Cheat Sheet has been deprecated",
-      "micro_rules": [
-        "The Transport Layer Protection Cheat Sheet has been deprecated"
-      ],
-      "name": "transport-layer-protection-cheat-sheet",
-      "title": "DEPRECATED: Transport Layer Protection Cheat Sheet"
     },
     {
       "action_triggers": [

@@ -62,6 +62,10 @@ pub fn create_content_tables(tx: &Transaction) -> Result<()> {
         );",
         [],
     )?;
+    tx.execute(
+        "CREATE INDEX IF NOT EXISTS idx_chunk_vectors_model ON chunk_vectors(model_version);",
+        [],
+    )?;
 
     // Proposal 03: Content-addressable embedding cache
     tx.execute(

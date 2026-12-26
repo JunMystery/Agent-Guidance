@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use crate::catalog::language_detector::{contains_word, contains_word_prefix};
 use crate::catalog::store::SkillItem;
 use rayon::prelude::*;
@@ -5,6 +6,21 @@ pub use super::cross_encoder::cached_cross_encoder;
 
 const MAX_CROSS_ENCODER_CANDIDATES: usize = 20;
 const CROSS_ENCODER_BATCH_SIZE: usize = 8;
+pub(crate) const MIN_CE_PROBABILITY: f32 = 0.25;
+
+/// Strict calibrated blend shared by local `LLMSelector` and remote ML Worker.
+/// Rejects candidates when Cross-Encoder probability is below `MIN_CE_PROBABILITY`.
+pub(crate) fn blend_ce_and_cosine(ce_prob: f32, raw_cosine: f32) -> Option<f32> {
+    if !ce_prob.is_finite() || ce_prob < MIN_CE_PROBABILITY {
+        return None;
+    }
+    let cos = if raw_cosine.is_finite() {
+        raw_cosine.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    Some((0.7 * ce_prob + 0.3 * cos).min(1.0))
+}
 
 pub(crate) fn query_contains_non_ascii_alpha(query: &str) -> bool {
     query.chars().any(|c| !c.is_ascii() && c.is_alphabetic())
@@ -42,6 +58,17 @@ impl LLMSelector {
         candidates: Vec<(f32, SkillItem)>,
         profile: &crate::catalog::language_detector::ProjectLanguageProfile,
         limit: usize,
+    ) -> Vec<(f32, SkillItem)> {
+        self.rerank_with_raw_scores(task, candidates, profile, limit, None)
+    }
+
+    pub fn rerank_with_raw_scores(
+        &self,
+        task: &str,
+        candidates: Vec<(f32, SkillItem)>,
+        profile: &crate::catalog::language_detector::ProjectLanguageProfile,
+        limit: usize,
+        raw_scores: Option<&HashMap<String, f32>>,
     ) -> Vec<(f32, SkillItem)> {
         let task_lower = task.to_lowercase();
         let filtered_candidates: Vec<(f32, SkillItem)> = candidates
@@ -99,52 +126,16 @@ impl LLMSelector {
                             let name_lower = skill.name.to_lowercase();
                             let is_exact_mention = contains_word(&task_lower, &name_lower)
                                 && !super::is_generic_skill_stopword(&name_lower);
-                            let name_token_hits = task_keywords
-                                .iter()
-                                .filter(|kw| name_lower.split(['-', '_']).any(|seg| seg == kw.as_str()))
-                                .count();
-                            let doc = skill.get_semantic_doc();
-                            let sf = doc.search_fields();
-                            let match_doc = |field: &str, kw: &str| -> bool {
-                                if kw.len() < 5 {
-                                    contains_word(field, kw)
-                                } else {
-                                    contains_word_prefix(field, kw)
-                                }
-                            };
-                            let doc_token_hits = task_keywords
-                                .iter()
-                                .filter(|kw| {
-                                    match_doc(&sf.intent_lower, kw)
-                                        || match_doc(&sf.actions_lower, kw)
-                                        || match_doc(&sf.description_lower, kw)
-                                        || match_doc(&sf.triggers_lower, kw)
-                                        || match_doc(&sf.keywords_lower, kw)
-                                })
-                                .count();
-
-                            let prob = if is_exact_mention {
-                                ce_prob + 0.5
-                            } else if ce_prob >= 0.60 {
-                                ce_prob + (name_token_hits.min(2) as f32) * 0.05
-                            } else if name_token_hits > 0
-                                && (*base_score >= 0.79 || (ce_prob >= 0.02 && *base_score >= 0.70))
-                            {
-                                let base_clamped = base_score.clamp(0.0, 1.0);
-                                let token_boost = 0.16 + (name_token_hits.min(3) as f32) * 0.06;
-                                ce_prob * 0.40 + base_clamped * 0.62 + token_boost
-                            } else if (doc_token_hits >= 2 && *base_score >= 0.80)
-                                || (ce_prob >= 0.04 && doc_token_hits > 0 && *base_score >= 0.74)
-                            {
-                                let base_clamped = base_score.clamp(0.0, 1.0);
-                                let token_boost = 0.14 + (doc_token_hits.min(3) as f32) * 0.05;
-                                ce_prob * 0.45 + base_clamped * 0.62 + token_boost
-                            } else if ce_prob >= 0.20 && *base_score >= 0.76 {
-                                (ce_prob * 0.55 + base_score.clamp(0.0, 1.0) * 0.72).min(0.95)
-                            } else {
-                                ce_prob
-                            };
-                            results.push((prob, skill.clone()));
+                            if is_exact_mention {
+                                results.push(((ce_prob + 0.5).max(0.65), skill.clone()));
+                                continue;
+                            }
+                            let raw_cosine = raw_scores
+                                .and_then(|m| m.get(&skill.name).copied())
+                                .unwrap_or(*base_score);
+                            if let Some(prob) = blend_ce_and_cosine(ce_prob, raw_cosine) {
+                                results.push((prob, skill.clone()));
+                            }
                         }
                     }
                 }
@@ -158,7 +149,7 @@ impl LLMSelector {
                 "[ML Pipeline] Cross-Encoder reranked {} candidate skills successfully.",
                 scored.len()
             );
-            scored.par_sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            scored.par_sort_by(|a, b| b.0.total_cmp(&a.0));
 
             // Relevance threshold cutoff (>= 0.65 probability)
             let filtered: Vec<(f32, SkillItem)> = scored
@@ -191,14 +182,8 @@ impl LLMSelector {
             .iter()
             .enumerate()
             .filter_map(|(i, (base_score, skill))| {
-                let name_lower = skill.name.to_lowercase();
-                let doc = skill.to_semantic_doc();
-                let intent_lower = doc.intent.to_lowercase();
-                let desc_lower = doc.description.to_lowercase();
-                let triggers_lower = doc.triggers.join(" ").to_lowercase();
-                let actions_lower = doc.action_triggers.join(" ").to_lowercase();
-                let keywords_lower = doc.keywords.join(" ").to_lowercase();
-                let rules_lower = doc.micro_rules.join(" ").to_lowercase();
+                let doc = skill.get_semantic_doc();
+                let sf = doc.search_fields();
                 let content_lower = skill.content.to_lowercase();
                 let mut bonus = 0.0f32;
                 let mut has_action_or_intent_match = false;
@@ -209,25 +194,24 @@ impl LLMSelector {
                     if field.is_empty() {
                         return false;
                     }
-                    if kw.len() >= 5 && field.contains(kw) {
-                        return true;
+                    if kw.len() >= 5 {
+                        contains_word_prefix(field, kw)
+                    } else {
+                        contains_word(field, kw)
                     }
-                    field.split_whitespace().any(|tok| {
-                        tok.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-') == kw
-                    })
                 };
 
                 for kw in &task_keywords {
                     let mut kw_name_matched = false;
-                    if name_lower == *kw {
+                    if sf.name_lower == *kw {
                         bonus += 0.4;
                         has_name_match = true;
                         kw_name_matched = true;
-                    } else if name_lower.split(['-', '_']).any(|seg| seg == kw) {
+                    } else if sf.name_lower.split(['-', '_']).any(|seg| seg == kw) {
                         bonus += 0.3;
                         has_name_match = true;
                         kw_name_matched = true;
-                    } else if kw.len() >= 5 && name_lower.contains(kw) {
+                    } else if kw.len() >= 5 && contains_word_prefix(&sf.name_lower, kw) {
                         bonus += 0.2;
                         has_name_match = true;
                         kw_name_matched = true;
@@ -235,26 +219,26 @@ impl LLMSelector {
 
                     let mut kw_field_bonus = 0.0f32;
                     let mut kw_semantic_matched = false;
-                    if matches_field(&actions_lower, kw) {
+                    if matches_field(&sf.actions_lower, kw) {
                         kw_field_bonus = kw_field_bonus.max(0.35);
                         has_action_or_intent_match = true;
                         kw_semantic_matched = true;
                     }
-                    if matches_field(&triggers_lower, kw) {
+                    if matches_field(&sf.triggers_lower, kw) {
                         kw_field_bonus = kw_field_bonus.max(0.25);
                         has_action_or_intent_match = true;
                         kw_semantic_matched = true;
                     }
-                    if matches_field(&intent_lower, kw) {
+                    if matches_field(&sf.intent_lower, kw) {
                         kw_field_bonus = kw_field_bonus.max(0.25);
                         has_action_or_intent_match = true;
                         kw_semantic_matched = true;
                     }
-                    if matches_field(&keywords_lower, kw) {
+                    if matches_field(&sf.keywords_lower, kw) {
                         kw_field_bonus = kw_field_bonus.max(0.15);
                         kw_semantic_matched = true;
                     }
-                    if matches_field(&rules_lower, kw) || matches_field(&desc_lower, kw) {
+                    if matches_field(&sf.rules_lower, kw) || matches_field(&sf.description_lower, kw) {
                         kw_field_bonus = kw_field_bonus.max(0.1);
                         kw_semantic_matched = true;
                     }
@@ -282,7 +266,7 @@ impl LLMSelector {
             })
             .collect();
 
-        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
         scored
             .into_iter()
             .take(limit)

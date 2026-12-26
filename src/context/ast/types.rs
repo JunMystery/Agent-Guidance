@@ -124,7 +124,7 @@ impl AstLanguage {
         )
     }
 
-    /// Returns true if trait/interface dispatch extraction supports this language.
+    /// Returns true if trait/interface/inheritance dispatch extraction supports this language.
     pub fn supports_trait_dispatch(&self) -> bool {
         matches!(
             self,
@@ -134,6 +134,14 @@ impl AstLanguage {
                 | AstLanguage::JavaScript
                 | AstLanguage::Python
                 | AstLanguage::Go
+                | AstLanguage::Java
+                | AstLanguage::CSharp
+                | AstLanguage::Cpp
+                | AstLanguage::Kotlin
+                | AstLanguage::Dart
+                | AstLanguage::Php
+                | AstLanguage::Swift
+                | AstLanguage::Ruby
         )
     }
 

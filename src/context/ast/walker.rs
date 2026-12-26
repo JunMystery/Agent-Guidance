@@ -131,7 +131,7 @@ fn match_symbol_node<'a>(
                 let name = node.child_by_field_name("name").map(|n| node_text(&n, source))?;
                 Some((name.to_string(), "function".to_string(), node.child_by_field_name("body")))
             }
-            "class_declaration" => {
+            "class_declaration" | "abstract_class_declaration" => {
                 let name = node.child_by_field_name("name").map(|n| node_text(&n, source))?;
                 Some((name.to_string(), "class".to_string(), node.child_by_field_name("body")))
             }

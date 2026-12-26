@@ -12,6 +12,7 @@ pub struct ExtractedSymbol {
     pub language: Option<String>,
     pub namespace: Option<String>,
     pub receiver: Option<String>,
+    pub is_abstract: bool,
 }
 
 pub struct ExtractedEdge {
@@ -53,6 +54,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
         language: Some(lang.as_str().to_string()),
         namespace: None,
         receiver: None,
+        is_abstract: false,
     };
 
     let stem = std::path::Path::new(rel_path)
@@ -63,11 +65,13 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
     if lang.is_supported() {
         let ast_symbols = crate::context::ast::AstEngine::extract_symbols(content, lang);
         if !ast_symbols.is_empty() {
+            let abstract_specs = collect_abstract_specs(content, lang);
             let pkg_name = ast_symbols.iter().find_map(|s| s.package.clone());
             let mut symbols: Vec<ExtractedSymbol> = ast_symbols
                 .into_iter()
                 .map(|s| {
                     let id = format!("{}::{}::{}::L{}", rel_path, s.kind, s.name, s.start_line);
+                    let is_abstract = is_symbol_in_abstract_specs(&s.name, &s.kind, s.start_line, s.end_line, &abstract_specs);
                     ExtractedSymbol {
                         id,
                         name: s.name,
@@ -79,6 +83,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
                         language: Some(s.language),
                         namespace: s.package,
                         receiver: None,
+                        is_abstract,
                     }
                 })
                 .collect();
@@ -95,6 +100,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
                     language: Some(lang.as_str().to_string()),
                     namespace: Some(pkg),
                     receiver: None,
+                    is_abstract: false,
                 });
             }
 
@@ -110,6 +116,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
                     language: Some(lang.as_str().to_string()),
                     namespace: None,
                     receiver: None,
+                    is_abstract: false,
                 });
             }
 
@@ -166,6 +173,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
                 language: Some(lang.as_str().to_string()),
                 namespace: None,
                 receiver: None,
+                is_abstract: false,
             });
         }
     }
@@ -182,11 +190,44 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
             language: Some(lang.as_str().to_string()),
             namespace: None,
             receiver: None,
+            is_abstract: false,
         });
     }
 
     symbols.push(mod_sym);
     symbols
+}
+
+fn collect_abstract_specs(content: &str, lang: crate::context::ast::AstLanguage) -> Vec<(String, usize)> {
+    if !lang.supports_trait_dispatch() {
+        return Vec::new();
+    }
+    let specs = if let Some(tree) = crate::context::ast::AstEngine::parse(content, lang) {
+        crate::context::ast::extract_trait_bindings(tree.root_node(), content.as_bytes(), lang).0
+    } else if lang.is_tier2() {
+        crate::context::ast::extract_polyglot_trait_bindings(content, lang).0
+    } else {
+        Vec::new()
+    };
+    specs.into_iter().map(|sp| (sp.name, sp.line)).collect()
+}
+
+fn is_symbol_in_abstract_specs(
+    name: &str,
+    kind: &str,
+    start_line: usize,
+    end_line: usize,
+    specs: &[(String, usize)],
+) -> bool {
+    if !matches!(
+        kind,
+        "class" | "struct" | "record" | "interface" | "trait" | "protocol" | "type" | "type_alias"
+    ) {
+        return false;
+    }
+    specs
+        .iter()
+        .any(|(sp_name, sp_line)| sp_name == name && start_line <= *sp_line && *sp_line <= end_line)
 }
 
 fn extract_name_after(line: &str, prefixes: &[&str], kind: &'static str) -> Option<(String, &'static str)> {

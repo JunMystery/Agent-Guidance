@@ -1,43 +1,18 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{OwnedRwLockWriteGuard, RwLock, Semaphore};
+use tokio::sync::RwLock;
 use tokio::time::timeout;
 use tracing::{error, info};
 
 use crate::mcp::protocol::{JsonRpcRequest, JsonRpcResponse};
-use crate::mcp::router::{handle_request, is_read_only_request};
 use crate::mcp::state::ServerState;
 
-const MAX_REQUEST_WORKERS: usize = 32;
-static REQUEST_WORKERS: std::sync::OnceLock<Arc<Semaphore>> = std::sync::OnceLock::new();
+use super::handler_dispatch::{DispatchCtx, dispatch_request, write_json_response};
 
-struct CancellationGuard {
-    state: OwnedRwLockWriteGuard<ServerState>,
-}
-
-impl CancellationGuard {
-    fn new(
-        mut state: OwnedRwLockWriteGuard<ServerState>,
-        cancellation: Arc<AtomicBool>,
-        progress_token: Option<serde_json::Value>,
-        progress_tx: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
-    ) -> Self {
-        state.set_cancellation(cancellation);
-        state.set_progress_sink(progress_token, progress_tx);
-        Self { state }
-    }
-}
-
-impl Drop for CancellationGuard {
-    fn drop(&mut self) {
-        self.state.clear_cancellation();
-        self.state.clear_progress_sink();
-    }
-}
+pub(super) const MAX_LINE_BYTES: usize = 10 * 1024 * 1024;
 
 fn configured_request_timeout_secs() -> u64 {
     std::env::var("AGENT_GUIDANCE_TIMEOUT_SECS")
@@ -47,7 +22,7 @@ fn configured_request_timeout_secs() -> u64 {
         .unwrap_or(60)
 }
 
-async fn read_bounded_line<R: AsyncBufReadExt + Unpin>(
+pub(super) async fn read_bounded_line<R: AsyncBufReadExt + Unpin>(
     reader: &mut R,
     max_bytes: usize,
 ) -> std::io::Result<Option<Result<String, ()>>> {
@@ -102,7 +77,7 @@ const MAX_PENDING_LINES: usize = 64;
 
 /// A cancel notification only applies when its `params.requestId` matches the active request.
 /// Untargeted cancels are ignored so they cannot abort unrelated in-flight work.
-fn is_cancel_notification_for(line: &str, active_id: Option<&serde_json::Value>) -> bool {
+pub(super) fn is_cancel_notification_for(line: &str, active_id: Option<&serde_json::Value>) -> bool {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
         return false;
     };
@@ -117,7 +92,7 @@ fn is_cancel_notification_for(line: &str, active_id: Option<&serde_json::Value>)
 
 /// Queue a pipelined line. When the queue is full the line is rejected; `Err(Some(frame))`
 /// carries an overload error frame to send back when the rejected line was a request with an id.
-fn enqueue_pending_line(pending: &mut VecDeque<String>, line: String) -> Result<(), Option<String>> {
+pub(super) fn enqueue_pending_line(pending: &mut VecDeque<String>, line: String) -> Result<(), Option<String>> {
     if pending.len() < MAX_PENDING_LINES {
         pending.push_back(line);
         return Ok(());
@@ -135,12 +110,12 @@ fn enqueue_pending_line(pending: &mut VecDeque<String>, line: String) -> Result<
     }))
 }
 
-async fn write_frame<W: tokio::io::AsyncWrite + Unpin>(writer: &mut W, out: &str) -> std::io::Result<()> {
+pub(super) async fn write_frame<W: tokio::io::AsyncWrite + Unpin>(writer: &mut W, out: &str) -> std::io::Result<()> {
     writer.write_all(out.as_bytes()).await?;
     writer.flush().await
 }
 
-type WorkerResult = (Result<serde_json::Value, (i32, String)>, String);
+pub(super) type WorkerResult = (Result<serde_json::Value, (i32, String)>, String);
 
 /// Wait (bounded) for a timed-out worker that may still hold the state write guard.
 /// Returns the worker's final session id when it finished in time.
@@ -210,7 +185,6 @@ where
         crate::ml::embeddings::spawn_background_auto_warmup();
     }
 
-    const MAX_LINE_BYTES: usize = 10 * 1024 * 1024;
     let request_timeout_secs = configured_request_timeout_secs();
     let mut pending_lines: VecDeque<String> = VecDeque::new();
     let mut eof_reached = false;
@@ -218,53 +192,30 @@ where
     let mut orphan_worker: Option<tokio::task::JoinHandle<WorkerResult>> = None;
 
     loop {
-        let line = match if pending_lines.is_empty() && eof_reached {
+        let next = if pending_lines.is_empty() && eof_reached {
             Ok(None)
         } else {
             next_input_line(&mut reader, &mut pending_lines, MAX_LINE_BYTES).await
-        } {
+        };
+        let line = match next {
             Ok(Some(Ok(l))) => l,
             Ok(Some(Err(()))) => {
-                error!(
-                    "Request line exceeded max limit of {} bytes",
-                    MAX_LINE_BYTES
-                );
-                let err_resp = JsonRpcResponse::error(
-                    serde_json::Value::Null,
-                    -32600,
-                    "Invalid Request: payload too large",
-                );
-                let out = serde_json::to_string(&err_resp).unwrap_or_default() + "\n";
-                if let Err(e) = writer.write_all(out.as_bytes()).await {
-                    error!("Write error: {}", e);
-                    break;
-                }
-                if let Err(e) = writer.flush().await {
-                    error!("Flush error: {}", e);
+                error!("Request line exceeded max limit of {} bytes", MAX_LINE_BYTES);
+                let err = JsonRpcResponse::error(serde_json::Value::Null, -32600, "Invalid Request: payload too large");
+                if write_json_response(&mut writer, &err).await.is_err() {
                     break;
                 }
                 continue;
             }
             Ok(None) => {
-                info!("Client disconnected (EOF on stdio stream). Session terminated cleanly.");
-                crate::mcp::mcp_logger::log_mcp(
-                    crate::mcp::mcp_logger::LogLevel::Info,
-                    "mcp_stdio",
-                    "Client disconnected (EOF on stdio stream). Session terminated cleanly.",
-                    None,
-                    None,
-                );
+                let msg = "Client disconnected (EOF on stdio stream). Session terminated cleanly.";
+                info!("{}", msg);
+                crate::mcp::mcp_logger::log_mcp(crate::mcp::mcp_logger::LogLevel::Info, "mcp_stdio", msg, None, None);
                 break;
             }
             Err(e) => {
                 error!("MCP read error: {}", e);
-                crate::mcp::mcp_logger::log_mcp(
-                    crate::mcp::mcp_logger::LogLevel::Error,
-                    "mcp_stdio",
-                    &format!("MCP stream read error: {}", e),
-                    None,
-                    None,
-                );
+                crate::mcp::mcp_logger::log_mcp(crate::mcp::mcp_logger::LogLevel::Error, "mcp_stdio", &format!("MCP stream read error: {}", e), None, None);
                 break;
             }
         };
@@ -272,319 +223,44 @@ where
         if line.trim().is_empty() {
             continue;
         }
-
         let request: JsonRpcRequest = match serde_json::from_str(&line) {
             Ok(req) => req,
             Err(e) => {
                 error!("Invalid JSON-RPC request: {}", e);
-                let err_resp = JsonRpcResponse::error(
-                    serde_json::Value::Null,
-                    -32700,
-                    format!("Parse error: {}", e),
-                );
-                let out = serde_json::to_string(&err_resp).unwrap_or_default() + "\n";
-                if let Err(e) = writer.write_all(out.as_bytes()).await {
-                    error!("Write error: {}", e);
-                    break;
-                }
-                if let Err(e) = writer.flush().await {
-                    error!("Flush error: {}", e);
+                let err = JsonRpcResponse::error(serde_json::Value::Null, -32700, format!("Parse error: {}", e));
+                if write_json_response(&mut writer, &err).await.is_err() {
                     break;
                 }
                 continue;
             }
         };
-
         if request.jsonrpc != "2.0" {
             error!("Unsupported JSON-RPC version: {}", request.jsonrpc);
             if let Some(id) = request.id {
-                let err_resp = JsonRpcResponse::error(
+                let err = JsonRpcResponse::error(
                     id,
                     -32600,
-                    format!(
-                        "Invalid Request: jsonrpc must be '2.0', got '{}'",
-                        request.jsonrpc
-                    ),
+                    format!("Invalid Request: jsonrpc must be '2.0', got '{}'", request.jsonrpc),
                 );
-                let out = serde_json::to_string(&err_resp).unwrap_or_default() + "\n";
-                if let Err(e) = writer.write_all(out.as_bytes()).await {
-                    error!("Write error: {}", e);
-                    break;
-                }
-                if let Err(e) = writer.flush().await {
-                    error!("Flush error: {}", e);
+                if write_json_response(&mut writer, &err).await.is_err() {
                     break;
                 }
             }
             continue;
         }
 
-        let req_id = request.id.clone();
-        let request_method = request.method.clone();
-        let timeout_method = request_method.clone();
-        let request_params = request.params;
-        let cancellation = Arc::new(AtomicBool::new(false));
-        let worker_cancellation = cancellation.clone();
-
-        // Keep synchronous parsing, filesystem, indexing, and ML work off Tokio's I/O workers.
-        let worker_pool = REQUEST_WORKERS
-            .get_or_init(|| Arc::new(Semaphore::new(MAX_REQUEST_WORKERS)))
-            .clone();
-        let permit = match timeout(
-            Duration::from_secs(request_timeout_secs),
-            worker_pool.acquire_owned(),
-        )
-        .await
-        {
-            Ok(Ok(permit)) => permit,
-            Ok(Err(_)) => {
-                error!("Request worker pool closed");
-                continue;
-            }
-            Err(_) => {
-                error!(
-                    "Request worker pool wait exceeded {}s",
-                    request_timeout_secs
-                );
-                if let Some(id) = req_id.clone() {
-                    let resp =
-                        JsonRpcResponse::error(id, -32000, "Request worker pool is saturated");
-                    let out = serde_json::to_string(&resp).unwrap_or_default() + "\n";
-                    let _ = writer.write_all(out.as_bytes()).await;
-                    let _ = writer.flush().await;
-                }
-                continue;
-            }
+        let mut ctx = DispatchCtx {
+            reader: &mut reader,
+            writer: &mut writer,
+            state: &state,
+            pending_lines: &mut pending_lines,
+            eof_reached: &mut eof_reached,
+            last_session_id: &mut last_session_id,
+            orphan_worker: &mut orphan_worker,
+            request_timeout_secs,
         };
-
-        // Classify read-only requests for telemetry; execute all requests on the live connection
-        // state so AST cache, micro-rule dedup, auth tips, token counters, timeout, progress, and
-        // mid-request cancellation are always preserved.
-        let is_read_only = is_read_only_request(&request_method, &request_params);
-        let state_guard = match timeout(
-            Duration::from_secs(request_timeout_secs),
-            state.clone().write_owned(),
-        )
-        .await
-        {
-            Ok(guard) => guard,
-            Err(_) => {
-                drop(permit);
-                error!(
-                    "Request state lock wait exceeded {}s (read_only={}): {}",
-                    request_timeout_secs, is_read_only, timeout_method
-                );
-                if let Some(id) = req_id {
-                    let resp = JsonRpcResponse::error(
-                        id,
-                        -32000,
-                        format!(
-                            "Server state busy: previous request exceeded {}s timeout",
-                            request_timeout_secs
-                        ),
-                    );
-                    let out = serde_json::to_string(&resp).unwrap_or_default() + "\n";
-                    let _ = writer.write_all(out.as_bytes()).await;
-                    let _ = writer.flush().await;
-                }
-                continue;
-            }
-        };
-
-        let progress_token = if req_id.is_some() {
-            request_params
-                .as_ref()
-                .and_then(|p| p.get("_meta"))
-                .and_then(|m| m.get("progressToken"))
-                .filter(|v| v.is_string() || v.is_number())
-                .cloned()
-        } else {
-            None
-        };
-        let (ptx, mut prx) = if progress_token.is_some() {
-            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-            (Some(tx), Some(rx))
-        } else {
-            (None, None)
-        };
-
-        let mut join_handle = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            let started = Instant::now();
-            let mut guard =
-                CancellationGuard::new(state_guard, worker_cancellation, progress_token, ptx);
-            let res = if guard.state.is_cancelled() {
-                Err((-32000, "Request cancelled".to_string()))
-            } else {
-                handle_request(&request_method, request_params, &mut guard.state)
-            };
-            info!(
-                method = %request_method,
-                elapsed_ms = started.elapsed().as_millis() as u64,
-                "MCP request completed"
-            );
-            (res, guard.state.session_id.clone())
-        });
-
-        let sleep = tokio::time::sleep(Duration::from_secs(request_timeout_secs));
-        tokio::pin!(sleep);
-        let mut timed_out = false;
-        let mut write_failed = false;
-        let mut join_outcome = None;
-
-        loop {
-            tokio::select! {
-                res = &mut join_handle => {
-                    join_outcome = Some(res);
-                    break;
-                }
-                read_res = async {
-                    if eof_reached {
-                        std::future::pending().await
-                    } else {
-                        read_bounded_line(&mut reader, MAX_LINE_BYTES).await
-                    }
-                } => {
-                    match read_res {
-                        Ok(Some(Ok(next_line))) => {
-                            if is_cancel_notification_for(&next_line, req_id.as_ref()) {
-                                cancellation.store(true, Ordering::Relaxed);
-                            } else if !next_line.trim().is_empty()
-                                && let Err(Some(frame)) = enqueue_pending_line(&mut pending_lines, next_line)
-                                && write_frame(&mut writer, &frame).await.is_err()
-                            {
-                                write_failed = true;
-                                break;
-                            }
-                        }
-                        Ok(Some(Err(()))) => {
-                            let err_resp = JsonRpcResponse::error(
-                                serde_json::Value::Null,
-                                -32600,
-                                "Invalid Request: payload too large",
-                            );
-                            let out = serde_json::to_string(&err_resp).unwrap_or_default() + "\n";
-                            if writer.write_all(out.as_bytes()).await.is_err()
-                                || writer.flush().await.is_err()
-                            {
-                                write_failed = true;
-                                break;
-                            }
-                        }
-                        Ok(None) | Err(_) => {
-                            eof_reached = true;
-                        }
-                    }
-                }
-                Some(notif) = async {
-                    match prx.as_mut() {
-                        Some(rx) => rx.recv().await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    let out = serde_json::to_string(&notif).unwrap_or_default() + "\n";
-                    if let Err(e) = writer.write_all(out.as_bytes()).await {
-                        error!("Write error: {}", e);
-                        write_failed = true;
-                        break;
-                    }
-                    if let Err(e) = writer.flush().await {
-                        error!("Flush error: {}", e);
-                        write_failed = true;
-                        break;
-                    }
-                }
-                _ = &mut sleep => {
-                    timed_out = true;
-                    break;
-                }
-            }
-        }
-        if write_failed {
-            cancellation.store(true, Ordering::Relaxed);
-            if join_outcome.is_none() {
-                orphan_worker = Some(join_handle);
-            }
+        if !dispatch_request(&mut ctx, request).await {
             break;
-        }
-        if !timed_out {
-            if let Some(ref mut rx) = prx {
-                while let Ok(notif) = rx.try_recv() {
-                    let out = serde_json::to_string(&notif).unwrap_or_default() + "\n";
-                    if writer.write_all(out.as_bytes()).await.is_err()
-                        || writer.flush().await.is_err()
-                    {
-                        write_failed = true;
-                        break;
-                    }
-                }
-            }
-            if write_failed {
-                break;
-            }
-        }
-
-        let result = if timed_out {
-            cancellation.store(true, Ordering::Relaxed);
-            // Retain the still-running worker so disconnect handling can wait for it.
-            orphan_worker = Some(join_handle);
-            error!(
-                "Request timed out after {}s: {}",
-                request_timeout_secs, timeout_method
-            );
-            if let Some(id) = req_id {
-                let resp = JsonRpcResponse::error(
-                    id,
-                    -32000,
-                    format!("Request timed out after {}s", request_timeout_secs),
-                );
-                let out = serde_json::to_string(&resp).unwrap_or_default() + "\n";
-                let _ = writer.write_all(out.as_bytes()).await;
-                let _ = writer.flush().await;
-            }
-            continue;
-        } else {
-            match join_outcome {
-                Some(Ok((res, session_id))) => {
-                    // This worker held the lock after any earlier orphan, so it is authoritative.
-                    orphan_worker = None;
-                    last_session_id = session_id;
-                    res
-                }
-                Some(Err(e)) => Err((-32000, format!("Request worker failed: {}", e))),
-                None => Err((-32000, "Request worker terminated without result".to_string())),
-            }
-        };
-
-        match result {
-            Ok(resp_value) => {
-                if let Some(id) = req_id {
-                    let resp = JsonRpcResponse::success(id, resp_value);
-                    let out = serde_json::to_string(&resp).unwrap_or_default() + "\n";
-                    if let Err(e) = writer.write_all(out.as_bytes()).await {
-                        error!("Write error: {}", e);
-                        break;
-                    }
-                    if let Err(e) = writer.flush().await {
-                        error!("Flush error: {}", e);
-                        break;
-                    }
-                }
-            }
-            Err((code, msg)) => {
-                if let Some(id) = req_id {
-                    let resp = JsonRpcResponse::error(id, code, msg);
-                    let out = serde_json::to_string(&resp).unwrap_or_default() + "\n";
-                    if let Err(e) = writer.write_all(out.as_bytes()).await {
-                        error!("Write error: {}", e);
-                        break;
-                    }
-                    if let Err(e) = writer.flush().await {
-                        error!("Flush error: {}", e);
-                        break;
-                    }
-                }
-            }
         }
     }
 
