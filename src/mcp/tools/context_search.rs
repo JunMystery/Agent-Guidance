@@ -22,15 +22,26 @@ pub(crate) fn handle_search(
     let mut top_raw_vector_score: Option<f32> = None;
 
     if let Some(ref db) = db_opt {
-        let code_model = crate::ml::embeddings::code_model::try_code_embedding_model(proj_path);
-        let primary_model = if code_model.is_none() {
-            crate::ml::embeddings::try_cached_model()
+        let precomputed_query = if crate::config::is_remote_mode() {
+            embed_query_with_model_for_project(proj_path, query)
         } else {
             None
         };
-        let active_model = code_model
+        let (code_model, primary_model) = if crate::config::is_remote_mode() {
+            (None, None)
+        } else {
+            let cm = crate::ml::embeddings::code_model::try_code_embedding_model(proj_path);
+            let pm = if cm.is_none() {
+                crate::ml::embeddings::try_cached_model()
+            } else {
+                None
+            };
+            (cm, pm)
+        };
+        let active_model = precomputed_query
             .as_ref()
-            .map(|m| m.model_id())
+            .map(|(m, _)| m.as_str())
+            .or_else(|| code_model.as_ref().map(|m| m.model_id()))
             .or_else(|| primary_model.as_ref().map(|m| m.model_id()));
         let exec = crate::context::search::execute_ranked_search_for_model(
             db,
@@ -39,6 +50,12 @@ pub(crate) fn handle_search(
             10,
             active_model,
             |q| {
+                if let Some((_, ref vec)) = precomputed_query {
+                    return Some(vec.clone());
+                }
+                if crate::config::is_remote_mode() {
+                    return None;
+                }
                 let _permit = crate::ml::ml_queue().acquire();
                 if let Some(ref m) = code_model {
                     m.embed_text(q, Some("query")).ok()

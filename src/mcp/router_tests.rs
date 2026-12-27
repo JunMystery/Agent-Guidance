@@ -207,3 +207,32 @@
         assert_eq!(gated_res["isError"], json!(true));
         assert!(gated_res["content"][0]["text"].as_str().unwrap().contains("PRIORITY_REQUIRED"));
     }
+
+    #[test]
+    fn test_tools_list_schema_is_compact_and_exposes_v221_fields() {
+        let list = tools::get_tools_list();
+        let serialized = serde_json::to_string(&list).unwrap();
+        assert!(
+            serialized.len() <= 9_500,
+            "tools/list schema must stay <= 9,500 bytes, got {}",
+            serialized.len()
+        );
+        let tools_arr = list["tools"].as_array().unwrap();
+        assert_eq!(tools_arr.len(), 6);
+        for tool in tools_arr {
+            let name = tool["name"].as_str().unwrap();
+            let props = tool["inputSchema"]["properties"].as_object().unwrap();
+            assert!(
+                props.contains_key("conversation_id"),
+                "Tool '{name}' missing conversation_id"
+            );
+            if name == "task_pipeline" {
+                assert!(props.contains_key("parent_conversation_id"));
+            }
+            if name == "workflow_gate" {
+                assert!(props.contains_key("verification_command"));
+                assert!(props.contains_key("expected_output_keyword"));
+                assert!(props.contains_key("auto_advance"));
+            }
+        }
+    }

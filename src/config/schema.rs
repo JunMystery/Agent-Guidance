@@ -187,7 +187,7 @@ pub struct ToolRuleItem {
 }
 
 impl ToolRuleItem {
-    pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+    pub const CURRENT_SCHEMA_VERSION: u32 = 7;
 
     pub fn new(enabled: bool, rule: impl Into<String>) -> Self {
         Self {
@@ -246,7 +246,7 @@ impl ToolRulesConfig {
             "project_context".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "MCP-first for discovery, impact/blast_radius, reuse audit (`operation=\"reusable\"`), skeletons, symbol slices, and pre-edit reads with `authorize=true` (default 400L whole-file / 800L symbol; native `rg`/`read_file` permitted for pure literal search and non-edit/non-reuse reads). Reuse existing base classes, interfaces, traits/protocols, shared helpers, and tokens without inventing speculative wrappers/abstractions for a single caller. Before editing, trace related features, callers/callees, boundary/error cases, and overlapping side effects.",
+                "Clear Native-vs-MCP boundary: use Native `read_file`/`rg` for known-path/line reads (incl. docs/configs/logs and pre-edit reads) and exact literal search. Use MCP `project_context` for semantic discovery (`search`, `graph_rag`, `navigate`), impact/graph (`callers`, `callees`, `references`, `blast_radius`, `data_flow`, `reusable`, `subgraph_bundle`), and `symbols` outlines on large files (>400L) before reading exact lines natively. Decouple edits from reads: authorize via `approve_plan` or batch `workflow_gate(action=\"authorize_edit\", relative_paths=[...])`.",
             ),
         );
         m.insert(
@@ -309,6 +309,7 @@ impl ToolRulesConfig {
                 "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs first. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.",
                 "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search and inspect existing base classes, abstract classes, interfaces, traits/protocols, shared helpers, UI components, design tokens/assets, and configs (`operation=\"reusable\"`) before creating new code. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.",
                 "MCP-first for discovery, impact/blast_radius, reuse audit (`operation=\"reusable\"`), skeletons, symbol slices, and pre-edit reads with `authorize=true` (default 400L whole-file / 800L symbol; native `rg`/`read_file` permitted for pure literal search and non-edit/non-reuse reads). Search and inspect existing base classes, interfaces, traits/protocols, shared helpers, and tokens before creating new code. Before editing, trace related features, callers/callees, and overlapping side effects.",
+                "MCP-first for discovery, impact/blast_radius, reuse audit (`operation=\"reusable\"`), skeletons, symbol slices, and pre-edit reads with `authorize=true` (default 400L whole-file / 800L symbol; native `rg`/`read_file` permitted for pure literal search and non-edit/non-reuse reads). Reuse existing base classes, interfaces, traits/protocols, shared helpers, and tokens without inventing speculative wrappers/abstractions for a single caller. Before editing, trace related features, callers/callees, boundary/error cases, and overlapping side effects.",
             ],
             "workflow_gate" => &[
                 "Always authorize file edits (prefer batch). Files >= 300 LOC require paired batch auth with new sub-module file(s) (< 150 LOC).",

@@ -10,12 +10,12 @@ Common usage patterns and workflows for AI agents using the Agent Guidance MCP s
 
 Every coding task follows a strict 6-step execution lifecycle:
 
-1. **Initialize Context & Discover Skills**: Call `task_pipeline(task="...", project_path="...", phase="plan")` to initialize project boundaries, detect architecture, auto-bundle domain skill proposals, and unlock the priority gate.
-2. **Inject Skills (Auto by Default)**: Auto Skill Selection is ON by default (toggleable in Dashboard `#rules`). When ON (`SKILL_AUTO_SELECT`), the agent evaluates matched skills and calls `select_skills(skills=[...])` directly without `ask_question`; when OFF (`SKILL_PROPOSAL`), confirm via `ask_question` and call `select_skills(skills=[...], user_confirmed=true)`.
-3. **Inspect Code Graph**: Search and read symbols using function-aware token-bounded operations via `project_context(operation="search"|"read"|"symbols"|"callers"|"blast_radius", ...)` (default `400L` whole-file / up to `800L` per symbol, configurable via `.agent-guidance.toml`).
+1. **Initialize Context & Discover Skills**: Call `task_pipeline(task="...", project_path="...", phase="plan")` to initialize project boundaries, detect architecture, and unlock the priority gate (pass `conversation_id` on multi-agent runs; optional `parent_conversation_id` delegates an approved parent plan to edit subagents).
+2. **Inject Skills (Auto by Default)**: Auto Skill Selection is ON by default (toggleable in Dashboard `#rules`). When ON, `task_pipeline` inline-loads up to 2 high-confidence skills (`>= 0.75` or explicitly mentioned) and clears pending proposals automatically even when `0` match (no extra `select_skills` round-trip). When OFF (`SKILL_PROPOSAL`), confirm via `ask_question` and call `select_skills(skills=[...], user_confirmed=true)`.
+3. **Inspect Code Graph (Hybrid Native-vs-MCP Boundary)**: Use **Native** (`read_file` / `rg` / `Select-String`) for known file paths/line ranges (including docs, configs, logs, and pre-edit reads) and exact literal text search. Use **MCP `project_context`** for semantic discovery (`search`, `graph_rag`, `navigate`), graph/impact/reuse (`callers`, `callees`, `references`, `blast_radius`, `data_flow`, `reusable`, `subgraph_bundle`), and AST outlines (`symbols`) on large files (`> 400L`). Multi-item outputs are capped at `12 KB` (top-`20` default on `callers`/`references` with file/dir summary) and single reads at `16 KB`.
 4. **Plan, Critique & Get User Approval**: Create/update `implementation_plan.md` with `Critical Challenge / Trade-offs`, `Cross-Feature Impact`, `Edge Cases & Failure Modes` (for plans touching source code), and `- [ ]` checklist sections (`PLAN_CRITIQUE_REQUIRED` gate), and obtain explicit user approval.
-5. **Authorize Edit & Sync Related Files**: Before creating or modifying files, call `workflow_gate(action="authorize_edit", project_path="...", relative_paths=[...], risk_level="LOW", justification="...")`. Keep surfaced `Related Files to Inspect / Keep in Sync` (dependents and co-change files) consistent.
-6. **Empirical Verification & Self-Repair**: Run tests/linters, register proof via `guidance(operation="verify", verification_command="...", expected_output_keyword="...")`, self-repair any failing code or related files, mark completed checklist items `[x]` directly in `implementation_plan.md` (`completed_items` applies only when no disk plan artifact is tracked), and record `pass_verification` (always passing explicit `exit_code` when `verification_command` is registered) before exiting to `Proposal`/`Review` (`PLAN_TAMPERED` / `PLAN_INCOMPLETE` gates).
+5. **Authorize Edit & Sync Related Files**: Edit authorization is decoupled from file reading — use `approve_plan` (auto-authorize) or batch `workflow_gate(action="authorize_edit", project_path="...", relative_paths=[...], risk_level="LOW", justification="...")`. Keep surfaced `Related Files to Inspect / Keep in Sync` (dependents and co-change files) consistent.
+6. **Empirical Verification & Self-Repair**: Run tests/linters, self-repair any failing code or related files, mark completed checklist items `[x]` directly in `implementation_plan.md` (`completed_items` applies only when no disk plan artifact is tracked), and record `workflow_gate(action="pass_verification", verification_command="...", expected_output_keyword="...", exit_code=0, verification_output=...)` (or pre-register via `guidance(operation="verify")`). When all checklist + follow-up items pass cleanly with zero safety blockers, `pass_verification` auto-advances to `Proposal` (`advance(target_stage="Proposal")` remains idempotent).
 
 ---
 
@@ -164,12 +164,13 @@ An OS `notify` filesystem watcher debounces edits (500ms) and automatically re-i
 
 ### Call Graph & Blast Radius Analysis
 
-Find all functions calling `verify_token`:
+Find callers of `verify_token` (defaults to `limit=20`, clamped `1..=200`, with a unique-file and top-5 directory summary when truncated):
 ```json
 {
   "operation": "callers",
   "project_path": "/absolute/path/to/project",
-  "query": "verify_token"
+  "query": "verify_token",
+  "limit": 20
 }
 ```
 

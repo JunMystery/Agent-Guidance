@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 static CATALOG_MUTATION_LOCK: Mutex<()> = Mutex::new(());
 const MAX_EMBED_BATCH_ITEMS: usize = 256;
+const MAX_RERANK_CANDIDATES: usize = 256;
 
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
@@ -37,6 +38,13 @@ pub fn handle_health(state: &WorkerState) -> HealthResponse {
         .map(|g| g.skills.iter().map(|s| s.content.matches("\n## ").count() + 1).sum())
         .unwrap_or(0);
 
+    let embedding_model = crate::ml::embeddings::try_cached_model()
+        .map(|m| m.model_id().to_string())
+        .unwrap_or_default();
+    let reranker_model = crate::ml::cross_encoder::try_cached_cross_encoder()
+        .map(|c| c.model_id().to_string())
+        .unwrap_or_default();
+
     HealthResponse {
         status: "ok".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -45,6 +53,8 @@ pub fn handle_health(state: &WorkerState) -> HealthResponse {
         backend: "Rust Native ThreadPool".to_string(),
         total_skills,
         total_sections,
+        embedding_model,
+        reranker_model,
     }
 }
 
@@ -288,14 +298,52 @@ pub fn handle_reindex(state: &WorkerState, req: ReindexRequest) -> Result<Compil
 
 pub fn handle_embed(req: EmbedRequest) -> Result<EmbedResponse> {
     if req.texts.is_empty() {
-        return Ok(EmbedResponse { embeddings: Vec::new() });
+        return Ok(EmbedResponse {
+            embeddings: Vec::new(),
+            model_id: String::new(),
+        });
     }
     if req.texts.len() > MAX_EMBED_BATCH_ITEMS {
         anyhow::bail!("Embed batch size {} exceeds maximum of {}", req.texts.len(), MAX_EMBED_BATCH_ITEMS);
     }
     let model = cached_model().map_err(|e| anyhow::anyhow!("Model load error: {}", e))?;
+    let model_id = model.model_id().to_string();
     let refs: Vec<&str> = req.texts.iter().map(|s| s.as_str()).collect();
     let prefix = req.prefix.as_deref().unwrap_or("passage");
     let embeddings = model.embed_batch(&refs, Some(prefix), 32)?;
-    Ok(EmbedResponse { embeddings })
+    Ok(EmbedResponse { embeddings, model_id })
+}
+
+pub fn handle_rerank(req: RerankRequest) -> Result<RerankResponse> {
+    if req.candidates.is_empty() {
+        return Ok(RerankResponse {
+            scores: Vec::new(),
+            model_id: String::new(),
+            skipped: false,
+        });
+    }
+    if req.candidates.len() > MAX_RERANK_CANDIDATES {
+        anyhow::bail!(
+            "Rerank candidate count {} exceeds maximum of {}",
+            req.candidates.len(),
+            MAX_RERANK_CANDIDATES
+        );
+    }
+    let ce = crate::ml::cross_encoder::cached_cross_encoder()
+        .map_err(|e| anyhow::anyhow!("Cross-encoder load error: {}", e))?;
+    let model_id = ce.model_id().to_string();
+    if !ce.is_multilingual() && crate::ml::llm_selector::query_contains_non_ascii_alpha(&req.query) {
+        return Ok(RerankResponse {
+            scores: Vec::new(),
+            model_id,
+            skipped: true,
+        });
+    }
+    let refs: Vec<&str> = req.candidates.iter().map(|s| s.as_str()).collect();
+    let scores = ce.score_batch(&req.query, &refs)?;
+    Ok(RerankResponse {
+        scores,
+        model_id,
+        skipped: false,
+    })
 }

@@ -512,7 +512,6 @@ where
         && primary_source != "file_match"
         && primary_source != "alias_cache"
         && sorted.len() >= 2
-        && let Some(ce) = crate::ml::cross_encoder::try_cached_cross_encoder()
     {
         let top_n = sorted.len().min(20);
         let texts: Vec<String> = sorted[..top_n]
@@ -528,11 +527,19 @@ where
             })
             .collect();
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-        let logits_res = {
-            let _permit = crate::ml::ml_queue().acquire();
-            ce.score_batch(query, &refs)
+        let logits_opt = if crate::config::is_remote_mode() {
+            crate::client::default_client()
+                .rerank(query, &refs)
+                .map_err(|e| tracing::warn!("Remote rerank failed: {}", e))
+                .ok()
+                .filter(|s| s.len() == top_n)
+        } else {
+            crate::ml::cross_encoder::try_cached_cross_encoder().and_then(|ce| {
+                let _permit = crate::ml::ml_queue().acquire();
+                ce.score_batch(query, &refs).ok()
+            })
         };
-        if let Ok(logits) = logits_res
+        if let Some(logits) = logits_opt
             && logits.len() == top_n
         {
             let max_rrf = sorted[..top_n]

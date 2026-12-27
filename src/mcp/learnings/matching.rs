@@ -110,51 +110,63 @@ pub fn get_semantic_relevant_learnings(
 
     let total = items.len();
 
-    // Tier 1: Try ML Embeddings Vector Search (Snowflake Arctic / ONNX) via Fast Single Batch
-    if let Some(model) = crate::ml::embeddings::try_cached_model()
-        && let Ok(task_vec) = model.embed_text(task, Some("query"))
+    // Tier 1: Try ML Embeddings Vector Search (remote GPU worker in remote mode, else local model)
+    let texts: Vec<String> = items
+        .iter()
+        .map(|item| format!("{}: {}", item.category, item.content))
+        .collect();
+    let text_refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
+    let embed_pair: Option<(Vec<f32>, Vec<Vec<f32>>)> = if crate::config::is_remote_mode() {
+        let client = crate::client::default_client();
+        client.embed_texts(&[task], "query").ok().and_then(|(_, mut qv)| {
+            let task_vec = qv.pop()?;
+            let (_, item_vecs) = client.embed_texts(&text_refs, "passage").ok()?;
+            Some((task_vec, item_vecs))
+        })
+    } else {
+        crate::ml::embeddings::try_cached_model().and_then(|model| {
+            let task_vec = model.embed_text(task, Some("query")).ok()?;
+            let item_vecs = model.embed_batch(&text_refs, Some("passage"), 32).ok()?;
+            Some((task_vec, item_vecs))
+        })
+    };
+
+    if let Some((task_vec, item_vecs)) = embed_pair
+        && item_vecs.len() == items.len()
     {
-        let texts: Vec<String> = items
-            .iter()
-            .map(|item| format!("{}: {}", item.category, item.content))
-            .collect();
-        let text_refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
+        let mut scored: Vec<(bool, f32, &LearningItem)> = Vec::with_capacity(items.len());
 
-        if let Ok(item_vecs) = model.embed_batch(&text_refs, Some("passage"), 32) {
-            let mut scored: Vec<(bool, f32, &LearningItem)> = Vec::with_capacity(items.len());
+        for (idx, (item, item_vec)) in items.iter().zip(item_vecs.iter()).enumerate() {
+            let sim = crate::ml::embeddings::cosine_similarity(&task_vec, item_vec);
+            let recency_weight = (idx + 1) as f32 / total as f32;
+            let pin_boost = if item.is_pinned { 0.15 } else { 0.0 };
+            let hybrid_score = 0.8 * sim + 0.2 * recency_weight + pin_boost;
 
-            for (idx, (item, item_vec)) in items.iter().zip(item_vecs.iter()).enumerate() {
-                let sim = crate::ml::embeddings::cosine_similarity(&task_vec, item_vec);
-                let recency_weight = (idx + 1) as f32 / total as f32;
-                let pin_boost = if item.is_pinned { 0.15 } else { 0.0 };
-                let hybrid_score = 0.8 * sim + 0.2 * recency_weight + pin_boost;
-
-                if sim >= threshold {
-                    scored.push((item.is_pinned, hybrid_score, item));
-                }
+            if sim >= threshold {
+                scored.push((item.is_pinned, hybrid_score, item));
             }
+        }
 
-            if !scored.is_empty() {
-                scored.sort_by(|a, b| {
-                    b.0.cmp(&a.0)
-                        .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
-                });
-                return scored
-                    .into_iter()
-                    .take(limit)
-                    .map(|(_, _, i)| {
-                        let cat_label = if i.is_pinned {
-                            format!("PINNED:{}", i.category)
-                        } else {
-                            i.category.clone()
-                        };
-                        format!("- [{}] {}", cat_label, i.content)
-                    })
-                    .collect();
-            } else {
-                // Strict Context: no items met threshold
-                return Vec::new();
-            }
+        if !scored.is_empty() {
+            scored.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+            });
+            return scored
+                .into_iter()
+                .take(limit)
+                .map(|(_, _, i)| {
+                    let cat_label = if i.is_pinned {
+                        format!("PINNED:{}", i.category)
+                    } else {
+                        i.category.clone()
+                    };
+                    format!("- [{}] {}", cat_label, i.content)
+                })
+                .collect();
+        } else {
+            // Strict Context: no items met threshold
+            return Vec::new();
         }
     }
 

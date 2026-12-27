@@ -218,3 +218,36 @@ fn test_v214_callers_contains_filter_tree_scope_and_references_precision() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_callers_and_references_default_top_20_with_summary() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_fanin_top20_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src/mod_a")).unwrap();
+    std::fs::create_dir_all(temp_dir.join("src/mod_b")).unwrap();
+    std::fs::write(temp_dir.join("src/core.rs"), "pub fn target_fn() {}\n").unwrap();
+    for i in 1..=25 {
+        let dir = if i <= 15 { "src/mod_a" } else { "src/mod_b" };
+        let f = format!("{dir}/f_{i}.rs");
+        let body = format!("use crate::core::target_fn;\npub fn c_{i}() {{ target_fn(); }}\n");
+        std::fs::write(temp_dir.join(&f), &body).unwrap();
+    }
+    let mut indexer = crate::context::indexer::IncrementalIndexer::new(&temp_dir).unwrap();
+    indexer.full_index().unwrap();
+
+    let mut state = ServerState::new();
+    state.plan_approved = true;
+    state.set_stage("Build").unwrap();
+    let p = temp_dir.to_str().unwrap();
+
+    let c_def = handle_tool_call("project_context", json!({ "operation": "callers", "query": "target_fn", "project_path": p }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(c_def.contains("Showing 20 of 25 local edges") && c_def.contains("Summary") && c_def.contains("src/mod_a"), "got: {c_def}");
+
+    let c_all = handle_tool_call("project_context", json!({ "operation": "callers", "query": "target_fn", "project_path": p, "limit": 200 }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(c_all.contains("(Found: 25)") && !c_all.contains("Showing 20 of 25"), "got: {c_all}");
+
+    let r_def = handle_tool_call("project_context", json!({ "operation": "references", "query": "target_fn", "project_path": p }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(r_def.contains("Showing 20 of ") && r_def.contains("Summary") && r_def.contains("src/mod_a"), "got: {r_def}");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

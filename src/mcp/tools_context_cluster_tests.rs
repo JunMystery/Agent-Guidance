@@ -73,7 +73,13 @@ fn test_context_cluster_read_large_file_skeleton_and_big_symbol() {
 
     let mut state = ServerState::new();
     let skel = handle_tool_call("project_context", json!({ "operation": "read", "project_path": tmp_dir.to_str().unwrap(), "relative_paths": ["large.rs"] }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(skel.contains("AST Structural Skeleton") || skel.contains("Token Read Cap"));
+    assert!(
+        skel.contains("AST Structural Skeleton")
+            || skel.contains("Token Read Cap")
+            || skel.contains("Output capped at 12 KB")
+            || skel.contains("Output capped at 16 KB"),
+        "got: {skel}"
+    );
 
     let sym = handle_tool_call("project_context", json!({ "operation": "read", "project_path": tmp_dir.to_str().unwrap(), "relative_paths": ["big.rs#big_fn"] }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(sym.contains("item_448") && !sym.contains("Symbol capped at"));

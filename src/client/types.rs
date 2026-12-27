@@ -19,6 +19,39 @@ pub struct ServerHealthResponse {
     pub total_sections: usize,
     #[serde(default)]
     pub memory_mb: Option<f64>,
+    #[serde(default)]
+    pub embedding_model: String,
+    #[serde(default)]
+    pub reranker_model: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbedRequest {
+    pub texts: Vec<String>,
+    #[serde(default)]
+    pub prefix: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EmbedResponse {
+    pub embeddings: Vec<Vec<f32>>,
+    #[serde(default)]
+    pub model_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RerankRequest {
+    pub query: String,
+    pub candidates: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RerankResponse {
+    pub scores: Vec<f32>,
+    #[serde(default)]
+    pub model_id: String,
+    #[serde(default)]
+    pub skipped: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]

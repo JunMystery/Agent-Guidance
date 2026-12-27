@@ -82,7 +82,7 @@ pub(crate) fn handle_graph_rag(
         String::new()
     };
 
-    match engine.query(query, mode, &arch_pattern) {
+    let body = match engine.query(query, mode, &arch_pattern) {
         Ok(res) => {
             format!(
                 "# {}\n\nMode: {:?}\n\n{}{}",
@@ -93,23 +93,52 @@ pub(crate) fn handle_graph_rag(
             )
         }
         Err(e) => format!("GraphRAG query error: {}", e),
-    }
+    };
+    super::helpers::cap_output_bytes_preserving_footer(
+        &body,
+        "",
+        super::helpers::MULTI_ITEM_MAX_BYTES,
+        "narrow query or switch mode",
+    )
 }
 
 pub(crate) fn handle_reusable(proj_path: &Path, query: Option<&str>) -> String {
     let engine = GraphRagEngine::new(proj_path);
-    match engine.analyze_reusability_for_query(query) {
+    let body = match engine.analyze_reusability_for_query(query) {
         Ok(report) => report,
         Err(e) => format!("Reusability analysis error: {}", e),
-    }
+    };
+    super::helpers::cap_output_bytes_preserving_footer(
+        &body,
+        "",
+        super::helpers::MULTI_ITEM_MAX_BYTES,
+        "narrow query",
+    )
 }
 
 fn parse_edge_limit(arguments: Option<&Value>) -> usize {
     arguments
         .and_then(|a| a.get("limit"))
         .and_then(|v| v.as_u64())
-        .unwrap_or(50)
+        .unwrap_or(20)
         .clamp(1, 200) as usize
+}
+
+fn format_dir_summary(files_with_counts: &[(String, usize)], total_items: usize, label: &str) -> String {
+    if files_with_counts.is_empty() {
+        return String::new();
+    }
+    let unique_files = files_with_counts.len();
+    let mut dir_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (f, cnt) in files_with_counts {
+        let norm = f.replace('\\', "/");
+        let dir = norm.rsplit_once('/').map(|(d, _)| d).unwrap_or(".").to_string();
+        *dir_counts.entry(dir).or_insert(0) += *cnt;
+    }
+    let mut dirs: Vec<(String, usize)> = dir_counts.into_iter().collect();
+    dirs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let top: Vec<String> = dirs.into_iter().take(5).map(|(d, c)| format!("{} ({})", d, c)).collect();
+    format!("- **Summary**: {} {} across {} files — top dirs: {}\n", total_items, label, unique_files, top.join(", "))
 }
 
 fn escape_like_literal(input: &str) -> String {
@@ -202,13 +231,36 @@ pub(crate) fn handle_callers(proj_path: &Path, query: &str, rel_path: Option<&st
         }
     }
 
+    let summary_line = if total_local > local_shown {
+        let mut file_counts: Vec<(String, usize)> = Vec::new();
+        if let Ok(mut s_stmt) = db.conn.prepare(
+            "SELECT s.file_path, COUNT(*) FROM symbol_edges e
+             JOIN symbols s ON e.source_id = s.id
+             WHERE e.edge_type != 'contains'
+               AND e.target_id IN (
+                   SELECT id FROM symbols
+                   WHERE (name = ?1 OR id = ?1)
+                     AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
+               )
+             GROUP BY s.file_path",
+        ) && let Ok(iter) = s_stmt.query_map(
+            rusqlite::params![clean_sym, file_filter, escaped_filter],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?.max(0) as usize)),
+        ) {
+            file_counts = iter.filter_map(|r| r.ok()).collect();
+        }
+        format_dir_summary(&file_counts, total_local, "callers")
+    } else {
+        String::new()
+    };
+
     let coverage = "- **Coverage**: `ast_only` (static AST symbol edges; Go implicit interface satisfaction, runtime DI, and macros may be omitted)";
     let body = if callers.is_empty() {
         format!("# Callers of '{}'\n\n{}\n\nNo incoming callers found in symbol graph.", clean_sym, coverage)
     } else if total_local > local_shown {
         format!(
-            "# Callers of '{}' (Showing {} of {} local edges; pass `limit` up to 200)\n\n{}\n\n{}",
-            clean_sym, local_shown, total_local, coverage, callers.join("\n")
+            "# Callers of '{}' (Showing {} of {} local edges; pass `limit` up to 200)\n\n{}\n{}\n{}",
+            clean_sym, local_shown, total_local, coverage, summary_line, callers.join("\n")
         )
     } else {
         format!("# Callers of '{}' (Found: {})\n\n{}\n\n{}", clean_sym, callers.len(), coverage, callers.join("\n"))

@@ -1,6 +1,51 @@
 use serde_json::Value;
 use crate::mcp::state::ServerState;
 
+/// Validates and registers a verification contract on `state`.
+/// Returns `Ok(advisories)` when safe (and registers when both command and keyword are non-empty),
+/// or `Err(blocked_markdown)` on null-byte or `TEST_SAFETY_VIOLATION`.
+pub(crate) fn register_verification_contract(
+    proj_path: &std::path::Path,
+    v_cmd_raw: Option<&str>,
+    v_kw_raw: Option<&str>,
+    state: &mut ServerState,
+) -> Result<Vec<String>, String> {
+    let (mut safety_blockers, mut safety_advisories) =
+        super::gate_stage::collect_post_edit_safety_findings(proj_path, state);
+    if let Some(cmd) = v_cmd_raw {
+        if cmd.contains('\0') {
+            safety_blockers.push(
+                "- [BLOCKER] **VERIFY_COMMAND_INVALID_INPUT** (`verification_command`): Verification command contains null bytes.".to_string(),
+            );
+        }
+        let cmd_report = crate::context::ast::analyze_verification_command(cmd);
+        if let Some(blk) = cmd_report.format_blockers("verification_command") {
+            safety_blockers.push(blk);
+        }
+        if let Some(adv) = cmd_report.format_advisories("verification_command") {
+            safety_advisories.push(adv);
+        }
+    }
+
+    if !safety_blockers.is_empty() {
+        state.verification_passed = false;
+        return Err(format!(
+            "# Verification Contract BLOCKED (TEST_SAFETY_VIOLATION)\n\n- Status: BLOCKED\n\nResolve the following test/data-safety blockers before running verification:\n{}\n",
+            safety_blockers.join("\n")
+        ));
+    }
+
+    let v_cmd = v_cmd_raw.map(str::trim).filter(|s| !s.is_empty());
+    let v_kw = v_kw_raw.map(str::trim).filter(|s| !s.is_empty());
+    if let (Some(cmd), Some(kw)) = (v_cmd, v_kw) {
+        state.verification_command = Some(cmd.to_string());
+        state.expected_output_keyword = Some(kw.to_string());
+        state.verification_passed = false;
+        let _ = state.auto_checkpoint(proj_path);
+    }
+    Ok(safety_advisories)
+}
+
 pub(crate) fn handle_verify(
     arguments: &Value,
     state: &mut ServerState,
@@ -28,30 +73,10 @@ pub(crate) fn handle_verify(
         .get("expected_output_keyword")
         .and_then(|k| k.as_str());
 
-    let (mut safety_blockers, mut safety_advisories) =
-        super::gate_stage::collect_post_edit_safety_findings(&proj_path, state);
-    if let Some(cmd) = v_cmd_raw {
-        if cmd.contains('\0') {
-            safety_blockers.push(
-                "- [BLOCKER] **VERIFY_COMMAND_INVALID_INPUT** (`verification_command`): Verification command contains null bytes.".to_string(),
-            );
-        }
-        let cmd_report = crate::context::ast::analyze_verification_command(cmd);
-        if let Some(blk) = cmd_report.format_blockers("verification_command") {
-            safety_blockers.push(blk);
-        }
-        if let Some(adv) = cmd_report.format_advisories("verification_command") {
-            safety_advisories.push(adv);
-        }
-    }
-
-    if !safety_blockers.is_empty() {
-        state.verification_passed = false;
-        return Ok(format!(
-            "# Verification Contract BLOCKED (TEST_SAFETY_VIOLATION)\n\n- Status: BLOCKED\n\nResolve the following test/data-safety blockers before running verification:\n{}\n",
-            safety_blockers.join("\n")
-        ));
-    }
+    let mut safety_advisories = match register_verification_contract(&proj_path, v_cmd_raw, v_kw_raw, state) {
+        Ok(advs) => advs,
+        Err(blocked) => return Ok(blocked),
+    };
 
     let v_cmd = v_cmd_raw.map(str::trim).filter(|s| !s.is_empty());
     let v_kw = v_kw_raw.map(str::trim).filter(|s| !s.is_empty());
@@ -83,10 +108,6 @@ pub(crate) fn handle_verify(
     };
 
     if let (Some(cmd), Some(kw)) = (v_cmd, v_kw) {
-        state.verification_command = Some(cmd.to_string());
-        state.expected_output_keyword = Some(kw.to_string());
-        state.verification_passed = false;
-        let _ = state.auto_checkpoint(&proj_path);
         Ok(format!(
             "# Empirical Verification Contract Registered\n\nStatus: REGISTERED | Command: `{}` | Expected: `{}`\nRun command to capture empirical output.{}{}",
             cmd, kw, advisory_section, safety_section

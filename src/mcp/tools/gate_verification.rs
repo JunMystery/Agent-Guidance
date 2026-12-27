@@ -262,6 +262,27 @@ pub(crate) fn handle_pass_verification(
     }
     super::gate_plan_parser::apply_completed_items(state, arguments);
 
+    // Optional inline verification contract registration (runs exact same TEST_SAFETY_VIOLATION guard).
+    let inline_cmd = arguments.get("verification_command").and_then(|v| v.as_str());
+    let inline_kw = arguments.get("expected_output_keyword").and_then(|v| v.as_str());
+    if inline_cmd.is_some() || inline_kw.is_some() {
+        if let Err(blocked) = super::guidance_verify::register_verification_contract(
+            proj_path,
+            inline_cmd,
+            inline_kw,
+            state,
+        ) {
+            return blocked;
+        }
+        // If only verification_command was passed (no keyword), record command so exit_code is enforced.
+        if let Some(cmd) = inline_cmd.map(str::trim).filter(|s| !s.is_empty())
+            && inline_kw.map(str::trim).unwrap_or("").is_empty()
+            && state.verification_command.is_none()
+        {
+            state.verification_command = Some(cmd.to_string());
+        }
+    }
+
     let output = arguments
         .get("verification_output")
         .or_else(|| arguments.get("command_output"))
@@ -396,20 +417,45 @@ pub(crate) fn handle_pass_verification(
                 .join("\n")
         )
     };
-    let pending_plan = state.pending_checklist_items();
-    let status_label = if !pending_plan.is_empty() && require_completion {
-        format!("PARTIAL_PASSED (PLAN_INCOMPLETE: {} remaining)", pending_plan.len())
+    let pending_plan_count = state.pending_checklist_items().len();
+    let status_label = if pending_plan_count > 0 && require_completion {
+        format!("PARTIAL_PASSED (PLAN_INCOMPLETE: {} remaining)", pending_plan_count)
     } else {
         "PASSED".to_string()
     };
+    let auto_advance = arguments
+        .get("auto_advance")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let safety_blockers_clear =
+        super::gate_stage::collect_post_edit_safety_findings(proj_path, state)
+            .0
+            .is_empty();
+    let auto_advanced = if auto_advance
+        && state.plan_approved
+        && pending_plan_count == 0
+        && tamper_warning.is_none()
+        && safety_blockers_clear
+    {
+        state.workflow_stage = "Proposal".to_string();
+        crate::mcp::state::locks::release_session_leases(&state.session_id);
+        let _ = state.auto_checkpoint(proj_path);
+        true
+    } else {
+        false
+    };
+
     let plan_note = if let Some(warning) = tamper_warning {
         format!(
             "\n\n### Plan Checklist Tamper Warning (`PLAN_TAMPERED`)\n{}",
             warning
         )
-    } else if pending_plan.is_empty() {
+    } else if auto_advanced {
+        "\n\nStage auto-advanced to `Proposal` (leases released; explicit `advance(target_stage=\"Proposal\")` remains idempotent).".to_string()
+    } else if pending_plan_count == 0 {
         "\n\n-> NEXT STEP: Call `workflow_gate(action=\"advance\", target_stage=\"Proposal\")` to run final exit gates before reporting completion.".to_string()
     } else {
+        let pending_plan = state.pending_checklist_items();
         let mark_hint = if state.plan_artifact_path.is_some() {
             "Do NOT stop early. Continue and mark `[x]` in the plan file before advancing to Proposal/Review:"
         } else {
@@ -701,6 +747,61 @@ mod tests {
             "failed",
         );
         assert!(fifth.is_err() && fifth.unwrap_err().contains("Total Failures: 5/5"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_inline_verify_safety_block_and_safe_auto_advance() {
+        let dir = std::env::temp_dir().join(format!(
+            "ag_verify_inline_adv_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut state = ServerState::new();
+        state.plan_approved = true;
+        state.workflow_stage = "Build".to_string();
+
+        // Inline command with prod target is blocked by TEST_SAFETY_VIOLATION.
+        let blocked = handle_pass_verification(
+            &serde_json::json!({
+                "verification_command": "NODE_ENV=production npm test",
+                "expected_output_keyword": "pass",
+                "exit_code": 0,
+                "verification_output": "pass 1"
+            }),
+            &mut state,
+            &dir,
+        );
+        assert!(blocked.contains("TEST_SAFETY_VIOLATION"), "got: {blocked}");
+        assert!(!state.verification_passed);
+        assert_eq!(state.workflow_stage, "Build");
+
+        // Safe inline contract passes and auto-advances to Proposal when checklist is empty and 0 blockers.
+        let ok = handle_pass_verification(
+            &serde_json::json!({
+                "verification_command": "cargo test --lib",
+                "expected_output_keyword": "test result: ok",
+                "exit_code": 0,
+                "verification_output": "test result: ok. 5 passed; 0 failed"
+            }),
+            &mut state,
+            &dir,
+        );
+        assert!(ok.contains("Status: PASSED"), "got: {ok}");
+        assert!(ok.contains("auto-advanced to `Proposal`"), "got: {ok}");
+        assert_eq!(state.workflow_stage, "Proposal");
+
+        // Explicit advance(Proposal) remains idempotent.
+        let idem = super::super::gate_stage::handle_advance(
+            &serde_json::json!({ "target_stage": "Proposal", "project_path": dir.to_str().unwrap() }),
+            &mut state,
+            &dir,
+        );
+        assert!(idem.contains("Proposal") && idem.contains("idempotent"), "got: {idem}");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

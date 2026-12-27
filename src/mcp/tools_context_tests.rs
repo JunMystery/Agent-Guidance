@@ -81,6 +81,9 @@ fn test_project_context_deep_search_and_snippets() {
     let content = "package com.example.ui.tour\n\nclass ProductTour {\n    fun startTour() {\n        val tourAnchor = 42\n    }\n}\n";
     let _ = std::fs::write(&deep_file, content);
 
+    let mut indexer = crate::context::indexer::IncrementalIndexer::new(&temp_dir).unwrap();
+    indexer.full_index().unwrap();
+
     let mut state = ServerState::new();
     let res = handle_tool_call(
         "project_context",

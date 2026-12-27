@@ -84,6 +84,10 @@ impl Drop for EmbeddingGuard {
 }
 
 fn is_model_ready(proj_path: &Path) -> bool {
+    if crate::config::is_remote_mode() {
+        let server_url = crate::config::current_config().server.url.clone();
+        return !crate::client::is_remote_in_cooldown(&server_url);
+    }
     crate::ml::embeddings::code_model::try_code_embedding_model(proj_path).is_some()
         || crate::ml::embeddings::try_cached_model().is_some()
 }

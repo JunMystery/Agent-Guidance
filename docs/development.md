@@ -103,7 +103,7 @@ Agent-Guidance/
 │   ├── mcp/                 # MCP protocol engine (router/, tools/, state/, snapshots, db/, config/)
 │   ├── ml/                  # Candle BERT / ONNX embeddings (no ndarray), cross-encoder, remote worker
 │   └── optimizer/           # Token compressor, AST skeletonizer & zoom slicer
-├── Cargo.toml               # Rust package metadata (v2.2.0)
+├── Cargo.toml               # Rust package metadata (v2.2.1)
 ├── AGENTS.md                # Agent execution protocol (Codex / universal)
 ├── CLAUDE.md                # Agent execution protocol (Claude Code)
 ├── GEMINI.md                # Agent execution protocol (Gemini / Antigravity)

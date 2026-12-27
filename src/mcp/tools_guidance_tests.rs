@@ -212,13 +212,13 @@ fn test_task_pipeline_compacted_output_omits_json_template_and_duplicate_rules()
     assert!(!text.contains("CRITICAL MULTILINGUAL MANDATE"));
     assert!(!text.contains("[Rule:task_pipeline"));
     assert!(
-        text.matches("-> NEXT STEP:").count() <= 1
-            && (text.contains("-> SKILL_AUTO_SELECT:")
-                || text.contains("-> NEXT STEP:")),
-        "Expected single non-duplicated next-step directive, got:\n{text}"
+        text.matches("-> NEXT STEP:").count() <= 1,
+        "Expected at most one next-step directive, got:\n{text}"
     );
     let toks = crate::optimizer::compressor::estimate_tokens(text, false);
-    assert!(toks < 1200, "Expected task_pipeline anomaly guardrail < 1200 tokens, got {}", toks);
+    // Inline auto-loading embeds up to 2 sliced skills (<= 800 tok each) to save a select_skills round-trip.
+    let budget = if text.contains("Auto-Loaded Skills") { 2400 } else { 1200 };
+    assert!(toks < budget, "Expected task_pipeline anomaly guardrail < {} tokens, got {}", budget, toks);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

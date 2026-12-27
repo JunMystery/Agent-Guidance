@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -10,6 +10,7 @@ use tracing::{error, info};
 use crate::mcp::protocol::{JsonRpcRequest, JsonRpcResponse};
 use crate::mcp::router::{handle_request, is_read_only_request};
 use crate::mcp::state::ServerState;
+use crate::mcp::state::sessions::{SessionKey, SessionRegistry};
 
 use super::handler::{
     MAX_LINE_BYTES, WorkerResult, enqueue_pending_line, is_cancel_notification_for,
@@ -46,12 +47,91 @@ impl Drop for CancellationGuard {
 pub(super) struct DispatchCtx<'a, R, W> {
     pub reader: &'a mut R,
     pub writer: &'a mut W,
-    pub state: &'a Arc<RwLock<ServerState>>,
+    pub conn_id: u64,
+    pub default_session_id: &'a mut String,
+    pub workspace_roots: &'a mut Vec<String>,
+    pub client_name: &'a mut Option<String>,
+    pub touched_sessions: &'a mut HashSet<SessionKey>,
     pub pending_lines: &'a mut VecDeque<String>,
     pub eof_reached: &'a mut bool,
     pub last_session_id: &'a mut String,
     pub orphan_worker: &'a mut Option<tokio::task::JoinHandle<WorkerResult>>,
     pub request_timeout_secs: u64,
+}
+
+fn extract_request_session_id(method: &str, params: &Option<serde_json::Value>) -> Option<String> {
+    let p = params.as_ref()?;
+    let raw = if method == "initialize" {
+        p.get("sessionId")
+            .or_else(|| p.get("session_id"))
+            .or_else(|| p.get("conversationId"))
+            .or_else(|| p.get("conversation_id"))
+            .or_else(|| p.get("chatId"))
+            .or_else(|| p.get("chat_id"))
+            .or_else(|| p.get("clientInfo").and_then(|c| c.get("id")))
+    } else if method == "tools/call" {
+        let args = p.get("arguments")?;
+        args.get("conversation_id")
+            .or_else(|| args.get("session_id"))
+            .or_else(|| args.get("chat_id"))
+    } else {
+        None
+    }?;
+    let trimmed = raw.as_str()?.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn extract_request_project_path(method: &str, params: &Option<serde_json::Value>) -> Option<String> {
+    if method != "tools/call" {
+        return None;
+    }
+    let raw = params
+        .as_ref()?
+        .get("arguments")?
+        .get("project_path")?
+        .as_str()?
+        .trim();
+    (!raw.is_empty() && raw != ".").then(|| raw.to_string())
+}
+
+fn is_explicit_session_switch(method: &str, params: &Option<serde_json::Value>) -> bool {
+    if method != "tools/call" {
+        return false;
+    }
+    let Some(p) = params.as_ref() else { return false };
+    p.get("name").and_then(|n| n.as_str()) == Some("session_continuity")
+        && p.get("arguments")
+            .and_then(|a| a.get("operation"))
+            .and_then(|o| o.as_str())
+            == Some("switch")
+}
+
+fn capture_connection_metadata(
+    method: &str,
+    params: &Option<serde_json::Value>,
+    req_sid: Option<&str>,
+    default_session_id: &mut String,
+    workspace_roots: &mut Vec<String>,
+    client_name: &mut Option<String>,
+) {
+    let Some(p) = params.as_ref() else { return };
+    if method == "initialize" {
+        let mut seed = ServerState::new();
+        seed.set_roots_from_initialize(p);
+        if !seed.workspace_roots.is_empty() {
+            *workspace_roots = seed.workspace_roots;
+        }
+        if let Some(name) = p.get("clientInfo").and_then(|c| c.get("name")).and_then(|n| n.as_str()) {
+            *client_name = Some(name.to_string());
+        }
+        if let Some(sid) = req_sid {
+            *default_session_id = sid.to_string();
+        }
+    } else if method == "client/connect"
+        && let Some(name) = p.get("name").and_then(|n| n.as_str())
+    {
+        *client_name = Some(name.to_string());
+    }
 }
 
 pub(super) async fn write_json_response<W: AsyncWrite + Unpin>(
@@ -174,9 +254,48 @@ where
     let request_method = request.method;
     let timeout_method = request_method.clone();
     let request_params = request.params;
+
+    let explicit_switch = is_explicit_session_switch(&request_method, &request_params);
+    let req_sid = extract_request_session_id(&request_method, &request_params);
+    if let Some(ref sid) = req_sid
+        && !ServerState::is_valid_session_id(sid)
+    {
+        write_error_if_id(
+            ctx.writer,
+            req_id,
+            -32602,
+            format!(
+                "Invalid session_id '{}': must contain only safe identifier characters without path separators or '..'.",
+                sid
+            ),
+        )
+        .await;
+        return true;
+    }
+    capture_connection_metadata(
+        &request_method,
+        &request_params,
+        req_sid.as_deref(),
+        ctx.default_session_id,
+        ctx.workspace_roots,
+        ctx.client_name,
+    );
+
+    // Route explicit switch directly to the requested session slot so the previous session entry stays intact.
+    let target_sid = req_sid.as_deref().unwrap_or(ctx.default_session_id.as_str());
+    let proj_hint = extract_request_project_path(&request_method, &request_params);
+    let (session_key, state_arc) = SessionRegistry::global().get_or_create(
+        ctx.conn_id,
+        target_sid,
+        proj_hint.as_deref(),
+        ctx.workspace_roots,
+        ctx.client_name.as_deref(),
+    );
+    ctx.touched_sessions.insert(session_key);
+
     let Some((permit, state_guard)) = acquire_worker_and_state(
         ctx.writer,
-        ctx.state,
+        &state_arc,
         &req_id,
         &request_method,
         &request_params,
@@ -303,6 +422,9 @@ where
     let result = match join_outcome {
         Some(Ok((res, session_id))) => {
             *ctx.orphan_worker = None;
+            if explicit_switch && res.is_ok() {
+                *ctx.default_session_id = session_id.clone();
+            }
             *ctx.last_session_id = session_id;
             res
         }

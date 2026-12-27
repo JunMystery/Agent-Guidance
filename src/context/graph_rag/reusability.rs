@@ -259,11 +259,15 @@ pub fn analyze_project_reusability_for_query(
     // 2. Fetch edges to calculate fan-in (callers only) and implementor counts
     let mut edge_stmt = db.conn.prepare("SELECT target_id, source_id, edge_type FROM symbol_edges")?;
     let mut callers_map: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut direct_calls: HashSet<(String, String)> = HashSet::new();
     let mut impl_counts: HashMap<String, usize> = HashMap::new();
     let edge_rows = edge_stmt.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
     })?;
     for (target, source, etype) in edge_rows.flatten() {
+        if etype == "calls" {
+            direct_calls.insert((source.clone(), target.clone()));
+        }
         if matches!(etype.as_str(), "calls" | "dynamic_dispatch") {
             callers_map.entry(target.clone()).or_default().insert(source);
         }
@@ -371,6 +375,12 @@ pub fn analyze_project_reusability_for_query(
         for j in (i + 1)..count {
             let (_id_a, name_a, kind_a, file_a, sig_a, vec_a) = &symbol_vectors[i];
             let (_id_b, name_b, kind_b, file_b, sig_b, vec_b) = &symbol_vectors[j];
+            if name_a.eq_ignore_ascii_case(name_b)
+                && (direct_calls.contains(&(_id_a.clone(), _id_b.clone()))
+                    || direct_calls.contains(&(_id_b.clone(), _id_a.clone())))
+            {
+                continue;
+            }
             let is_type_a = is_concrete_type_sym(kind_a, sig_a);
             let same_group = is_type_a == is_concrete_type_sym(kind_b, sig_b);
 
@@ -718,5 +728,48 @@ mod tests {
             .collect();
         let report = format_reusable_report(&[], &[], &clones);
         assert!(report.contains("Showing 10 of 12 clone pair(s)"), "got: {report}");
+    }
+
+    #[test]
+    fn test_same_name_direct_calls_delegation_excluded_from_clones() {
+        let temp = std::env::temp_dir().join(format!("ag_reus_passthrough_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join(".agent-context")).unwrap();
+        let db_path = temp.join(".agent-context").join("code_graph.db");
+        let mut conn = rusqlite::Connection::open(&db_path).unwrap();
+        crate::context::db::schema::init_schema(&mut conn).unwrap();
+        let model = crate::context::indexer::embedder::DEFAULT_EMBEDDING_MODEL_VERSION;
+        let vec_bytes: Vec<u8> = [1.0f32, 0.0, 0.0]
+            .iter()
+            .flat_map(|f| f.to_le_bytes())
+            .collect();
+        for f in ["src/handler/user.rs", "src/service/user.rs"] {
+            conn.execute(
+                "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES (?1, 'h', 1, 1, 1)",
+                rusqlite::params![f],
+            ).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES
+             ('h_create', 'create', 'method', 'src/handler/user.rs', 1, 5, 'fn create()'),
+             ('s_create', 'create', 'method', 'src/service/user.rs', 1, 5, 'fn create()')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO symbol_vectors (symbol_id, vector, model_version, created_at) VALUES
+             ('h_create', ?1, ?2, 1),
+             ('s_create', ?1, ?2, 1)",
+            rusqlite::params![&vec_bytes, model],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, confidence, category) VALUES
+             ('h_create', 's_create', 'calls', 1.0, 1.0, 'symbol')",
+            [],
+        ).unwrap();
+        drop(conn);
+
+        let report = analyze_project_reusability(&temp).unwrap();
+        assert!(!report.contains("Potential Duplicate"), "direct pass-through leaked as clone: {report}");
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

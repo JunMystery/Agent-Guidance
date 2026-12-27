@@ -200,26 +200,46 @@ pub fn record_project_learning(
         duplicate_found = true;
     }
 
-    // 2. Semantic Deduplication check via ML vector similarity (Cosine >= 0.88 for recent category items)
-    if !duplicate_found
-        && let Some(model) = crate::ml::embeddings::try_cached_model()
-    {
-        let new_text = format!("{}: {}", clean_cat, sanitized_learning);
-        if let Ok(new_vec) = model.embed_text(&new_text, Some("passage")) {
-            for existing in items.iter_mut().rev().take(10) {
-                if existing.category == clean_cat {
-                    let existing_text = format!("{}: {}", existing.category, existing.content);
-                    if let Ok(ex_vec) = model.embed_text(&existing_text, Some("passage")) {
-                        let sim = crate::ml::embeddings::cosine_similarity(&new_vec, &ex_vec);
-                        if sim >= 0.88 {
-                            existing.content = sanitized_learning.clone();
-                            if is_pinned {
-                                existing.is_pinned = true;
-                            }
-                            duplicate_found = true;
-                            info!("Semantic duplicate learning updated (Cosine: {:.2}): '{}'", sim, sanitized_learning);
-                            break;
+    // 2. Semantic Deduplication check via single batched ML vector call (Cosine >= 0.88 for recent category items)
+    if !duplicate_found {
+        let candidate_indices: Vec<usize> = items
+            .iter()
+            .enumerate()
+            .rev()
+            .take(10)
+            .filter(|(_, existing)| existing.category == clean_cat)
+            .map(|(idx, _)| idx)
+            .collect();
+        if !candidate_indices.is_empty() {
+            let mut batch_texts = Vec::with_capacity(1 + candidate_indices.len());
+            batch_texts.push(format!("{}: {}", clean_cat, sanitized_learning));
+            for &idx in &candidate_indices {
+                batch_texts.push(format!("{}: {}", items[idx].category, items[idx].content));
+            }
+            let refs: Vec<&str> = batch_texts.iter().map(String::as_str).collect();
+            let vecs_opt = if crate::config::is_remote_mode() {
+                crate::client::default_client()
+                    .embed_texts(&refs, "passage")
+                    .ok()
+                    .map(|(_, v)| v)
+            } else {
+                crate::ml::embeddings::try_cached_model()
+                    .and_then(|model| model.embed_batch(&refs, Some("passage"), 32).ok())
+            };
+            if let Some(vecs) = vecs_opt
+                && vecs.len() == refs.len()
+            {
+                let new_vec = &vecs[0];
+                for (offset, &idx) in candidate_indices.iter().enumerate() {
+                    let sim = crate::ml::embeddings::cosine_similarity(new_vec, &vecs[offset + 1]);
+                    if sim >= 0.88 {
+                        items[idx].content = sanitized_learning.clone();
+                        if is_pinned {
+                            items[idx].is_pinned = true;
                         }
+                        duplicate_found = true;
+                        info!("Semantic duplicate learning updated (Cosine: {:.2}): '{}'", sim, sanitized_learning);
+                        break;
                     }
                 }
             }

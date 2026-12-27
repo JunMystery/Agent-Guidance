@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.2.0"><img src="https://img.shields.io/badge/Version-v2.2.0-blue.svg?style=flat-square" alt="Version v2.2.0" /></a>
+  <a href="https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.2.1"><img src="https://img.shields.io/badge/Version-v2.2.1-blue.svg?style=flat-square" alt="Version v2.2.1" /></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024_Edition-0D9488.svg?style=flat-square" alt="Rust 2024" /></a>
   <a href="docs/reference/mcp-surface.md"><img src="https://img.shields.io/badge/Protocol-MCP-1E242B.svg?style=flat-square" alt="MCP Protocol" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B.svg?style=flat-square" alt="License MIT" /></a>
@@ -34,18 +34,19 @@
 
 ---
 
-## Why Sessions Drift — And What `v2.2.0` Enforces
+## Why Sessions Drift — And What `v2.2.1` Enforces
 
 ![Why Agents Drift vs. How Agent Guidance Enforces Discipline](docs/images/anti-hallucination-lifecycle.png)
 
-| Failure Mode | Runtime Guardrail in `v2.2.0` |
+| Failure Mode | Runtime Guardrail in `v2.2.1` |
 | :--- | :--- |
-| **Hallucinated symbols & context loss** | Per-project `.agent-context/code_graph.db` combining Tree-sitter AST, `doc_comment` FTS5, call/`dynamic_dispatch`/data-flow/co-change edges, Leiden communities, explicit `Coverage` labels, LSP pool, and cross-IDE `session_continuity` (`save`/`handoff`/`load`). |
+| **Hallucinated symbols & context loss** | Per-project `.agent-context/code_graph.db` combining Tree-sitter AST, `doc_comment` FTS5, call/`dynamic_dispatch`/data-flow/co-change edges, Go `>= 2`-method arity-matched implicit interfaces, Leiden communities, explicit `Coverage` labels, LSP pool, and cross-IDE `session_continuity` (`save`/`handoff`/`load`). |
+| **Parallel multi-agent state collisions** | In-memory `SessionRegistry` keyed by `(session_id, canonical_project_key)` isolates concurrent workers on one daemon (LRU capped at `128`); `parent_conversation_id` delegates approved plans cleanly while preserving `CONCURRENT_EDIT_CONFLICT` file leases. |
 | **Unchallenged specs & half-finished goals** | `PLAN_CRITIQUE_REQUIRED` enforces trade-offs, cross-feature impact, and `## Edge Cases & Failure Modes` for source-code plans. `PLAN_TAMPERED` SHA-256 locks original checklist items while allowing append-only `## Discovered Follow-ups`; `PLAN_INCOMPLETE` blocks exit until every `[x]` item (including follow-ups) passes. |
 | **Blind retry loops & broken callers** | Hub risk scoring (`HIGH_RISK_JUSTIFICATION_REQUIRED` when `> 8` callers), file leases, pre-edit snapshots with **1-command `rollback`**, and line-number-immune failure fingerprinting tripping `CIRCUIT_BREAKER_TRIPPED` at `3` repeated failures or `5` distinct verification failures. |
-| **Unsafe or faked test runs** | `TEST_SAFETY_VIOLATION` blocks destructive/prod commands and rejects wildcard allow tags (`test-safety-allow: all`). `pass_verification` requires `exit_code`, rejects zero-test output (`0 passed`), and blocks newly added `.skip`/`#[ignore]` directives without justification (`TEST_INTEGRITY_VIOLATION`). |
-| **Oversized dumps & duplicate helpers** | Query-scoped `reusable` with OS build-tag separation and subsystem-aware cosine thresholds (`0.95` / `0.90` / `0.88`), adaptive P80 cohesion checks, `400L`/`800L` AST-sliced reads, `32 KB` minified guard, and `20 KB` caps on multi-item responses. |
-| **Static mega-prompts & skill noise** | **623 embedded + workspace skills** routed by local **2-Model Int8 ONNX** (`SKILL_AUTO_SELECT` on by default, toggleable in `#rules`), sliced to **`800` tokens/skill** and **`2,400` tokens/call**. |
+| **Unsafe or faked test runs** | `TEST_SAFETY_VIOLATION` blocks destructive/prod commands and rejects wildcard allow tags (`test-safety-allow: all`). `pass_verification` accepts inline `verification_command`/`expected_output_keyword`, requires `exit_code`, rejects zero-test output (`0 passed`), blocks newly added `.skip`/`#[ignore]` directives without justification (`TEST_INTEGRITY_VIOLATION`), and auto-advances to `Proposal` when all checks pass cleanly. |
+| **Oversized dumps & duplicate helpers** | Crisp Rule 2 Native-vs-MCP boundary (Native `read_file`/`rg` for known-path reads, MCP for discovery/impact/outlines), compact **`~7.1 KB` `tools/list` schema**, top-20 `callers`/`references` defaults with summary, **`12 KB` multi-item** cap, **`16 KB` single-read** guard, and `reusable` excluding direct pass-through delegations. |
+| **Static mega-prompts & skill noise** | **623 embedded + workspace skills** routed by local or remote GPU **2-Model Int8 ONNX** (`/api/embed` + `/api/rerank`); Auto Skill Selection inline-loads up to 2 matched skills (`>= 0.75` or mention) in `task_pipeline` and clears proposals even on `0` hits, sliced to **`800` tokens/skill** and **`2,400` tokens/call**. |
 
 ---
 
@@ -65,7 +66,7 @@ Every repository gets an isolated `.agent-context/code_graph.db` powered by:
 ### NPX (Windows, macOS, Linux)
 
 ```bash
-npx -y github:JunMystery/Agent-Guidance#v2.2.0 --setup
+npx -y github:JunMystery/Agent-Guidance#v2.2.1 --setup
 ```
 
 ### Native Installers
@@ -73,19 +74,19 @@ npx -y github:JunMystery/Agent-Guidance#v2.2.0 --setup
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.0/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.1/scripts/install.ps1 | iex
 ```
 
 **macOS / Linux:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.0/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.1/scripts/install.sh | sh
 ```
 
 ### Build From Source
 
 ```bash
-git clone --branch v2.2.0 https://github.com/JunMystery/Agent-Guidance.git
+git clone --branch v2.2.1 https://github.com/JunMystery/Agent-Guidance.git
 cd Agent-Guidance
 cargo build --release
 ./target/release/agent-guidance --setup
@@ -131,7 +132,7 @@ agent-guidance --test-server
 agent-guidance --set-server local
 ```
 
-When the remote worker is unreachable, clients fall back cleanly to local SQLite FTS5 + RRF (while strictly propagating `401`/`403` auth errors).
+When the remote worker is unreachable, clients enter a `15s` outage cooldown and fall back cleanly to local SQLite FTS5 + RRF (while strictly propagating `401`/`403` auth errors). Full remote GPU offload serves both `POST /api/embed` (`batch=64`, validated length/dim/finite floats, `model_id`) and `POST /api/rerank` (non-ASCII skip guard for non-multilingual models) without acquiring local ML locks or loading local ONNX weights.
 
 ---
 
@@ -150,9 +151,9 @@ When the remote worker is unreachable, clients fall back cleanly to local SQLite
 
 ## Known Limits
 
-- **Concurrent mutating agents on one daemon**: Keep mutating `workflow_gate` runs sequential (`1` writer per daemon); parallel writers can collide on the active session slot (details in [v2.2.0 Benchmark Report](docs/benchmarks-v2.2.0.md)).
-- **Go structural interfaces**: Explicit assertions (`var _ I = (*T)(nil)`) are tracked; implicit duck-typed interfaces report `0` AST implementors without a Go type-checker.
-- **Host `/swarm` sandboxes**: Antigravity `/swarm` blocks MCP servers; use standard MCP-enabled subagents (`invoke_subagent`).
+- **Go structural interfaces**: Explicit assertions (`var _ I = (*T)(nil)`) and `>= 2`-method arity-matched implicit interfaces (excluding generic pairs such as `Open`/`Close`, `Read`/`Write`, `Get`/`Set`, `Start`/`Stop`) are tracked; single-method implicit interfaces still require a full Go type-checker.
+- **Host `/swarm` sandboxes**: Antigravity `/swarm` blocks MCP servers; use standard MCP-enabled subagents (`invoke_subagent`) with `conversation_id` (and optional `parent_conversation_id`).
+- **Benchmark baseline**: Live `v2.2.1` multi-agent benchmark report will follow reload of the `v2.2.1` daemon; current linked numbers are measured on `v2.2.0` ([v2.2.0 Benchmark Report](docs/benchmarks-v2.2.0.md)).
 
 ---
 

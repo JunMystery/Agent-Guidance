@@ -105,8 +105,12 @@ pub fn format_chunk_passage(file_path: &str, start: usize, end: usize, text: &st
     format!("code in {} lines {}-{}: {}", file_path, start, end, truncated)
 }
 
-/// Resolves the active embedding model version from the loaded model, falling back to default.
+/// Resolves the active embedding model version from the remote server or loaded local model.
 pub fn active_embedding_model_version() -> String {
+    if crate::config::is_remote_mode() {
+        return crate::client::remote_active_embedding_model_id()
+            .unwrap_or_else(|| DEFAULT_EMBEDDING_MODEL_VERSION.to_string());
+    }
     crate::ml::embeddings::try_cached_model()
         .map(|m| m.model_id().to_string())
         .unwrap_or_else(|| DEFAULT_EMBEDDING_MODEL_VERSION.to_string())
@@ -115,6 +119,10 @@ pub fn active_embedding_model_version() -> String {
 fn resolve_lookup_version(proj_path: Option<&Path>, explicit_model: Option<&str>) -> String {
     if let Some(m) = explicit_model {
         return m.to_string();
+    }
+    // Zero-ML thin client: ignore local `[ml]` ONNX overrides when running against a remote GPU worker.
+    if crate::config::is_remote_mode() {
+        return active_embedding_model_version();
     }
     match proj_path {
         Some(p) => active_code_embedding_model_id(p),
@@ -127,6 +135,25 @@ fn run_embed_batch(
     texts: &[&str],
     batch_size: usize,
 ) -> Result<Option<(String, Vec<Vec<f32>>)>> {
+    if crate::config::is_remote_mode() {
+        let client = crate::client::default_client();
+        return match client.embed_texts(texts, "passage") {
+            Ok((model_id, vectors)) => {
+                if vectors.len() != texts.len()
+                    || vectors.iter().any(|v| v.is_empty() || v.iter().any(|x| !x.is_finite()))
+                {
+                    tracing::warn!("Remote embed returned invalid vector batch; skipping SQLite write");
+                    Ok(None)
+                } else {
+                    Ok(Some((model_id, vectors)))
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Remote embed failed: {}", e);
+                Ok(None)
+            }
+        };
+    }
     let b_size = if batch_size == 0 { 32 } else { batch_size };
     if let Some(p) = proj_path
         && let Some(code_model) = try_code_embedding_model(p)

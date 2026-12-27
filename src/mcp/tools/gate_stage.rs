@@ -367,6 +367,22 @@ pub(crate) fn handle_advance(
         );
     }
 
+    if is_proposal_or_review_stage(target_stage)
+        && state.workflow_stage == "Proposal"
+        && state.verification_passed
+        && state.pending_checklist_items().is_empty()
+    {
+        return format!(
+            "# Workflow Gate: [advance]\n\nProposal (already verified and advanced; idempotent)\n- Edit Authorized: {}\n- Architecture Pattern: {}{}",
+            state.edit_authorized,
+            state
+                .active_architecture_pattern
+                .as_deref()
+                .unwrap_or("NONE"),
+            post_edit_advisory
+        );
+    }
+
     state.last_risk_level = Some(risk_level.to_string());
     let stage_res = state.set_stage(target_stage);
 

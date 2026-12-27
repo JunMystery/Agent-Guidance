@@ -133,6 +133,7 @@ fn test_pass_verification_requires_output_and_authorize_edit_resets_flag() {
         json!({
             "action": "pass_verification",
             "exit_code": 0,
+            "auto_advance": false,
             "project_path": temp.to_str().unwrap(),
             "verification_output": "done\nVERIFY_OK"
         }),

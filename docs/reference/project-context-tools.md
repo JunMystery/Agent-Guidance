@@ -75,7 +75,7 @@ Forces a full re-scan and AST re-indexing of the project code graph, spawning ba
 ```
 
 ### 5. `operation="read"` / `operation="cluster_read"` / `operation="read_and_authorize"`
-Reads bounded file ranges (function-aware read budget: default `400L` whole-file, up to `800L` per symbol, configurable via `.agent-guidance.toml`) with optional single-turn edit authorization. Supports aliases `operation="cluster_read"`, `operation="read_and_authorize"`, and `operation="read_auth"`. Outputs lines with `L{line_no}: <content>` prefixes and preserves exact indentation.
+Reads bounded file ranges (function-aware read budget: default `400L` whole-file / up to `800L` per symbol; `16 KB` single-read byte cap and `12 KB` multi-item byte cap). Legacy aliases `operation="cluster_read"`, `operation="read_and_authorize"`, and `operation="read_auth"` remain supported, though the Rule 2 workflow prefers Native `read_file`/`rg` for known path/line reads and batch `workflow_gate(action="authorize_edit", relative_paths=[...])` for edit leases. Outputs lines with `L{line_no}: <content>` prefixes and preserves exact indentation.
 
 #### Single File Read & Unified Authorization
 ```json
@@ -138,12 +138,13 @@ Extracts top-level function, struct, enum, and class declarations from a specifi
 ```
 
 ### 7. `operation="references"`
-Finds all occurrences and usages of a target symbol across the repository.
+Finds usages of a target symbol across the repository. Defaults to `limit=20` (clamped `1..=200`) with a 1-line unique-file and top-5 directory overflow summary when more matches exist, and enforces the `12 KB` multi-item byte cap.
 ```json
 {
   "operation": "references",
   "project_path": "/path/to/project",
-  "query": "PaymentService"
+  "query": "PaymentService",
+  "limit": 20
 }
 ```
 

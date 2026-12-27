@@ -1,16 +1,23 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+#[cfg(test)]
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[cfg(test)]
 use tokio::sync::RwLock;
 use tokio::time::timeout;
 use tracing::{error, info};
 
 use crate::mcp::protocol::{JsonRpcRequest, JsonRpcResponse};
+#[cfg(test)]
 use crate::mcp::state::ServerState;
+use crate::mcp::state::sessions::{SessionKey, SessionRegistry};
+use crate::mcp::state::types::generate_session_id;
 
 use super::handler_dispatch::{DispatchCtx, dispatch_request, write_json_response};
+
+static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(super) const MAX_LINE_BYTES: usize = 10 * 1024 * 1024;
 
@@ -138,6 +145,7 @@ async fn drain_orphan_worker(
 
 /// Release leases and persist session state at disconnect. Leases are released using the
 /// session id captured outside the lock so they are never leaked when the guard is busy.
+#[cfg(test)]
 fn finalize_session(state: &RwLock<ServerState>, last_session_id: &str) {
     crate::mcp::state::locks::release_session_leases(last_session_id);
     let Ok(guard) = state.try_read() else {
@@ -177,8 +185,11 @@ where
     W: tokio::io::AsyncWrite + Unpin + Send,
 {
     let mut reader = BufReader::new(reader);
-    let client_name = std::env::var("AGENT_CLIENT_NAME").ok();
-    let state = Arc::new(RwLock::new(ServerState::with_client_name(client_name)));
+    let conn_id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+    let mut client_name = std::env::var("AGENT_CLIENT_NAME").ok();
+    let mut default_session_id = generate_session_id();
+    let mut workspace_roots: Vec<String> = Vec::new();
+    let mut touched_sessions: HashSet<SessionKey> = HashSet::new();
 
     // Eagerly warm up ML models in background only when running local standalone (Zero-ML Client Invariant)
     if !crate::config::current_config().server.is_remote() {
@@ -188,7 +199,7 @@ where
     let request_timeout_secs = configured_request_timeout_secs();
     let mut pending_lines: VecDeque<String> = VecDeque::new();
     let mut eof_reached = false;
-    let mut last_session_id = state.read().await.session_id.clone();
+    let mut last_session_id = default_session_id.clone();
     let mut orphan_worker: Option<tokio::task::JoinHandle<WorkerResult>> = None;
 
     loop {
@@ -252,7 +263,11 @@ where
         let mut ctx = DispatchCtx {
             reader: &mut reader,
             writer: &mut writer,
-            state: &state,
+            conn_id,
+            default_session_id: &mut default_session_id,
+            workspace_roots: &mut workspace_roots,
+            client_name: &mut client_name,
+            touched_sessions: &mut touched_sessions,
             pending_lines: &mut pending_lines,
             eof_reached: &mut eof_reached,
             last_session_id: &mut last_session_id,
@@ -267,13 +282,18 @@ where
     if let Some(session_id) = drain_orphan_worker(orphan_worker, Duration::from_secs(5)).await {
         last_session_id = session_id;
     }
-    finalize_session(&state, &last_session_id);
+    if touched_sessions.is_empty() {
+        crate::mcp::state::locks::release_session_leases(&last_session_id);
+    } else {
+        SessionRegistry::global().finalize_connection(conn_id, &touched_sessions);
+    }
     crate::mcp::db::logger::flush_usage_logs();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     #[tokio::test]

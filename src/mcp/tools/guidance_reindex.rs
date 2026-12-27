@@ -23,6 +23,24 @@ pub(crate) fn handle_reindex(
     let fp = crate::ml::embeddings::catalog_fingerprint(&all_skills);
     state.emit_progress(40, Some(100), &format!("Loaded {} skills; refreshing vectors...", count));
 
+    if crate::config::is_remote_mode() {
+        let remote_status = match crate::client::default_client().get_skill_stats() {
+            Ok(stats) => format!(
+                "Remote worker active ({} skills, dim {}, hash {}) — local skill binary reload skipped",
+                stats.total_skills, stats.vectors_dim, stats.catalog_hash
+            ),
+            Err(e) => format!(
+                "Remote mode active (skill vectors managed on server; stats check failed: {})",
+                e
+            ),
+        };
+        state.emit_progress(100, Some(100), "Remote skill index status refreshed");
+        return Ok(format!(
+            "# Skill Semantic Index Status (Remote Mode)\n\n- Local Skills: {}\n- Catalog Fingerprint: {:016x}\n- Status: {}\n",
+            count, fp, remote_status
+        ));
+    }
+
     let model_status = if let Some(vecs) = crate::ml::embeddings::precomputed::load_precomputed_cache(&all_skills) {
         let dim = vecs.first().map(|v| v.len()).unwrap_or(0);
         crate::ml::embeddings::cache::store_passage_cache(vecs, &all_skills);

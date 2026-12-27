@@ -91,7 +91,7 @@ function Try-DownloadPrebuilt {
     try {
         $meta = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing -ErrorAction Stop
         $version = $meta.tag_name
-    } catch { $version = "v2.2.0" }
+    } catch { $version = "v2.2.1" }
 
     $tag = switch ($Prof) { { $_ -in "Client", "2" } { "client" }; { $_ -in "Server", "3" } { "server" }; default { "standalone" } }
     $candidates = @("agent-guidance-$tag-windows-x86_64.zip")
@@ -167,10 +167,10 @@ function Build-FromSource {
     if (-not $sDir) {
         $sDir = Join-Path $HOME ".agent-guidance\src"
         if (Test-Path (Join-Path $sDir "Cargo.toml")) {
-            Push-Location $sDir; try { git fetch --depth 1 origin tag v2.2.0 2>$null | Out-Null; git checkout -f FETCH_HEAD 2>$null | Out-Null } finally { Pop-Location }
+            Push-Location $sDir; try { git fetch --depth 1 origin tag v2.2.1 2>$null | Out-Null; git checkout -f FETCH_HEAD 2>$null | Out-Null } finally { Pop-Location }
         } else {
             New-Item -ItemType Directory -Path $sDir -Force | Out-Null
-            git clone --depth 1 --branch v2.2.0 https://github.com/JunMystery/Agent-Guidance.git "$sDir" 2>$null | Out-Null
+            git clone --depth 1 --branch v2.2.1 https://github.com/JunMystery/Agent-Guidance.git "$sDir" 2>$null | Out-Null
         }
     }
     Push-Location $sDir

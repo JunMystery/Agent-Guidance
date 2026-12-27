@@ -134,6 +134,8 @@ pub struct ServerState {
     pub last_failure_files_hash: Option<String>,
     #[serde(default)]
     pub plan_checklist_hash: Option<String>,
+    #[serde(default)]
+    pub delegated_from_parent: Option<String>,
     #[serde(skip, default)]
     pub pending_skill_proposals: Vec<(String, String, f32)>,
     #[serde(skip, default)]
@@ -206,6 +208,7 @@ impl Default for ServerState {
             last_failure_summary: None,
             last_failure_files_hash: None,
             plan_checklist_hash: None,
+            delegated_from_parent: None,
             pending_skill_proposals: Vec::new(),
             cancellation: None,
             ast_cache: crate::mcp::tools::context_cache::AstResponseCache::default(),

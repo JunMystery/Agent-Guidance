@@ -80,6 +80,7 @@ async fn main() -> Result<()> {
         println!("  --re-gate           Alias for --session-start");
         println!("  --daemon, --force-daemon  Run in shared background daemon mode");
         println!("  --proxy, --force-client   Run in client proxy mode connecting to existing daemon");
+        println!("  --stdio             Run direct MCP JSON-RPC over stdio without daemon proxy");
         println!("  --uninstall         Remove MCP server configurations from all IDE clients");
         println!("  --help, -h          Print this help message");
         println!();
@@ -223,7 +224,8 @@ async fn main() -> Result<()> {
         || args.contains(&"--daemon".to_string())
         || args.contains(&"--force-daemon".to_string())
         || args.contains(&"--proxy".to_string())
-        || args.contains(&"--force-client".to_string());
+        || args.contains(&"--force-client".to_string())
+        || args.contains(&"--stdio".to_string());
 
     if !is_mcp_server_mode {
         eprintln!("Unknown argument(s): {:?}", &args[1..]);
@@ -245,6 +247,10 @@ async fn main() -> Result<()> {
             eprintln!("Daemon proxy mode failed or disconnected.");
             std::process::exit(1);
         }
+        return Ok(());
+    }
+    if args.contains(&"--stdio".to_string()) {
+        daemon::handle_mcp_lines(tokio::io::stdin(), tokio::io::stdout()).await;
         return Ok(());
     }
 

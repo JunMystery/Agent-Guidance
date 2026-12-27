@@ -121,6 +121,16 @@ pub fn embed_query_with_model_for_project(
     proj_path: &Path,
     query: &str,
 ) -> Option<(String, Vec<f32>)> {
+    if crate::config::is_remote_mode() {
+        let client = crate::client::default_client();
+        return match client.embed_texts(&[query], "query") {
+            Ok((model_id, mut vecs)) => vecs.pop().map(|v| (model_id, v)),
+            Err(e) => {
+                tracing::warn!("Remote query embed failed: {}", e);
+                None
+            }
+        };
+    }
     if let Some(code_model) = crate::ml::embeddings::code_model::try_code_embedding_model(proj_path)
     {
         let _permit = crate::ml::ml_queue().acquire();
@@ -141,8 +151,8 @@ pub fn truncate_chars(s: &str, max_chars: usize) -> &str {
     }
 }
 
-pub const MULTI_ITEM_MAX_BYTES: usize = 20 * 1024;
-pub const SINGLE_READ_MAX_BYTES: usize = 32 * 1024;
+pub const MULTI_ITEM_MAX_BYTES: usize = 12 * 1024;
+pub const SINGLE_READ_MAX_BYTES: usize = 16 * 1024;
 
 /// Truncate string to at most `max_bytes` without splitting UTF-8 char boundaries.
 pub fn truncate_bytes_safe(s: &str, max_bytes: usize) -> &str {
@@ -210,5 +220,7 @@ mod byte_cap_tests {
         let capped_vn = cap_output_bytes_preserving_footer(&vn, footer, 400, "narrow query");
         assert!(capped_vn.ends_with(footer));
         assert!(capped_vn.len() <= 400);
+        assert_eq!(MULTI_ITEM_MAX_BYTES, 12 * 1024);
+        assert_eq!(SINGLE_READ_MAX_BYTES, 16 * 1024);
     }
 }

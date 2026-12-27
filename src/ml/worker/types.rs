@@ -59,6 +59,23 @@ pub struct EmbedRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmbedResponse {
     pub embeddings: Vec<Vec<f32>>,
+    #[serde(default)]
+    pub model_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RerankRequest {
+    pub query: String,
+    pub candidates: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RerankResponse {
+    pub scores: Vec<f32>,
+    #[serde(default)]
+    pub model_id: String,
+    #[serde(default)]
+    pub skipped: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +87,10 @@ pub struct HealthResponse {
     pub backend: String,
     pub total_skills: usize,
     pub total_sections: usize,
+    #[serde(default)]
+    pub embedding_model: String,
+    #[serde(default)]
+    pub reranker_model: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

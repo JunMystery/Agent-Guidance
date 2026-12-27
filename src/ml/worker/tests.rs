@@ -197,3 +197,32 @@ fn test_worker_word_boundary_boost_and_raw_score_preserved() {
     assert!((rapid.1 - 0.8).abs() < 1e-5 && (rapid.2 - 0.8).abs() < 1e-5, "api must not match rapid");
     assert!((api.1 - 0.8).abs() < 1e-5 && api.2 > 1.0, "exact word api must boost over raw score");
 }
+
+#[test]
+fn test_worker_embed_and_rerank_validation() {
+    let empty_embed = handle_embed(EmbedRequest {
+        texts: Vec::new(),
+        prefix: None,
+    })
+    .unwrap();
+    assert!(empty_embed.embeddings.is_empty() && empty_embed.model_id.is_empty());
+
+    let over_embed = handle_embed(EmbedRequest {
+        texts: (0..257).map(|i| format!("t{i}")).collect(),
+        prefix: None,
+    });
+    assert!(over_embed.is_err());
+
+    let empty_rerank = handle_rerank(RerankRequest {
+        query: "find auth".to_string(),
+        candidates: Vec::new(),
+    })
+    .unwrap();
+    assert!(empty_rerank.scores.is_empty() && !empty_rerank.skipped);
+
+    let over_rerank = handle_rerank(RerankRequest {
+        query: "find auth".to_string(),
+        candidates: (0..257).map(|i| format!("c{i}")).collect(),
+    });
+    assert!(over_rerank.is_err());
+}

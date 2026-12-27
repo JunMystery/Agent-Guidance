@@ -7,6 +7,7 @@ pub mod gates;
 pub mod locks;
 pub mod permissions;
 pub mod persistence;
+pub mod sessions;
 
 pub use types::ServerState;
 

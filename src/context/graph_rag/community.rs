@@ -98,18 +98,27 @@ pub fn synthesize_community_summary(
 
     for entity in entities {
         file_set.insert(&entity.file_path);
-        let path_lower = entity.file_path.to_lowercase();
+        // Layer inference on normalized directory segments and extension-stripped stem tokens
+        // so extensions like `.html`, `.xml`, `.yml`, or `.toml` never trigger `"ml"`.
+        let norm_path = entity.file_path.replace('\\', "/").to_lowercase();
+        let mut parts: Vec<&str> = norm_path.split('/').filter(|s| !s.is_empty()).collect();
+        let mut tokens: Vec<&str> = Vec::new();
+        if let Some(filename) = parts.pop() {
+            let stem = filename.rsplit_once('.').map(|(s, _)| s).unwrap_or(filename);
+            tokens.extend(stem.split(['_', '-', '.']).filter(|s| !s.is_empty()));
+        }
+        tokens.extend(parts);
+        let has_any = |kws: &[&str]| tokens.iter().any(|t| kws.contains(t));
 
-        // Layer inference
-        if path_lower.contains("domain") || path_lower.contains("entities") {
+        if has_any(&["domain", "entities", "entity"]) {
             *layer_scores.entry("Domain").or_insert(0) += 2;
-        } else if path_lower.contains("usecase") || path_lower.contains("service") {
+        } else if has_any(&["usecase", "usecases", "service", "services"]) {
             *layer_scores.entry("Service/Usecase").or_insert(0) += 2;
-        } else if path_lower.contains("mcp") || path_lower.contains("router") || path_lower.contains("handler") {
+        } else if has_any(&["mcp", "router", "handler", "handlers", "controller", "controllers"]) {
             *layer_scores.entry("Presentation/Interface").or_insert(0) += 2;
-        } else if path_lower.contains("db") || path_lower.contains("storage") || path_lower.contains("infra") {
+        } else if has_any(&["db", "storage", "infra", "infrastructure", "repository", "repositories"]) {
             *layer_scores.entry("Infrastructure").or_insert(0) += 2;
-        } else if path_lower.contains("ml") || path_lower.contains("embedding") {
+        } else if has_any(&["ml", "embedding", "embeddings", "vector", "vectors", "reranker"]) {
             *layer_scores.entry("Machine Learning / Vector").or_insert(0) += 2;
         }
 
@@ -157,5 +166,42 @@ pub fn synthesize_community_summary(
         key_entities,
         export_interfaces,
         dependencies: deps_set.into_iter().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_entity(path: &str) -> GraphEntity {
+        GraphEntity {
+            id: path.to_string(),
+            name: "sym".to_string(),
+            kind: "function".to_string(),
+            file_path: path.to_string(),
+            start_line: 1,
+            end_line: 10,
+            signature: None,
+        }
+    }
+
+    #[test]
+    fn test_community_layer_ignores_markup_extensions_and_detects_ml_segments() {
+        for p in [
+            "templates/index.html",
+            "config/settings.xml",
+            ".github/workflows/ci.yml",
+            "Cargo.toml",
+        ] {
+            let e = mk_entity(p);
+            let s = synthesize_community_summary("test", CommunityLevel::FeatureModule, &[&e], &[]);
+            assert_ne!(
+                s.layer, "Machine Learning / Vector",
+                "extension falsely classified as ML for {p}"
+            );
+        }
+        let ml = mk_entity("src/ml/embeddings.rs");
+        let s_ml = synthesize_community_summary("ml", CommunityLevel::MacroSubsystem, &[&ml], &[]);
+        assert_eq!(s_ml.layer, "Machine Learning / Vector");
     }
 }

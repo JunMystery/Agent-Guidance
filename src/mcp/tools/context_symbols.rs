@@ -259,7 +259,7 @@ pub(crate) fn handle_references(
     let limit = arguments
         .get("limit")
         .and_then(|v| v.as_u64())
-        .unwrap_or(50)
+        .unwrap_or(20)
         .clamp(1, 200) as usize;
     let search_term = if query.is_empty() { rel_path } else { query };
     let prefer_exact_case =
@@ -296,6 +296,26 @@ pub(crate) fn handle_references(
     // Rank code files ahead of CSS/HTML/Markdown noise, then deterministic path + line order.
     candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
     let total_found = candidates.len();
+    let summary_line = if total_found > limit {
+        let mut file_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut dir_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for (_, fp, _, _) in &candidates {
+            *file_counts.entry(fp.clone()).or_insert(0) += 1;
+            let dir = fp.rsplit_once('/').map(|(d, _)| d).unwrap_or(".").to_string();
+            *dir_counts.entry(dir).or_insert(0) += 1;
+        }
+        let mut dirs: Vec<(String, usize)> = dir_counts.into_iter().collect();
+        dirs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let top: Vec<String> = dirs.into_iter().take(5).map(|(d, c)| format!("{} ({})", d, c)).collect();
+        format!(
+            "- **Summary**: {} matches across {} files — top dirs: {}\n",
+            total_found,
+            file_counts.len(),
+            top.join(", ")
+        )
+    } else {
+        String::new()
+    };
     let refs: Vec<String> = candidates.into_iter().take(limit).map(|(_, _, _, line)| line).collect();
     let case_note = if used_exact { ", exact-case" } else { "" };
     let header = if total_found > refs.len() {
@@ -311,8 +331,9 @@ pub(crate) fn handle_references(
     };
 
     let body = format!(
-        "{}\n- **Coverage**: `fts_scan` (SQLite FTS5 / bounded file scan with word-boundary matching; pass `line` with `relative_path` for LSP semantic references)\n\n{}",
+        "{}\n- **Coverage**: `fts_scan` (SQLite FTS5 / bounded file scan with word-boundary matching; pass `line` with `relative_path` for LSP semantic references)\n{}\n{}",
         header,
+        summary_line,
         if refs.is_empty() {
             "No references found.".to_string()
         } else {

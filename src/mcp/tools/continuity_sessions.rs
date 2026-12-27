@@ -119,6 +119,7 @@ pub(crate) fn apply_zero_trust_reset(state: &mut ServerState, reset_session_scop
     state.clear_failure_tracking();
     state.clear_fast_path();
     state.clear_deferred_authorized_paths();
+    state.delegated_from_parent = None;
     state.inspected_files.clear();
     state.pending_skill_proposals.clear();
     if reset_session_scope {

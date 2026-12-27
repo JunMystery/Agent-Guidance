@@ -232,18 +232,18 @@ mod tests {
         assert!(text.contains("[Rule:task_pipeline (Default Rule)]") && text.contains("User RULES take precedence") && text.contains("Initial output."));
 
         for (tool, raw, expected_substr) in [
-            ("project_context", "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.", "MCP-first"),
+            ("project_context", "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.", "Native-vs-MCP boundary"),
             ("project_context", "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.", "reusable"),
             ("project_context", "My custom project rule", "My custom project rule"),
             ("guidance", "Lookup architecture standards, official docs, isolate tests from live/prod data, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.", "add tests for new logic/bug fixes"),
             ("task_pipeline", "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.", "reusable assets"),
             ("select_skills", "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.", "Auto Skill Selection"),
-            ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.", "base classes"),
+            ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.", "Native-vs-MCP boundary"),
             ("workflow_gate", "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.", "REUSE_ABSTRACTION_REMINDER"),
             ("task_pipeline", "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, plan around reusable assets/components/functions over hardcoded code, and respect project-adaptive soft cohesion thresholds.", "Critically challenge"),
             ("task_pipeline", "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; trace related features & overlapping impacts; stay on every approved plan item until fully complete and verified (no premature stop). Plan around reusable assets/components/functions and project-adaptive cohesion.", "base classes"),
-            ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs before creating new code. Review cohesion, function complexity, and repo conventions rather than splitting blindly.", "overlapping side effects"),
-            ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs first. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.", "traits/protocols"),
+            ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs before creating new code. Review cohesion, function complexity, and repo conventions rather than splitting blindly.", "Native-vs-MCP boundary"),
+            ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs first. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.", "Native-vs-MCP boundary"),
             ("workflow_gate", "Batch-authorize file edits upfront. Prefer reusable UI components, design tokens/assets, parameterized functions, and data-driven configs/constants over hardcoded code across all GUIs and languages (reuse existing first; avoid premature over-abstraction). Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.", "PLAN_CRITIQUE_REQUIRED"),
             ("workflow_gate", "Include Critical Challenge/Trade-offs, Cross-Feature Impact, and `- [ ]` checklist sections in `implementation_plan.md` (enforced by `PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE`). Batch-authorize all affected files upfront (including dependents/co-change files); stay on every approved checklist item end-to-end and self-repair failing related files before reporting done (no premature stop). Prefer reusable components/tokens/parameterized functions over hardcoded code.", "REUSE_ABSTRACTION_REMINDER"),
             ("guidance", "Lookup architecture standards, official docs, isolate tests from live/prod data, add tests for new logic/bug fixes (skip docs/trivial/covered refactors), and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.", "self-repair"),
@@ -272,7 +272,7 @@ mod tests {
         let mut v4_default = ToolRuleItem::new_default(true, "Old v4 default text");
         v4_default.schema_version = Some(4);
         let upgraded_v4 = ToolRulesConfig::upgrade_legacy_rule("project_context", &v4_default);
-        assert!(upgraded_v4.rule.contains("MCP-first"));
+        assert!(upgraded_v4.rule.contains("Native-vs-MCP boundary"));
         assert_eq!(upgraded_v4.schema_version, Some(ToolRuleItem::CURRENT_SCHEMA_VERSION));
 
         let mut v5_default = ToolRuleItem::new_default(true, "Old v5 default text");
@@ -287,8 +287,20 @@ mod tests {
         );
         assert!(upgraded_v5_task.rule.contains("avoid over-engineering") && upgraded_v5_task.rule.contains("function edge cases"));
         assert_eq!(upgraded_v5_task.schema_version, Some(ToolRuleItem::CURRENT_SCHEMA_VERSION));
-        assert!(upgraded_v4.rule.contains("MCP-first"));
-        assert_eq!(upgraded_v4.schema_version, Some(ToolRuleItem::CURRENT_SCHEMA_VERSION));
+
+        let mut v6_default = ToolRuleItem::new_default(true, "Old v6 default text");
+        v6_default.schema_version = Some(6);
+        let upgraded_v6 = ToolRulesConfig::upgrade_legacy_rule("project_context", &v6_default);
+        assert_eq!(ToolRuleItem::CURRENT_SCHEMA_VERSION, 7);
+        assert!(upgraded_v6.rule.contains("Clear Native-vs-MCP boundary"));
+        assert_eq!(upgraded_v6.schema_version, Some(7));
+
+        let upgraded_v6_exact = ToolRulesConfig::upgrade_legacy_rule(
+            "project_context",
+            &ToolRuleItem::new(true, "MCP-first for discovery, impact/blast_radius, reuse audit (`operation=\"reusable\"`), skeletons, symbol slices, and pre-edit reads with `authorize=true` (default 400L whole-file / 800L symbol; native `rg`/`read_file` permitted for pure literal search and non-edit/non-reuse reads). Reuse existing base classes, interfaces, traits/protocols, shared helpers, and tokens without inventing speculative wrappers/abstractions for a single caller. Before editing, trace related features, callers/callees, boundary/error cases, and overlapping side effects."),
+        );
+        assert!(upgraded_v6_exact.rule.contains("Clear Native-vs-MCP boundary"));
+        assert_eq!(upgraded_v6_exact.schema_version, Some(7));
 
         let mut v2_custom = ToolRuleItem::new(true, "My preserved custom rule");
         v2_custom.source = Some("custom".to_string());

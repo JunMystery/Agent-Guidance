@@ -142,6 +142,16 @@ pub fn route_request(mut request: Request, state: &WorkerState, api_key: &str) {
                 Err(e) => send_error(request, 400, &e.to_string(), &cat_hash),
             }
         }
+        ("POST", "/api/rerank") => {
+            let body = match read_body(&mut request) {
+                Ok(b) => b,
+                Err((status, msg)) => return send_error(request, status, &msg, &cat_hash),
+            };
+            match serde_json::from_str(&body).map_err(anyhow::Error::from).and_then(handle_rerank) {
+                Ok(res) => send_json(request, 200, &serde_json::to_string(&res).unwrap_or_default(), &cat_hash),
+                Err(e) => send_error(request, 400, &e.to_string(), &cat_hash),
+            }
+        }
         _ => {
             send_error(request, 404, "Endpoint not found", &cat_hash);
         }

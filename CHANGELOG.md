@@ -2,6 +2,44 @@
 
 All notable changes to Agent Guidance Rust MCP Server will be documented in this file.
 
+## [2.2.1] - 2026-12-28
+
+### Multi-Agent Session Isolation & Plan Delegation (`src/mcp/state/sessions.rs`, `src/daemon/`, `src/mcp/tools/pipeline.rs`)
+- **In-Memory `SessionRegistry` (`sessions.rs`, `state/mod.rs`, `state/types.rs`, `state/gates.rs`, `continuity_sessions.rs`)**: Isolated live daemon session state by `(session_id, canonical_project_key)` (Windows case-insensitive folding, bounded at `MAX_LIVE_SESSIONS = 128` with LRU eviction of unlocked entries) so interleaved requests across parallel agents and projects never clobber `priority_gate_passed`, `plan_approved`, workflow stage, or file leases. Persists touched sessions and releases leases only when zero active connections remain on `finalize_connection`; cold disk loads retain Zero-Trust reset.
+- **Per-Session Daemon Dispatch (`daemon/handler.rs`, `daemon/handler_dispatch.rs`)**: Tracked per-connection `conn_id`, `default_session_id`, `workspace_roots`, `client_name`, and `touched_sessions`, resolving each request directly to its `(session_id, project_path)` slot (including routing explicit `session_continuity(operation="switch")` directly into the target slot so the previous session stays intact) and rejecting invalid `conversation_id` values with `-32602`.
+- **Parent Plan Delegation (`pipeline.rs`)**: Added optional `parent_conversation_id` allowing parallel edit subagents on the same canonical project to inherit `plan_approved` from a live approved non-fast-path parent (`delegated_from_parent`), while still enforcing child `authorize_edit`, `CONCURRENT_EDIT_CONFLICT` file leases, hub risk, snapshots, and `pass_verification`. Unapproved, fast-path, missing, or cross-project parents are blocked with `PARENT_PLAN_NOT_APPROVED`.
+
+### Compact `tools/list` Schema, Crisp Rule 2 Boundary & Micro-Rules v7 (`src/mcp/router/tools.rs`, `src/config/schema.rs`, `AGENTS.md`, `docs/`)
+- **Schema Compaction (`router/tools.rs`)**: Trimmed `tools/list` metadata from `~16,334` bytes to **`7,118` bytes (`~1,780` tokens)** while keeping runtime Rust handlers compatible and exposing `conversation_id` on all 6 tools, `parent_conversation_id` on `task_pipeline`, and `verification_command`, `expected_output_keyword`, and `auto_advance` on `workflow_gate`.
+- **Hybrid Native-vs-MCP Rule 2 & Micro-Rules v7 (`config/schema.rs`, `pipeline_fast_path.rs`, `AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, mirror rules & docs)**: Defined a clear boundary where Native `read_file`/`rg` handles known-path/line reads (including docs, configs, logs, and pre-edit reads) and exact literal search, while MCP `project_context` handles semantic discovery (`search`, `graph_rag`, `navigate`), impact/graph/reuse queries, and `symbols` outlines on large files (`> 400L`). Decoupled `authorize_edit` from MCP reads (keeping legacy read handlers intact), bumped `CURRENT_SCHEMA_VERSION` from `6` to `7` with automatic v6 -> v7 upgrades preserving `custom` rules, and synced `GEMINI.md`, `CLAUDE.md`, `.cursor/rules/agent-guidance.mdc`, `.github/copilot-instructions.md`, `.agents/skills/agent-guidance/SKILL.md`, `.claude/skills/agent-guidance/SKILL.md`, and reference docs.
+
+### Round-Trip Reductions (`src/mcp/tools/`)
+- **Inline Auto-Skill Loading (`pipeline.rs`)**: When Auto Skill Selection is ON, `task_pipeline` inline-loads up to 2 high-confidence or explicitly mentioned skills (`>= 0.75`) and always clears `pending_skill_proposals` even on `0` hits (no `SKILL_AUTO_SELECT:` follow-up round-trip required). Manual `SKILL_PROPOSAL` flow remains unchanged when toggled OFF.
+- **Inline Verification Contract & Safe Auto-Advance (`guidance_verify.rs`, `gate_verification.rs`, `gate_stage.rs`)**: Extracted shared `register_verification_contract` so `workflow_gate(action="pass_verification")` accepts optional `verification_command` + `expected_output_keyword` inline under the same `TEST_SAFETY_VIOLATION` guard. When `auto_advance` is true (default), `plan_approved=true`, all checklist + follow-up items are complete, and zero post-edit safety blockers remain, `pass_verification` auto-advances to `Proposal` and releases session leases; explicit `advance(target_stage="Proposal")` remains idempotent.
+
+### Output Spill Caps & Top-20 Fan-In Defaults (`src/mcp/tools/`)
+- **Tighter Byte Caps (`helpers.rs`, `context_graph.rs`)**: Lowered `MULTI_ITEM_MAX_BYTES` from `20 KB` to **`12 KB`** and `SINGLE_READ_MAX_BYTES` from `32 KB` to **`16 KB`**, applying the `12 KB` cap to `reusable` and `graph_rag` while preserving UTF-8 boundaries, closing open code fences, and keeping authorization footers intact.
+- **Default Top-20 Fan-In Summaries (`context_graph.rs`, `context_symbols.rs`)**: Lowered default `limit` on `callers`, `callees`, and `references` to `20` (clamped `1..=200`) and added a 1-line unique-file and top-5 directory overflow summary when results exceed `limit`.
+
+### Graph Accuracy Fixes (`src/context/`)
+- **Segment-Based Layer Inference (`graph_rag/community.rs`)**: Matched community layer keywords against normalized directory segments and extension-stripped filename stem tokens so `.html`, `.xml`, `.yml`, and `.toml` files no longer trigger false `Machine Learning / Vector` classifications.
+- **Direct Pass-Through Clone Exclusion (`graph_rag/reusability.rs`)**: Excluded same-name symbol pairs connected by a direct `calls` edge from semantic clone alerts.
+- **Go `>= 2`-Method Implicit Interface Inference (`indexer/cross_edges_dispatch.rs`)**: Added `infer_go_implicit_interfaces` (tagged `category = "inferred"`, `confidence = 0.85`) matching Go `>= 2`-method interfaces by method name and parameter arity (handling grouped parameters, brace-depth block scanning, normalized receiver parents, and `kind == "type"` interface signatures) while excluding single-method interfaces and ubiquitous pairs (`Open`/`Close`, `Read`/`Write`, `Get`/`Set`, `Start`/`Stop`).
+
+### Full Remote GPU ML Offload (`src/ml/worker/`, `src/client/`, `src/context/`, `src/mcp/`)
+- **Worker Endpoints (`worker/types.rs`, `worker/handlers.rs`, `worker/router.rs`)**: Added `model_id` on `EmbedResponse`, `embedding_model`/`reranker_model` on `HealthResponse`, and `POST /api/rerank` (`MAX_RERANK_CANDIDATES = 256`, skipping non-ASCII queries cleanly with `skipped: true` when `!ce.is_multilingual()`).
+- **Thin Client Offload (`client/types.rs`, `client/http.rs`, `embedder.rs`, `jit_sync.rs`, `helpers.rs`, `context_search.rs`, `search/mod.rs`, `learnings/`, `guidance_reindex.rs`)**: Added `embed_texts` (chunk size `64`, length/dim/finite float validation) and `rerank` (`<= 256`) with a `15s` outage cooldown (propagating `401`/`403` directly without cooldown). Remote mode never acquires local `ml_queue()`, skips local `[ml]` ONNX overrides in `resolve_lookup_version()`, and routes embedder, JIT sync, search, reranking, batched learnings dedup/matching, and reindex status through the remote worker.
+
+### Tests Added & Updated
+- `src/mcp/router_tests.rs` (`test_tools_list_schema_is_compact_and_exposes_v221_fields`), `src/mcp/state/sessions.rs` (`SessionRegistry` isolation/eviction/finalize, 5 parallel workers, cross-project `PARENT_PLAN_NOT_APPROVED`, `CONCURRENT_EDIT_CONFLICT`, `-32602` invalid ID).
+- `src/mcp/tools/micro_rules.rs` (v6 -> v7 upgrade + custom preservation), `src/mcp/tools/pipeline.rs` (auto-skill ON inline load, 0-hit proposal clear, OFF `SKILL_PROPOSAL`), `src/mcp/tools/gate_verification.rs` (`test_inline_verify_safety_block_and_safe_auto_advance`).
+- `src/mcp/tools/helpers.rs` (`12 KB` / `16 KB` constants), `src/mcp/tools_graph_tests.rs` (`test_callers_and_references_default_top_20_with_summary`), `src/context/graph_rag/community.rs`, `src/context/graph_rag/reusability.rs`, `src/context/indexer/cross_edges_dispatch.rs` (`test_go_implicit_interface_inference_arity_and_generic_filters`).
+- `src/ml/worker/tests.rs` (`test_worker_embed_and_rerank_validation`), `src/client/http.rs` (ephemeral `tiny_http` mock worker verifying `/api/embed` chunking & validation, `/api/rerank` Bearer auth & non-ASCII skip, `401` propagation without cooldown, and `500` outage cooldown).
+- Reconciled legacy cap/behavior assertions in `tools_context_cluster_tests.rs`, `tools_context_tests.rs`, `tools_gate_batch_tests.rs`, `tools_guidance_tests.rs`, and `tools_read_tests.rs`.
+
+### Notes
+- Benchmark report and charts remain the measured `v2.2.0` baseline (`docs/benchmarks-v2.2.0.md`); live `v2.2.1` multi-agent benchmarks will be collected after reloading the `v2.2.1` daemon.
+
 ## [2.2.0] - 2026-12-27
 
 ### Engineering Discipline Rules & `Edge Cases & Failure Modes` Plan Gate (`src/catalog/`, `src/config/`, `src/mcp/`, `AGENTS.md`)

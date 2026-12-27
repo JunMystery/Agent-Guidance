@@ -37,6 +37,7 @@ impl ServerState {
         self.clear_deferred_authorized_paths();
         self.clear_fast_path();
         self.clear_plan_tracking();
+        self.delegated_from_parent = None;
         self.pending_skill_proposals.clear();
         super::locks::release_session_leases(&self.session_id);
     }

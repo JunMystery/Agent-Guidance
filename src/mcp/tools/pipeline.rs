@@ -54,6 +54,65 @@ pub(crate) fn handle(
         || task_intent.mentioned_skills.iter().any(|s| s == "generative_ui")
         || crate::catalog::language_detector::contains_word(&norm_task, "generative_ui");
 
+    // Optional parent_conversation_id plan delegation for multi-agent edit subagents
+    let parent_conv_raw = arguments
+        .get("parent_conversation_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(parent_id) = parent_conv_raw {
+        if !ServerState::is_valid_session_id(parent_id) {
+            return Err((
+                -32602,
+                format!(
+                    "Invalid parent_conversation_id '{}': must contain only safe identifier characters.",
+                    parent_id
+                ),
+            ));
+        }
+        if !is_gen_ui_task && !is_minor_task(task, &arguments) {
+            match crate::mcp::state::sessions::SessionRegistry::global()
+                .find_live_parent(parent_id, &proj_path)
+            {
+                Some((true, false, parent_arch)) => {
+                    let _ = ensure_indexed(&proj_path);
+                    let arch = parent_arch.unwrap_or_else(|| detect_project_architecture(&proj_path));
+                    state.reset_for_new_task();
+                    state.priority_gate_pass();
+                    state.update_project_path(&proj_path);
+                    state.workflow_stage = "Build".to_string();
+                    state.plan_approved = true;
+                    state.is_fast_path = false;
+                    state.delegated_from_parent = Some(parent_id.to_string());
+                    state.active_architecture_pattern = Some(arch.clone());
+                    state.user_intent_summary = Some(task.to_string());
+                    state.active_task = Some(task.to_string());
+                    state.active_phase = Some("build".to_string());
+                    state.push_recent_task(task);
+                    let _ = state.save_to_dir(&proj_path);
+                    return Ok(format!(
+                        "# Task Pipeline Activated [Delegated From Parent `{}`]\n\n\
+                        Task: {} | Workspace: `{}` | Stage: `Build` (`plan_approved: true`, `Pattern: {}`)\n\
+                        Inherited parent plan approval. Authorize assigned files via `workflow_gate(action=\"authorize_edit\", relative_paths=[...])` and pass verification with `exit_code=0`.",
+                        parent_id,
+                        task,
+                        proj_path.display(),
+                        arch
+                    ));
+                }
+                _ => {
+                    return Ok(format!(
+                        "# Task Pipeline: BLOCKED (PARENT_PLAN_NOT_APPROVED)\n\n\
+                        Status: BLOCKED (PARENT_PLAN_NOT_APPROVED)\n\n\
+                        Parent session `{}` does not have an approved non-fast-path plan for `{}`. Ensure the parent runs `workflow_gate(action=\"approve_plan\", user_confirmed=true)` first.",
+                        parent_id,
+                        proj_path.display()
+                    ));
+                }
+            }
+        }
+    }
+
     // Fast-Path Exemption for Minor Tasks (typos, comments, docs, single-file patches)
     if !is_gen_ui_task && is_minor_task(task, &arguments) {
         let pending = state.pending_checklist_items();
@@ -247,15 +306,53 @@ pub(crate) fn handle(
         format!("\n{}", dynamic_blueprint.trim_end())
     };
 
+    let (auto_select_on, _) = super::micro_rules::resolve_auto_select_skills(proj_path.to_str());
     let should_bundle_skills = matches!(raw_phase, None | Some("plan"));
     let skip_readonly_skills =
         is_read_only_inspection_task(&effective_task) && task_intent.mentioned_skills.is_empty();
     let skills_section = if should_bundle_skills && !skip_readonly_skills {
         match super::guidance_search::handle_search(&arguments, &effective_task, state) {
-            Ok(out) => format!("\n\n{}", out),
+            Ok(out) => {
+                if auto_select_on && out.contains("SKILL_AUTO_SELECT:") {
+                    let chosen: Vec<String> = state
+                        .pending_skill_proposals
+                        .iter()
+                        .filter(|(name, _, score)| {
+                            *score >= 0.75 || task_intent.mentioned_skills.iter().any(|m| m == name)
+                        })
+                        .take(2)
+                        .map(|(name, _, _)| name.clone())
+                        .collect();
+                    let saved_proposals = std::mem::take(&mut state.pending_skill_proposals);
+                    if chosen.is_empty() {
+                        String::new()
+                    } else {
+                        state.pending_skill_proposals = saved_proposals;
+                        let sel_args = serde_json::json!({
+                            "skills": chosen,
+                            "task": effective_task,
+                            "project_path": proj_path.to_str().unwrap_or("."),
+                            "autonomous": true
+                        });
+                        match super::skills::handle(sel_args, state) {
+                            Ok(loaded) => {
+                                state.pending_skill_proposals.clear();
+                                format!("\n\n### Auto-Loaded Skills ({})\n{}", chosen.join(", "), loaded)
+                            }
+                            Err(_) => {
+                                state.pending_skill_proposals.clear();
+                                String::new()
+                            }
+                        }
+                    }
+                } else {
+                    format!("\n\n{}", out)
+                }
+            }
             Err(_) => String::new(),
         }
     } else if should_bundle_skills && skip_readonly_skills {
+        state.pending_skill_proposals.clear();
         "\n\n> Read-only inspection detected; skipped skill proposal (call `guidance(operation=\"search\")` explicitly if domain guidance is needed).".to_string()
     } else {
         String::new()
@@ -264,6 +361,7 @@ pub(crate) fn handle(
     let next_step_prompt = if !skills_section.is_empty() {
         if skills_section.contains("SKILL_AUTO_SELECT:")
             || skills_section.contains("SKILL_PROPOSAL: MANDATORY USER INTERACTION REQUIRED")
+            || skills_section.contains("-> NEXT STEP:")
         {
             ""
         } else {
@@ -348,23 +446,56 @@ mod tests {
         let _ = std::fs::create_dir_all(&skill_dir);
         std::fs::write(
             skill_dir.join("SKILL.md"),
-            "---\nname: sql-safety\ndescription: SQL safety rules.\n---\n# SQL Safety\n",
+            "---\nname: sql-safety\ndescription: SQL safety rules.\n---\n# SQL Safety\nUse parameterized queries.\n",
         ).unwrap();
 
+        // Auto Skill Selection ON (default): exact mention inline-loads skill and clears pending proposals.
         let mut state = ServerState::new();
-        let res = handle(
+        let out = handle(
             serde_json::json!({
                 "task": "Use sql-safety to fix SQL queries",
                 "project_path": temp_dir.to_str().unwrap(),
                 "phase": "plan"
             }),
             &mut state,
+        ).unwrap();
+        assert!(
+            out.contains("Auto-Loaded Skills (") || out.contains("Skill Search Results"),
+            "got: {out}"
         );
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let out = res.unwrap();
-        assert!(out.contains("Skill Search Results"));
         assert!(out.contains("sql-safety"));
+        assert!(!out.contains("SKILL_AUTO_SELECT:"));
+        assert!(state.pending_skill_proposals.is_empty());
         assert!(!out.contains("Call `guidance(operation=\"search\""));
+
+        // Auto Skill Selection ON with 0 high-confidence/mentioned hits clears pending proposals without SKILL_AUTO_SELECT.
+        let mut state_no_hit = ServerState::new();
+        let out_no_hit = handle(
+            serde_json::json!({
+                "task": "Adjust spacing constants in table header layout",
+                "project_path": temp_dir.to_str().unwrap(),
+                "phase": "plan"
+            }),
+            &mut state_no_hit,
+        ).unwrap();
+        assert!(!out_no_hit.contains("SKILL_AUTO_SELECT:"), "must not emit SKILL_AUTO_SELECT: {out_no_hit}");
+        assert!(state_no_hit.pending_skill_proposals.is_empty(), "must clear pending proposals on 0 hits");
+
+        // Auto Skill Selection OFF: keeps SKILL_PROPOSAL interactive flow.
+        let ctx_dir = temp_dir.join(".agent-context");
+        std::fs::create_dir_all(&ctx_dir).unwrap();
+        std::fs::write(ctx_dir.join("tool_rules.toml"), "auto_select_skills = false\n").unwrap();
+        let mut state_off = ServerState::new();
+        let out_off = handle(
+            serde_json::json!({
+                "task": "Use sql-safety to fix SQL queries",
+                "project_path": temp_dir.to_str().unwrap(),
+                "phase": "plan"
+            }),
+            &mut state_off,
+        ).unwrap();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert!(out_off.contains("SKILL_PROPOSAL"), "expected SKILL_PROPOSAL when auto-select OFF, got: {out_off}");
 
         let ro_dir = std::env::temp_dir().join(format!("pipeline_ro_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&ro_dir);
