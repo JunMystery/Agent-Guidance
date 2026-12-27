@@ -16,6 +16,36 @@ pub struct AppConfig {
     pub dashboard: DashboardConfig,
     #[serde(default)]
     pub tool_rules: ToolRulesConfig,
+    #[serde(default)]
+    pub ml: GlobalMlConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct GlobalMlConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_onnx_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_local_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_pooling: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_prompt_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_max_length: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reranker_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reranker_repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reranker_onnx_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reranker_local_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reranker_max_length: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -157,7 +187,7 @@ pub struct ToolRuleItem {
 }
 
 impl ToolRuleItem {
-    pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+    pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
     pub fn new(enabled: bool, rule: impl Into<String>) -> Self {
         Self {
@@ -195,7 +225,7 @@ impl ToolRulesConfig {
             "task_pipeline".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; trace related features & overlapping impacts; stay on every approved plan item until fully complete and verified (no premature stop). Check existing base classes, abstract classes, interfaces, traits/protocols, shared modules, and reusable assets before proposing new files/classes.",
+                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; avoid over-engineering (smallest complete change, no speculative wrappers/traits/knobs for 1 caller); trace related features, overlapping impacts & function edge cases; stay on every approved plan item until fully complete and verified (no premature stop). Check existing base classes, abstract classes, interfaces, traits/protocols, shared modules, and reusable assets before proposing new files/classes.",
             ),
         );
         m.insert(
@@ -209,21 +239,21 @@ impl ToolRulesConfig {
             "guidance".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "Lookup architecture standards, official docs, isolate tests from live/prod data, and add tests for new logic/bug fixes (skip docs/trivial/covered refactors). Verify EVERY user requirement and cross-feature regression empirically + run static linters (clippy/eslint/ruff/golangci-lint)—self-repair failing related files and never report completion early while any requirement or overlapping impact remains unverified.",
+                "Lookup architecture standards, official docs, isolate tests from live/prod data, and add tests for new logic/bug fixes (skip docs/trivial/covered refactors). Verify EVERY user requirement and cross-feature regression empirically (always pass explicit `exit_code` to `pass_verification` when a `verification_command` is registered) + run static linters (clippy/eslint/ruff/golangci-lint)—self-repair failing related files and never report completion early while any requirement or overlapping impact remains unverified.",
             ),
         );
         m.insert(
             "project_context".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search and inspect existing base classes, abstract classes, interfaces, traits/protocols, shared helpers, UI components, design tokens/assets, and configs (`operation=\"reusable\"`) before creating new code. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.",
+                "MCP-first for discovery, impact/blast_radius, reuse audit (`operation=\"reusable\"`), skeletons, symbol slices, and pre-edit reads with `authorize=true` (default 400L whole-file / 800L symbol; native `rg`/`read_file` permitted for pure literal search and non-edit/non-reuse reads). Reuse existing base classes, interfaces, traits/protocols, shared helpers, and tokens without inventing speculative wrappers/abstractions for a single caller. Before editing, trace related features, callers/callees, boundary/error cases, and overlapping side effects.",
             ),
         );
         m.insert(
             "workflow_gate".to_string(),
             ToolRuleItem::new_default(
                 true,
-                "Include Critical Challenge/Trade-offs, Cross-Feature Impact, and `- [ ]` checklist sections in `implementation_plan.md` (enforced by `PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE`). Batch-authorize all affected files upfront (including dependents/co-change files); stay on every approved checklist item end-to-end and self-repair failing related files before reporting done (no premature stop). `REUSE_ABSTRACTION_REMINDER` flags matching base classes, interfaces, traits/protocols, or shared modules before creating new standalone code (opt-in read check via `[workflow] require_reuse_justification = true`).",
+                "Include Critical Challenge/Trade-offs, Cross-Feature Impact, Edge Cases & Failure Modes (when touching source code), and `- [ ]` checklist sections in `implementation_plan.md` (enforced by `PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE`). Favor the smallest complete change over speculative abstractions. Batch-authorize all affected files upfront (including dependents/co-change files); stay on every approved checklist item end-to-end and self-repair failing related files before reporting done (no premature stop). `REUSE_ABSTRACTION_REMINDER` flags matching base classes, interfaces, traits/protocols, or shared modules before creating new standalone code (opt-in read check via `[workflow] require_reuse_justification = true`).",
             ),
         );
         m.insert(
@@ -259,6 +289,7 @@ impl ToolRulesConfig {
                 "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.",
                 "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, plan around reusable assets/components/functions over hardcoded code, and respect project-adaptive soft cohesion thresholds.",
                 "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; trace related features & overlapping impacts; stay on every approved plan item until fully complete and verified (no premature stop). Plan around reusable assets/components/functions and project-adaptive cohesion.",
+                "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; trace related features & overlapping impacts; stay on every approved plan item until fully complete and verified (no premature stop). Check existing base classes, abstract classes, interfaces, traits/protocols, shared modules, and reusable assets before proposing new files/classes.",
             ],
             "select_skills" => &[
                 "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.",
@@ -268,6 +299,7 @@ impl ToolRulesConfig {
                 "Lookup architecture standards, official docs, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
                 "Lookup architecture standards, official docs, isolate tests from live/prod data, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
                 "Lookup architecture standards, official docs, isolate tests from live/prod data, add tests for new logic/bug fixes (skip docs/trivial/covered refactors), and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.",
+                "Lookup architecture standards, official docs, isolate tests from live/prod data, and add tests for new logic/bug fixes (skip docs/trivial/covered refactors). Verify EVERY user requirement and cross-feature regression empirically + run static linters (clippy/eslint/ruff/golangci-lint)—self-repair failing related files and never report completion early while any requirement or overlapping impact remains unverified.",
             ],
             "project_context" => &[
                 "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.",
@@ -275,6 +307,8 @@ impl ToolRulesConfig {
                 "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
                 "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs before creating new code. Review cohesion, function complexity, and repo conventions rather than splitting blindly.",
                 "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search existing shared helpers, UI components, design tokens/assets, and configs first. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.",
+                "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Search and inspect existing base classes, abstract classes, interfaces, traits/protocols, shared helpers, UI components, design tokens/assets, and configs (`operation=\"reusable\"`) before creating new code. Before editing any feature/logic, reason through related features, shared state/configs, callers/callees, and overlapping side effects (use references/blast_radius). Review cohesion and repo conventions rather than splitting blindly.",
+                "MCP-first for discovery, impact/blast_radius, reuse audit (`operation=\"reusable\"`), skeletons, symbol slices, and pre-edit reads with `authorize=true` (default 400L whole-file / 800L symbol; native `rg`/`read_file` permitted for pure literal search and non-edit/non-reuse reads). Search and inspect existing base classes, interfaces, traits/protocols, shared helpers, and tokens before creating new code. Before editing, trace related features, callers/callees, and overlapping side effects.",
             ],
             "workflow_gate" => &[
                 "Always authorize file edits (prefer batch). Files >= 300 LOC require paired batch auth with new sub-module file(s) (< 150 LOC).",
@@ -282,6 +316,7 @@ impl ToolRulesConfig {
                 "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
                 "Batch-authorize file edits upfront. Prefer reusable UI components, design tokens/assets, parameterized functions, and data-driven configs/constants over hardcoded code across all GUIs and languages (reuse existing first; avoid premature over-abstraction). Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.",
                 "Include Critical Challenge/Trade-offs, Cross-Feature Impact, and `- [ ]` checklist sections in `implementation_plan.md` (enforced by `PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE`). Batch-authorize all affected files upfront (including dependents/co-change files); stay on every approved checklist item end-to-end and self-repair failing related files before reporting done (no premature stop). Prefer reusable components/tokens/parameterized functions over hardcoded code.",
+                "Include Critical Challenge/Trade-offs, Cross-Feature Impact, and `- [ ]` checklist sections in `implementation_plan.md` (enforced by `PLAN_CRITIQUE_REQUIRED` & `PLAN_INCOMPLETE`). Batch-authorize all affected files upfront (including dependents/co-change files); stay on every approved checklist item end-to-end and self-repair failing related files before reporting done (no premature stop). `REUSE_ABSTRACTION_REMINDER` flags matching base classes, interfaces, traits/protocols, or shared modules before creating new standalone code (opt-in read check via `[workflow] require_reuse_justification = true`).",
             ],
             "session_continuity" => &[
                 "Save milestones, record high-signal learnings, and summarize state across agent handoffs.",

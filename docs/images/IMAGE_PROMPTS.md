@@ -10,17 +10,18 @@ All diagrams in the repository README and core documentation use a unified, ligh
 
 | File | Used In | Role | Aspect Ratio |
 | :--- | :--- | :--- | :--- |
-| `docs/images/hero-sketch.png` | `README.md` | Hero banner highlighting the 4 core pillars around the Rust MCP conductor | `16:9` |
-| `docs/images/anti-hallucination-lifecycle.png` | `README.md` | Drift & endless fix loops vs. Agent Guidance guardrail lifecycle + memory foundation | `16:9` |
-| `docs/images/ml-graphrag-read-shield.png` | `README.md` | Per-project Vector DB + ML discovery feeding AST sliced reads (`57.7% - 85.9%` smaller read payloads) | `16:9` |
-| `docs/images/html-dashboard-3-graphs.png` | `README.md`, `docs/dashboard.md` | Hand-drawn wireframe schematic of the embedded HTML Command Deck (`:11997`) and its 3 interactive code graphs | `16:9` |
-| `docs/images/dual-role-ml-topology.png` | `README.md` | Thin local Rust MCP daemon (`~15 MB`) and optional shared LAN ML worker (`:11998`) with SQLite FTS5 offline fallback | `16:9` |
-| `docs/images/bench-read-comparison.png` | `README.md`, `docs/case-studies.md` | Code-rendered 2x PNG chart: `T1`-`T6` read-only benchmark (`Native` vs `v2.1.4`) | `16:10` |
-| `docs/images/bench-edit-comparison.png` | `README.md`, `docs/case-studies.md` | Code-rendered 2x PNG chart: `E1`-`E3` real JS code-edit benchmark (`Native` vs `v2.1.4`, `92/92` tests) | `16:9` |
-| `docs/images/bench-safety-gates.png` | `README.md`, `docs/case-studies.md` | Code-rendered 2x PNG scorecard: `9/9` adversarial safety gates enforced live (`Native` vs `v2.1.4`) | `16:10` |
-| `docs/images/logo.png`, `docs/images/logo.ico` | `README.md`, binary / tray / favicon | Matching doodle-sketch compass & code-graph emblem (`16`/`32`/`48`/`64`/`256` PNG-in-ICO) | Square |
+| `docs/images/hero-sketch.png` | `README.md` | Hero banner highlighting the 4 `v2.2.0` pillars around the Rust MCP Conductor | `16:9` |
+| `docs/images/anti-hallucination-lifecycle.png` | `README.md` | Drift & blind retry loops vs. `v2.2.0` enforced 5-step pipeline, SHA-256 lock & follow-ups | `16:9` |
+| `docs/images/ml-graphrag-read-shield.png` | `README.md` | 2-Model Int8 ONNX (`jina-code 768d` + `bge-reranker-base`) + `doc_comment` FTS5 + bounded reads | `16:9` |
+| `docs/images/html-dashboard-3-graphs.png` | `README.md`, `docs/dashboard.md` | Embedded `:11997` Command Deck wireframe (3 graphs, 4-bucket telemetry, ML Selector, Quick Test, `623` skills) | `16:9` |
+| `docs/images/dual-role-ml-topology.png` | `README.md` | Singleton local Rust MCP daemon (`~15 MB`), optional LAN ML worker (`:11998`), and FTS5 fallback | `16:9` |
+| `docs/images/bench-v220-small-vs-large.png` | `docs/benchmarks-v2.2.0.md` | Code-rendered 2x PNG crossover chart: Small (`S1`-`S2`) vs. Large (`T1`-`T6`) vs. Edits/Goal (`E1`-`E3`, `L1`) | `16:9` |
+| `docs/images/bench-v220-read-discovery.png` | `docs/benchmarks-v2.2.0.md` | Code-rendered 2x PNG bar chart: `T1`-`T6` prompt tokens (`Native` vs. `v2.2.0`) | `16:9` |
+| `docs/images/bench-v220-edits-and-goal.png` | `docs/benchmarks-v2.2.0.md` | Code-rendered 2x PNG chart: `E1`-`E3` + `L1` Native vs. Sequential vs. Concurrent contention | `16:9` |
+| `docs/images/bench-v220-safety-gates.png` | `docs/benchmarks-v2.2.0.md` | Code-rendered 2x PNG scorecard: `12/12` adversarial safety gates enforced live vs. `0/12` Native | `16:9` |
+| `docs/images/logo.png`, `docs/images/logo.ico` | `README.md`, binary / tray / favicon | Matching doodle-sketch compass & code-graph emblem (preserved across releases) | Square |
 
-*Note: All three `bench-*.png` charts are rendered deterministically via code (SVG + headless Chromium at 2x DPR from anonymized `transcript.jsonl` telemetry), NOT AI image generation, to guarantee exact numbers and zero hallucinated text.*
+*Note: All four `bench-v220-*.png` charts are rendered deterministically via code (SVG + headless Edge/Chromium at 2x DPR from anonymized `transcript.jsonl` telemetry), NOT AI image generation, to guarantee exact numbers and zero hallucinated text.*
 
 ---
 
@@ -116,7 +117,7 @@ Composition:
   - "Read Telemetry" (tiny bar chart doodle)
   - "Actions Log" (tiny list doodle)
   - "Micro-Rules" (tiny sliders/toggle doodle)
-  - "629 Skills" (tiny cards stack doodle)
+  - "623 Skills" (tiny cards stack doodle)
 
 Ensure every single word is spelled accurately and sharply legible.
 ```
@@ -134,7 +135,7 @@ Composition:
   - Arrow from Center to Right: dashed curved line labeled "Optional HTTPS + Bearer"
   - Right side (dashed border indicating optional, soft amber/slate wash): clean server box labeled "Shared LAN ML Worker (:11998)" containing 2 neat inner cards:
     - "Int8 ONNX Embeddings" (tag "34 MB")
-    - "MiniLM Reranker + 629 Skills" (tag "23 MB")
+    - "MiniLM Reranker + 623 Skills" (tag "23 MB")
   - Underneath the dashed arrow, a small calm notebook fallback callout with a return arrow to SQLite: "Offline? Auto SQLite FTS5"
 
 Ensure every single word is spelled accurately and sharply legible.

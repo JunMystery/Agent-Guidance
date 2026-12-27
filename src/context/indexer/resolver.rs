@@ -46,6 +46,7 @@ mod tests {
                 namespace: None,
                 receiver: None,
                 is_abstract: false,
+                doc_comment: None,
             },
             ExtractedSymbol {
                 id: "file.rs::struct::Foo::L10".into(),
@@ -59,6 +60,7 @@ mod tests {
                 namespace: None,
                 receiver: None,
                 is_abstract: false,
+                doc_comment: None,
             },
             ExtractedSymbol {
                 id: "file.rs::function::bar::L20".into(),
@@ -72,6 +74,7 @@ mod tests {
                 namespace: None,
                 receiver: None,
                 is_abstract: false,
+                doc_comment: None,
             },
         ];
 

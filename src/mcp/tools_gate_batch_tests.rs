@@ -119,6 +119,7 @@ fn test_pass_verification_requires_output_and_authorize_edit_resets_flag() {
         "workflow_gate",
         json!({
             "action": "pass_verification",
+            "exit_code": 0,
             "project_path": temp.to_str().unwrap()
         }),
         &mut state,
@@ -131,6 +132,7 @@ fn test_pass_verification_requires_output_and_authorize_edit_resets_flag() {
         "workflow_gate",
         json!({
             "action": "pass_verification",
+            "exit_code": 0,
             "project_path": temp.to_str().unwrap(),
             "verification_output": "done\nVERIFY_OK"
         }),

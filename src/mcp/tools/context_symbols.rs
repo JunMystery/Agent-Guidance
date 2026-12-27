@@ -310,14 +310,20 @@ pub(crate) fn handle_references(
         )
     };
 
-    format!(
-        "{}\n\n{}",
+    let body = format!(
+        "{}\n- **Coverage**: `fts_scan` (SQLite FTS5 / bounded file scan with word-boundary matching; pass `line` with `relative_path` for LSP semantic references)\n\n{}",
         header,
         if refs.is_empty() {
             "No references found.".to_string()
         } else {
             refs.join("\n")
         }
+    );
+    super::helpers::cap_output_bytes_preserving_footer(
+        &body,
+        "",
+        super::helpers::MULTI_ITEM_MAX_BYTES,
+        "narrow query, pass relative_path, or lower limit",
     )
 }
 

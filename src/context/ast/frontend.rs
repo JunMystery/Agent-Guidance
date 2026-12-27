@@ -155,6 +155,7 @@ fn build_sym(name: &str, kind: &str, line: usize, lines: &[&str], lang: AstLangu
         parent_symbol: None,
         package: None,
         language: lang.as_str().to_string(),
+        doc_comment: None,
     }
 }
 

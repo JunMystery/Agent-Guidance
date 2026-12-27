@@ -84,7 +84,7 @@ def main():
         f'$version = "{v_version}"'
     )
 
-    # 2. scripts/install.sh
+    # 2. scripts/install.sh & scripts/install.ps1 pinned git clone branch
     replace_in_file(
         root / "scripts" / "install.sh",
         r'version="\$\{version:-v[^"]+\}"',
@@ -95,6 +95,50 @@ def main():
         r'VERSION="v[^"]+"',
         f'VERSION="{v_version}"'
     )
+    replace_in_file(
+        root / "scripts" / "install.sh",
+        r'--branch\s+v[0-9A-Za-z.\-]+',
+        f'--branch {v_version}'
+    )
+    replace_in_file(
+        root / "scripts" / "install.ps1",
+        r'--branch\s+v[0-9A-Za-z.\-]+',
+        f'--branch {v_version}'
+    )
+    replace_in_file(
+        root / "scripts" / "install.sh",
+        r'origin tag v[0-9A-Za-z.\-]+',
+        f'origin tag {v_version}'
+    )
+    replace_in_file(
+        root / "scripts" / "install.ps1",
+        r'origin tag v[0-9A-Za-z.\-]+',
+        f'origin tag {v_version}'
+    )
+
+    # 2b. Pinned Quick Start URLs/tags in README.md and docs/installation.md
+    for doc_rel in ("README.md", "docs/installation.md"):
+        doc_path = root / doc_rel
+        replace_in_file(
+            doc_path,
+            r'github:JunMystery/Agent-Guidance(?:#v[0-9A-Za-z.\-]+)?',
+            f'github:JunMystery/Agent-Guidance#{v_version}'
+        )
+        replace_in_file(
+            doc_path,
+            r'raw\.githubusercontent\.com/JunMystery/Agent-Guidance/(?:main|v[0-9A-Za-z.\-]+)/scripts/',
+            f'raw.githubusercontent.com/JunMystery/Agent-Guidance/{v_version}/scripts/'
+        )
+        replace_in_file(
+            doc_path,
+            r'git clone --branch v[0-9A-Za-z.\-]+',
+            f'git clone --branch {v_version}'
+        )
+        replace_in_file(
+            doc_path,
+            r'\(pinned to `v[0-9A-Za-z.\-]+`\)',
+            f'(pinned to `{v_version}`)'
+        )
 
     # 3. src/dashboard_src/package.json
     replace_in_file(
@@ -150,6 +194,11 @@ def main():
         root / "README.md",
         r'badge/Version-v[0-9A-Za-z.\-]+-blue\.svg',
         f'badge/Version-{v_version}-blue.svg'
+    )
+    replace_in_file(
+        root / "README.md",
+        r'alt="Version v[0-9A-Za-z.\-]+"',
+        f'alt="Version {v_version}"'
     )
     replace_in_file(
         root / "README.md",

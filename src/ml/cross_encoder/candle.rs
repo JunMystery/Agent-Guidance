@@ -6,7 +6,7 @@ use candle_nn::VarBuilder;
 use candle_transformers::models::bert::{BertModel, Config};
 use tokenizers::Tokenizer;
 
-use super::onnx::DEFAULT_RERANKER_HF_REPO;
+use super::onnx::LEGACY_RERANKER_HF_REPO;
 use crate::ml::embeddings::device::resolve_optimal_device;
 use crate::ml::embeddings::model::resolve_repo_paths;
 
@@ -98,8 +98,9 @@ impl CandleCrossEncoder {
     pub(crate) fn load() -> Result<Self> {
         let (mut device, mut device_label) = resolve_optimal_device();
         tracing::info!("CandleCrossEncoder initializing on {}", device_label);
+        // Candle BERT only supports legacy MiniLM BERT safetensors, never XLM-RoBERTa bge-reranker.
         let paths = resolve_repo_paths(
-            DEFAULT_RERANKER_HF_REPO,
+            LEGACY_RERANKER_HF_REPO,
             &["config.json", "tokenizer.json", "model.safetensors"],
         )?;
         let config_str = std::fs::read_to_string(&paths[0])?;

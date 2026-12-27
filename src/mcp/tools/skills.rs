@@ -91,7 +91,10 @@ pub(crate) fn handle(
         )
     } else {
         let all_skills = load_all_skills(&proj_path);
+        const SELECT_SKILLS_TOTAL_TOKEN_BUDGET: usize = 2400;
         let mut loaded_sections = Vec::new();
+        let mut budget_skipped = Vec::new();
+        let mut loaded_tokens: usize = 0;
         let mut not_found = Vec::new();
         let mut raw_token_acc: usize = 0;
 
@@ -111,9 +114,13 @@ pub(crate) fn handle(
                 match c.slice_skill(&clean_name, task_to_use) {
                     Ok(slice_res) if !slice_res.content.trim().is_empty() => {
                         let raw_tokens = estimate_tokens(&slice_res.content, false);
+                        let capped = crate::catalog::slicing::truncate_markdown_to_token_budget(
+                            &slice_res.content,
+                            crate::catalog::slicing::SLICE_TOKEN_BUDGET,
+                        );
                         resolved_content = Some((
                             clean_name.clone(),
-                            slice_res.content,
+                            capped,
                             " [Remote ML Worker]".to_string(),
                             raw_tokens,
                         ));
@@ -133,7 +140,12 @@ pub(crate) fn handle(
                     let processed = if !task_to_use.is_empty() && !content.is_empty() {
                         crate::catalog::slicing::slice_skill_markdown(&content, task_to_use, 5)
                     } else if !content.is_empty() {
-                        compress_markdown(&content)
+                        let clean = crate::catalog::slicing::strip_yaml_frontmatter(&content);
+                        let comp = compress_markdown(clean);
+                        crate::catalog::slicing::truncate_markdown_to_token_budget(
+                            &comp,
+                            crate::catalog::slicing::SLICE_TOKEN_BUDGET,
+                        )
                     } else {
                         "*Content empty or unavailable*".to_string()
                     };
@@ -141,8 +153,16 @@ pub(crate) fn handle(
                 }
 
             if let Some((canonical_name, processed, tag_str, raw_tokens)) = resolved_content {
+                let skill_tokens = estimate_tokens(&processed, false);
+                if !loaded_sections.is_empty()
+                    && loaded_tokens + skill_tokens > SELECT_SKILLS_TOTAL_TOKEN_BUDGET
+                {
+                    budget_skipped.push(canonical_name);
+                    continue;
+                }
                 crate::mcp::db::log_skill_load(&canonical_name);
                 crate::ml::skill_analytics::record_skill_usage(&proj_path, &canonical_name);
+                loaded_tokens += skill_tokens;
                 raw_token_acc += raw_tokens;
                 loaded_sections.push(format!("### Skill: {}{}\n{}", canonical_name, tag_str, processed));
             } else {
@@ -166,6 +186,14 @@ pub(crate) fn handle(
                 safety_rules
             )
         };
+
+        if !budget_skipped.is_empty() {
+            resp.push_str(&format!(
+                "\n\nSkills skipped (exceeded {} total token budget per call; call `guidance(operation=\"get\", identifier=\"<skill>\")` without `task` for full content):\n{}",
+                SELECT_SKILLS_TOTAL_TOKEN_BUDGET,
+                budget_skipped.iter().map(|n| format!("- {}", n)).collect::<Vec<_>>().join("\n")
+            ));
+        }
 
         if !not_found.is_empty() {
             resp.push_str(&format!(

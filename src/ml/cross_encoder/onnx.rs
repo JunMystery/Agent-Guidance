@@ -12,15 +12,77 @@ use tracing::info;
 
 use crate::ml::embeddings::providers::load_onnx_session_with_fallback;
 
-pub(crate) const DEFAULT_RERANKER_HF_REPO: &str = "cross-encoder/ms-marco-MiniLM-L-6-v2";
-pub(crate) const DEFAULT_RERANKER_MODEL_ID: &str = "ms-marco-MiniLM-L-6-v2";
+pub(crate) const DEFAULT_RERANKER_HF_REPO: &str = "Xenova/bge-reranker-base";
+pub(crate) const DEFAULT_RERANKER_MODEL_ID: &str = "bge-reranker-base";
+pub(crate) const DEFAULT_RERANKER_ONNX_FILE: &str = "onnx/model_int8.onnx";
+pub(crate) const OFFICIAL_RERANKER_HF_REPO: &str = "BAAI/bge-reranker-base";
+pub(crate) const LEGACY_RERANKER_HF_REPO: &str = "cross-encoder/ms-marco-MiniLM-L-6-v2";
+pub(crate) const LEGACY_RERANKER_MODEL_ID: &str = "ms-marco-MiniLM-L-6-v2";
+
+pub(crate) fn resolved_reranker_hf_repo() -> String {
+    resolved_reranker_hf_repo_from(&crate::config::current_config().ml)
+}
+
+pub(crate) fn resolved_reranker_hf_repo_from(ml: &crate::config::GlobalMlConfig) -> String {
+    if let Ok(env_repo) = std::env::var("AGENT_GUIDANCE_RERANKER_HF_REPO") {
+        let trimmed = env_repo.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Some(repo) = ml.reranker_repo.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return repo.to_string();
+    }
+    if let Some(preset_id) = ml.reranker_preset.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        && let Some(preset) = crate::ml::presets::find_reranker_preset(preset_id)
+    {
+        return preset.hf_repo.to_string();
+    }
+    DEFAULT_RERANKER_HF_REPO.to_string()
+}
+
+pub(crate) fn config_reranker_onnx_file_opt(
+    ml: &crate::config::GlobalMlConfig,
+    repo: &str,
+) -> Option<String> {
+    if let Some(file) = ml
+        .reranker_onnx_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(file.to_string());
+    }
+    if let Some(preset_id) = ml.reranker_preset.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        && let Some(preset) = crate::ml::presets::find_reranker_preset(preset_id)
+        && preset.hf_repo.eq_ignore_ascii_case(repo)
+    {
+        return Some(preset.onnx_file.to_string());
+    }
+    crate::ml::presets::default_onnx_file_for_repo(repo, true).map(str::to_string)
+}
+
+pub(crate) fn resolved_reranker_onnx_file_opt_from(
+    ml: &crate::config::GlobalMlConfig,
+    repo: &str,
+) -> Option<String> {
+    if let Ok(env_file) = std::env::var("AGENT_GUIDANCE_RERANKER_ONNX_FILE") {
+        let trimmed = env_file.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    config_reranker_onnx_file_opt(ml, repo)
+}
+
+pub(crate) fn resolved_reranker_onnx_file() -> Option<String> {
+    let ml = &crate::config::current_config().ml;
+    let repo = resolved_reranker_hf_repo_from(ml);
+    resolved_reranker_onnx_file_opt_from(ml, &repo)
+}
 
 pub(crate) fn default_reranker_onnx_file() -> &'static str {
-    if cfg!(target_arch = "aarch64") {
-        "onnx/model_qint8_arm64.onnx"
-    } else {
-        "onnx/model_quint8_avx2.onnx"
-    }
+    DEFAULT_RERANKER_ONNX_FILE
 }
 
 pub(crate) fn infer_is_multilingual(name: &str) -> bool {
@@ -33,6 +95,9 @@ pub(crate) fn infer_is_multilingual(name: &str) -> bool {
 pub(crate) struct OnnxCrossEncoder {
     session: Mutex<ort::session::Session>,
     tokenizer: Tokenizer,
+    model_id: String,
+    precision: String,
+    device_name: &'static str,
     has_token_type_ids: bool,
     pad_token_id: i64,
     output_name: String,
@@ -40,7 +105,7 @@ pub(crate) struct OnnxCrossEncoder {
 }
 
 impl OnnxCrossEncoder {
-    pub(crate) fn try_load() -> Option<Self> {
+    pub(crate) fn try_load(ml: &crate::config::GlobalMlConfig) -> Option<Self> {
         if !crate::ml::embeddings::providers::ensure_onnx_runtime_ready() {
             return None;
         }
@@ -52,9 +117,46 @@ impl OnnxCrossEncoder {
                 match Self::load_from_dir(&p, None) {
                     Ok(model) => return Some(model),
                     Err(e) if p.exists() => {
-                        tracing::warn!("ONNX reranker load failed for {:?}: {} — falling back to Candle BERT", p, e);
+                        tracing::warn!("ONNX reranker load failed for {:?}: {} — falling back", p, e);
                     }
                     Err(_) => {}
+                }
+            }
+        }
+
+        if let Some(local_raw) = ml
+            .reranker_local_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let p = crate::ml::embeddings::code_model::expand_tilde(local_raw);
+            match Self::load_from_dir(&p, None) {
+                Ok(model) => return Some(model),
+                Err(e) => {
+                    tracing::warn!("Configured local reranker load failed for {:?}: {} — falling back", p, e);
+                }
+            }
+        }
+
+        // If an explicit HF reranker/preset is configured, probe it BEFORE legacy ~/.agent-guidance/models/reranker/
+        let explicit_hf_configured = std::env::var("AGENT_GUIDANCE_RERANKER_HF_REPO")
+            .ok()
+            .is_some_and(|s| !s.trim().is_empty())
+            || ml.reranker_repo.as_deref().is_some_and(|s| !s.trim().is_empty())
+            || ml.reranker_preset.as_deref().is_some_and(|s| !s.trim().is_empty());
+        let cache = Cache::from_env();
+        if explicit_hf_configured {
+            let repo = resolved_reranker_hf_repo_from(ml);
+            let pref = resolved_reranker_onnx_file_opt_from(ml, &repo);
+            if let Some((onnx_path, tok_path, model_id, is_multi)) =
+                find_single_hf_reranker_files(&cache, &repo, pref.as_deref(), pref.is_some())
+            {
+                match Self::load_from_files(&onnx_path, &tok_path, model_id, is_multi, ml.reranker_max_length) {
+                    Ok(model) => return Some(model),
+                    Err(e) => {
+                        tracing::warn!("Configured ONNX reranker load failed for {:?} ({}): {}", onnx_path, repo, e);
+                    }
                 }
             }
         }
@@ -64,22 +166,19 @@ impl OnnxCrossEncoder {
             match Self::load_from_dir(&local_dir, None) {
                 Ok(model) => return Some(model),
                 Err(e) if local_dir.exists() => {
-                    tracing::warn!("ONNX reranker load failed for {:?}: {} — falling back to Candle BERT", local_dir, e);
+                    tracing::warn!("ONNX reranker load failed for {:?}: {} — falling back", local_dir, e);
                 }
                 Err(_) => {}
             }
         }
 
-        if let Some((onnx_path, tok_path)) = find_hf_reranker_files(&Cache::from_env()) {
-            match Self::load_from_files(
-                &onnx_path,
-                &tok_path,
-                DEFAULT_RERANKER_MODEL_ID.to_string(),
-                false,
-            ) {
+        if let Some((onnx_path, tok_path, model_id, is_multi)) =
+            find_hf_reranker_files(&cache, ml)
+        {
+            match Self::load_from_files(&onnx_path, &tok_path, model_id, is_multi, ml.reranker_max_length) {
                 Ok(model) => return Some(model),
                 Err(e) => {
-                    tracing::warn!("ONNX reranker load failed for {:?}: {} — falling back to Candle BERT", onnx_path, e);
+                    tracing::warn!("ONNX reranker load failed for {:?}: {} — falling back to legacy Candle BERT if cached", onnx_path, e);
                 }
             }
         }
@@ -87,7 +186,58 @@ impl OnnxCrossEncoder {
         None
     }
 
+    pub(crate) fn load_strict_for_ml_config(ml: &crate::config::GlobalMlConfig) -> Result<Self> {
+        if !crate::ml::embeddings::providers::ensure_onnx_runtime_ready() {
+            anyhow::bail!(
+                "ONNX Runtime is not installed. Run 'agent-guidance --setup-runtime' first."
+            );
+        }
+        let model = if let Some(local_raw) = ml
+            .reranker_local_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let p = crate::ml::embeddings::code_model::expand_tilde(local_raw);
+            Self::load_from_dir_with_max_len(&p, None, ml.reranker_max_length)?
+        } else {
+            let repo = if let Some(r) = ml.reranker_repo.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                r.to_string()
+            } else if let Some(pid) = ml.reranker_preset.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                crate::ml::presets::find_reranker_preset(pid)
+                    .map(|p| p.hf_repo.to_string())
+                    .ok_or_else(|| anyhow::anyhow!("Unknown reranker preset '{}'", pid))?
+            } else {
+                DEFAULT_RERANKER_HF_REPO.to_string()
+            };
+            let pref = config_reranker_onnx_file_opt(ml, &repo);
+            let (onnx_path, tok_path, model_id, is_multi) =
+                find_single_hf_reranker_files(&Cache::from_env(), &repo, pref.as_deref(), pref.is_some())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Reranker '{}' ({}) not found in local Hugging Face cache.",
+                            repo,
+                            pref.as_deref().unwrap_or("auto")
+                        )
+                    })?;
+            Self::load_from_files(&onnx_path, &tok_path, model_id, is_multi, ml.reranker_max_length)?
+        };
+        let smoke = model.score_batch("test", &["test"])?;
+        if smoke.len() != 1 || !smoke[0].is_finite() {
+            anyhow::bail!("Smoke check failed: reranker returned invalid score values.");
+        }
+        Ok(model)
+    }
+
     pub(crate) fn load_from_dir(dir: &Path, explicit_id: Option<&str>) -> Result<Self> {
+        Self::load_from_dir_with_max_len(dir, explicit_id, None)
+    }
+
+    pub(crate) fn load_from_dir_with_max_len(
+        dir: &Path,
+        explicit_id: Option<&str>,
+        max_len_override: Option<usize>,
+    ) -> Result<Self> {
         let onnx_path = discover_reranker_onnx(dir)?;
         let search_root = if dir.is_file() {
             dir.parent().unwrap_or(dir)
@@ -119,7 +269,7 @@ impl OnnxCrossEncoder {
             .unwrap_or_else(|| DEFAULT_RERANKER_MODEL_ID.to_string());
         let is_multi = infer_is_multilingual(&onnx_path.to_string_lossy())
             || infer_is_multilingual(&model_id);
-        Self::load_from_files(&onnx_path, &tokenizer_path, model_id, is_multi)
+        Self::load_from_files(&onnx_path, &tokenizer_path, model_id, is_multi, max_len_override)
     }
 
     pub(crate) fn load_from_files(
@@ -127,10 +277,11 @@ impl OnnxCrossEncoder {
         tokenizer_path: &Path,
         model_id: String,
         is_multilingual: bool,
+        max_len_override: Option<usize>,
     ) -> Result<Self> {
         let mut tokenizer = Tokenizer::from_file(tokenizer_path)
             .map_err(|e| anyhow::anyhow!("Tokenizer load error: {}", e))?;
-        let max_len = super::resolve_reranker_max_len();
+        let max_len = super::resolve_reranker_max_len_with_override(max_len_override);
         tokenizer
             .with_truncation(Some(tokenizers::TruncationParams {
                 max_length: max_len,
@@ -146,6 +297,13 @@ impl OnnxCrossEncoder {
 
         let (session, provider) = load_onnx_session_with_fallback(onnx_path)?;
         let prov_name = provider.name();
+        let precision = crate::ml::presets::infer_onnx_precision(
+            onnx_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("model.onnx"),
+        )
+        .to_string();
 
         let has_token_type_ids = session.inputs().iter().any(|i| i.name() == "token_type_ids");
         let output_name = if session.outputs().iter().any(|o| o.name() == "logits") {
@@ -159,13 +317,16 @@ impl OnnxCrossEncoder {
         };
 
         info!(
-            "ONNX CrossEncoder active with '{}' on {} (multilingual: {})",
-            model_id, prov_name, is_multilingual
+            "ONNX CrossEncoder active with '{}' ({}) on {} (multilingual: {})",
+            model_id, precision, prov_name, is_multilingual
         );
 
         Ok(Self {
             session: Mutex::new(session),
             tokenizer,
+            model_id,
+            precision,
+            device_name: prov_name,
             has_token_type_ids,
             pad_token_id,
             output_name,
@@ -175,6 +336,18 @@ impl OnnxCrossEncoder {
 
     pub(crate) fn is_multilingual(&self) -> bool {
         self.is_multilingual
+    }
+
+    pub(crate) fn model_id(&self) -> &str {
+        &self.model_id
+    }
+
+    pub(crate) fn precision(&self) -> &str {
+        &self.precision
+    }
+
+    pub(crate) fn device_name(&self) -> &'static str {
+        self.device_name
     }
 
     pub(crate) fn score_batch(&self, query: &str, candidates: &[&str]) -> Result<Vec<f32>> {
@@ -324,28 +497,79 @@ pub(crate) fn discover_reranker_onnx(dir: &Path) -> Result<PathBuf> {
     anyhow::bail!("No suitable ONNX reranker model found in {:?}", dir)
 }
 
-fn find_hf_reranker_files(cache: &Cache) -> Option<(PathBuf, PathBuf)> {
-    let repo = Repo::new(DEFAULT_RERANKER_HF_REPO.to_string(), RepoType::Model);
+pub(crate) fn find_single_hf_reranker_files(
+    cache: &Cache,
+    repo_name: &str,
+    preferred_file: Option<&str>,
+    strict_preferred: bool,
+) -> Option<(PathBuf, PathBuf, String, bool)> {
+    const CANDIDATES: &[&str] = &[
+        "onnx/model_int8.onnx",
+        "onnx/model_quantized.onnx",
+        "onnx/model_quint8_avx2.onnx",
+        "onnx/model_qint8_arm64.onnx",
+        "onnx/model_qint8_avx512_vnni.onnx",
+        "onnx/model_fp16.onnx",
+        "onnx/model.onnx",
+        "model_int8.onnx",
+        "model_quantized.onnx",
+        "model_fp16.onnx",
+        "model.onnx",
+    ];
+    let model_id = repo_name
+        .rsplit('/')
+        .next()
+        .unwrap_or(DEFAULT_RERANKER_MODEL_ID)
+        .to_string();
+    let repo = Repo::new(repo_name.to_string(), RepoType::Model);
     let cache_repo = cache.repo(repo);
     let tokenizer = cache_repo
         .get("tokenizer.json")
         .or_else(|| cache_repo.get("onnx/tokenizer.json"))?;
-
-    let candidates = [
-        default_reranker_onnx_file(),
-        "onnx/model_quint8_avx2.onnx",
-        "onnx/model_qint8_arm64.onnx",
-        "onnx/model_qint8_avx512_vnni.onnx",
-        "onnx/model_quantized.onnx",
-        "onnx/model_int8.onnx",
-        "onnx/model.onnx",
-        "model_quantized.onnx",
-        "model_int8.onnx",
-        "model.onnx",
-    ];
-    for file in candidates {
+    let is_multi = infer_is_multilingual(repo_name) || infer_is_multilingual(&model_id);
+    if let Some(pf) = preferred_file.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(onnx) = cache_repo.get(pf) {
+            return Some((onnx, tokenizer, model_id, is_multi));
+        }
+        if strict_preferred {
+            return None;
+        }
+    }
+    for file in CANDIDATES {
         if let Some(onnx) = cache_repo.get(file) {
-            return Some((onnx, tokenizer));
+            return Some((onnx, tokenizer, model_id, is_multi));
+        }
+    }
+    None
+}
+
+fn find_hf_reranker_files(
+    cache: &Cache,
+    ml: &crate::config::GlobalMlConfig,
+) -> Option<(PathBuf, PathBuf, String, bool)> {
+    let configured_repo = resolved_reranker_hf_repo_from(ml);
+    let configured_file = resolved_reranker_onnx_file_opt_from(ml, &configured_repo);
+    let probe_order: Vec<(String, Option<String>)> = vec![
+        (configured_repo, configured_file),
+        (
+            DEFAULT_RERANKER_HF_REPO.to_string(),
+            Some(DEFAULT_RERANKER_ONNX_FILE.to_string()),
+        ),
+        (
+            OFFICIAL_RERANKER_HF_REPO.to_string(),
+            Some("onnx/model.onnx".to_string()),
+        ),
+        (LEGACY_RERANKER_HF_REPO.to_string(), None),
+    ];
+
+    let mut seen_repos = Vec::new();
+    for (repo_name, pref) in probe_order {
+        if seen_repos.iter().any(|r: &String| r.eq_ignore_ascii_case(&repo_name)) {
+            continue;
+        }
+        seen_repos.push(repo_name.clone());
+        if let Some(found) = find_single_hf_reranker_files(cache, &repo_name, pref.as_deref(), false) {
+            return Some(found);
         }
     }
     None

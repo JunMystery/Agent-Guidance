@@ -112,6 +112,87 @@ fn test_workflow_gate_soft_loc_and_ast_function_complexity() {
 }
 
 #[test]
+fn test_validate_plan_edge_cases_required_for_code_and_exempt_for_docs() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_plan_edge_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+    let proj = temp_dir.to_str().unwrap();
+    let plan_path = temp_dir.join("implementation_plan.md");
+
+    let mut state = ServerState::new();
+
+    // 1. Source code plan without Edge Cases -> BLOCKED
+    std::fs::write(
+        &plan_path,
+        "# Plan\n## Critical Challenge & Trade-offs\n- Reuse existing helper rather than duplicating code.\n## Cross-Feature Impact\n- Affects `src/parser.rs` callers across indexing.\n## Proposed Changes\n- `src/parser.rs`\n## Checklist\n- [ ] Update parser\n",
+    )
+    .unwrap();
+    let out = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "validate_plan", "project_path": proj, "artifact_path": plan_path.to_str().unwrap() }),
+        &mut state,
+    )
+    .unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(out.contains("PLAN_CRITIQUE_REQUIRED") && out.contains("Edge Cases"), "got: {out}");
+
+    // 2. Source code plan with placeholder Edge Cases -> BLOCKED
+    std::fs::write(
+        &plan_path,
+        "# Plan\n## Critical Challenge & Trade-offs\n- Reuse existing helper rather than duplicating code.\n## Cross-Feature Impact\n- Affects `src/parser.rs` callers across indexing.\n## Proposed Changes\n- `src/parser.rs`\n## Edge Cases & Failure Modes\n- N/A\n## Checklist\n- [ ] Update parser\n",
+    )
+    .unwrap();
+    let out_na = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "validate_plan", "project_path": proj, "artifact_path": plan_path.to_str().unwrap() }),
+        &mut state,
+    )
+    .unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(out_na.contains("PLAN_CRITIQUE_REQUIRED") && out_na.contains("Edge Cases"), "got: {out_na}");
+
+    // 3. Source code plan with substantive Edge Cases -> PASSED
+    std::fs::write(
+        &plan_path,
+        "# Plan\n## Critical Challenge & Trade-offs\n- Reuse existing helper rather than duplicating code.\n## Cross-Feature Impact\n- Affects `src/parser.rs` callers across indexing.\n## Proposed Changes\n- `src/parser.rs`\n## Edge Cases & Failure Modes\n- Empty input returns Ok(vec![]), malformed UTF-8 returns descriptive error.\n## Checklist\n- [ ] Update parser\n",
+    )
+    .unwrap();
+    let out_ok = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "validate_plan", "project_path": proj, "artifact_path": plan_path.to_str().unwrap() }),
+        &mut state,
+    )
+    .unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(out_ok.contains("Status: PASSED"), "got: {out_ok}");
+
+    // 4. Docs/config/test-only plan without Edge Cases -> PASSED (exempt)
+    std::fs::write(
+        &plan_path,
+        "# Plan\n## Critical Challenge & Trade-offs\n- Keep README concise and aligned with runtime flags.\n## Cross-Feature Impact\n- Touches `README.md` and `tests/doc_test.rs` only.\n## Checklist\n- [ ] Update `README.md`\n",
+    )
+    .unwrap();
+    let out_doc = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "validate_plan", "project_path": proj, "artifact_path": plan_path.to_str().unwrap() }),
+        &mut state,
+    )
+    .unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(out_doc.contains("Status: PASSED"), "got: {out_doc}");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
 fn test_pass_verification_sets_flag_and_enforces_exit_gate() {
     let temp_dir = std::env::temp_dir().join(format!("ag_verify_gate_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&temp_dir);
@@ -151,6 +232,7 @@ fn test_pass_verification_sets_flag_and_enforces_exit_gate() {
         "workflow_gate",
         json!({
             "action": "pass_verification",
+            "exit_code": 0,
             "verification_output": "FAIL: 1 failed",
             "project_path": temp_dir.to_str().unwrap()
         }),
@@ -165,6 +247,7 @@ fn test_pass_verification_sets_flag_and_enforces_exit_gate() {
         "workflow_gate",
         json!({
             "action": "pass_verification",
+            "exit_code": 0,
             "verification_output": "All ok\nVERIFY_OK",
             "project_path": temp_dir.to_str().unwrap()
         }),
@@ -358,7 +441,7 @@ fn test_plan_critique_completion_and_self_repair_gates() {
     // 2. Adding critique, impact, and checklist allows approval and blocks premature Proposal exit
     std::fs::write(
         &plan_path,
-        "# Plan\n## Critical Challenge & Trade-offs\n- Keep backwards compatibility\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [ ] Task A\n- [ ] Task B\n",
+        "# Plan\n## Critical Challenge & Trade-offs\n- Keep backwards compatibility\n## Cross-Feature Impact\n- Check callers\n## Edge Cases & Failure Modes\n- Guard empty input and error propagation.\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [ ] Task A\n- [ ] Task B\n",
     ).unwrap();
     let approved = handle_tool_call(
         "workflow_gate",
@@ -489,19 +572,21 @@ fn test_failure_fingerprint_circuit_breaker_shifts_and_ping_pong() {
             && sp.workflow_stage == "Ask_Revise"
     );
 
-    // 2b. 3 distinct consecutive failures (A -> B -> C) also trip at `max_attempts` (3)
+    // 2b. 3 distinct consecutive failures (A -> B -> C) do NOT trip; 5 distinct trip at `max_distinct_failures` (5)
     let mut sd = ServerState::new();
     sd.plan_approved = true;
     sd.set_stage("Build").unwrap();
     let test_c = "test suite::test_gamma ... FAILED\ntest result: FAILED.";
-    for out in [test_a, test_b] {
+    let test_d = "test suite::test_delta ... FAILED\ntest result: FAILED.";
+    let test_e = "test suite::test_epsilon ... FAILED\ntest result: FAILED.";
+    for out in [test_a, test_b, test_c, test_d] {
         let resp = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": out, "project_path": proj }), &mut sd)
             .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-        assert!(!resp.contains("CIRCUIT_BREAKER_TRIPPED"));
+        assert!(!resp.contains("CIRCUIT_BREAKER_TRIPPED"), "unexpected trip on: {out}");
     }
-    let tripped_distinct = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": test_c, "project_path": proj }), &mut sd)
+    let tripped_distinct = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": test_e, "project_path": proj }), &mut sd)
         .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(tripped_distinct.contains("CIRCUIT_BREAKER_TRIPPED") && tripped_distinct.contains("Total Failures: 3"));
+    assert!(tripped_distinct.contains("CIRCUIT_BREAKER_TRIPPED") && tripped_distinct.contains("Total Failures: 5/5"), "got={tripped_distinct}");
 
     // 3. Passing verification clears failure tracking
     let mut sc = ServerState::new();
@@ -524,7 +609,7 @@ fn test_plan_checklist_hash_lock_tamper_and_uncheck() {
     let plan_path = temp_dir.join("implementation_plan.md");
     let proj = temp_dir.to_str().unwrap();
 
-    let base_plan = "# Plan\n## Critical Challenge & Trade-offs\n- Keep API stable\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [ ] Task Alpha\n- [ ] Task Beta\n";
+    let base_plan = "# Plan\n## Critical Challenge & Trade-offs\n- Keep API stable\n## Cross-Feature Impact\n- Check callers\n## Edge Cases & Failure Modes\n- Guard empty input and invalid state.\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [ ] Task Alpha\n- [ ] Task Beta\n";
     std::fs::write(&plan_path, base_plan).unwrap();
 
     let mut s = ServerState::new();
@@ -732,7 +817,7 @@ fn test_reuse_abstraction_hardening_gate_and_anti_bypass() {
     let plan_path = temp_dir.join("implementation_plan.md");
     std::fs::write(
         &plan_path,
-        "# Plan\n## Critical Challenge & Trade-offs\n- Reuse existing gateway hierarchy\n## Cross-Feature Impact\n- Check payments callers\n## Proposed Changes\n- `src/payments/square_gateway.py`\n## Checklist\n- [ ] Add SquareGateway\n",
+        "# Plan\n## Critical Challenge & Trade-offs\n- Reuse existing gateway hierarchy\n## Cross-Feature Impact\n- Check payments callers\n## Edge Cases & Failure Modes\n- Handle missing credentials and network timeout.\n## Proposed Changes\n- `src/payments/square_gateway.py`\n## Checklist\n- [ ] Add SquareGateway\n",
     ).unwrap();
     let mut s_plan = ServerState::new();
     s_plan.priority_gate_pass();
@@ -838,7 +923,7 @@ fn test_audit_fixes_inline_bypasses_validate_plan_verification_and_pipeline_life
     // 2. Plan without `- [ ]` checklist blocks PLAN_CHECKLIST_REQUIRED
     std::fs::write(
         &plan_path,
-        "# Plan\n## Critical Challenge & Trade-offs\n- Preserve API behavior\n## Cross-Feature Impact\n- Check callers of one()\n## Proposed Changes\n- `src/lib.rs`\n",
+        "# Plan\n## Critical Challenge & Trade-offs\n- Preserve API behavior\n## Cross-Feature Impact\n- Check callers of one()\n## Edge Cases & Failure Modes\n- Return cleanly on empty input and error.\n## Proposed Changes\n- `src/lib.rs`\n",
     ).unwrap();
     let mut sc = ServerState::new();
     sc.priority_gate_pass();
@@ -852,7 +937,7 @@ fn test_audit_fixes_inline_bypasses_validate_plan_verification_and_pipeline_life
     // 3. Valid plan passes validate_plan; pass_verification enforces output, tamper block, and PARTIAL_PASSED
     std::fs::write(
         &plan_path,
-        "# Plan\n## Critical Challenge & Trade-offs\n- Preserve API behavior\n## Cross-Feature Impact\n- Check callers of one()\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [ ] Update one()\n- [ ] Add test\n",
+        "# Plan\n## Critical Challenge & Trade-offs\n- Preserve API behavior\n## Cross-Feature Impact\n- Check callers of one()\n## Edge Cases & Failure Modes\n- Return cleanly on empty input and error.\n## Proposed Changes\n- `src/lib.rs`\n## Checklist\n- [ ] Update one()\n- [ ] Add test\n",
     ).unwrap();
     let val_ok = handle_tool_call("workflow_gate", json!({ "action": "validate_plan", "project_path": proj }), &mut sc)
         .unwrap()["content"][0]["text"]
@@ -1001,11 +1086,13 @@ fn test_pass1_fast_path_guards_preserve_plan_and_fix_breaker() {
     let good_plan = temp_dir.join("implementation_plan.md");
     std::fs::write(
         &good_plan,
-        "# Plan\n## Critical Challenge & Trade-offs\n- Keep API stable\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/small.rs`\n## Checklist\n- [ ] Finish leaf helper\n",
+        "# Plan\n## Critical Challenge & Trade-offs\n- Keep API stable\n## Cross-Feature Impact\n- Check callers\n## Edge Cases & Failure Modes\n- Handle empty inputs and invalid bounds.\n## Proposed Changes\n- `src/small.rs`\n## Checklist\n- [ ] Finish leaf helper\n",
     ).unwrap();
     let mut s_act = ServerState::new();
     s_act.priority_gate_pass();
-    handle_tool_call("workflow_gate", json!({ "action": "approve_plan", "user_confirmed": true, "project_path": proj }), &mut s_act).unwrap();
+    let act_app = handle_tool_call("workflow_gate", json!({ "action": "approve_plan", "user_confirmed": true, "project_path": proj }), &mut s_act)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(act_app.contains("Status: PASSED"), "got={act_app}");
     let fp_wipe = handle_tool_call(
         "task_pipeline",
         json!({ "task": "update docs", "is_minor": true, "project_path": proj }),
@@ -1251,7 +1338,7 @@ fn test_pass3_skill_pending_mixed_fast_path_approve_header_and_upgrade_guards() 
         assert!(sc.has_authorized_file("src/Leaf.rs"));
     }
 
-    // 6. Distinct consecutive verification failures trip at `max_attempts` (3) without double-counting Build
+    // 6. Distinct consecutive verification failures trip at `max_distinct_failures` (5) without double-counting Build
     let mut sb_fix = ServerState::new();
     sb_fix.priority_gate_pass();
     sb_fix.approve_plan();
@@ -1271,12 +1358,23 @@ fn test_pass3_skill_pending_mixed_fast_path_approve_header_and_upgrade_guards() 
     assert_eq!(sb_fix.fix_attempts, 1);
     assert_eq!(sb_fix.set_stage("Fix").unwrap(), "Fix");
     assert_eq!(sb_fix.fix_attempts, 2);
-    let r_trip = handle_tool_call(
+    let r_mid = handle_tool_call(
         "workflow_gate",
         json!({ "action": "pass_verification", "exit_code": 1, "verification_output": "error[E0003]: fix err c", "project_path": proj }),
         &mut sb_fix,
     ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(r_trip.contains("CIRCUIT_BREAKER_TRIPPED") && r_trip.contains("Total Failures: 3"), "got={r_trip}");
+    assert!(!r_mid.contains("CIRCUIT_BREAKER_TRIPPED"), "3rd distinct error should not trip: {r_mid}");
+    let _ = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "pass_verification", "exit_code": 1, "verification_output": "error[E0004]: fix err d", "project_path": proj }),
+        &mut sb_fix,
+    ).unwrap();
+    let r_trip = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "pass_verification", "exit_code": 1, "verification_output": "error[E0005]: fix err e", "project_path": proj }),
+        &mut sb_fix,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(r_trip.contains("CIRCUIT_BREAKER_TRIPPED") && r_trip.contains("Total Failures: 5/5"), "got={r_trip}");
     assert_eq!(sb_fix.workflow_stage, "Ask_Revise");
     assert!(!sb_fix.plan_approved);
 
@@ -1313,11 +1411,13 @@ fn test_pass3_skill_pending_mixed_fast_path_approve_header_and_upgrade_guards() 
     let good_plan = repo.join("implementation_plan.md");
     std::fs::write(
         &good_plan,
-        "# Plan\n## Critical Challenge & Trade-offs\n- Keep API stable\n## Cross-Feature Impact\n- Check callers\n## Proposed Changes\n- `src/leaf.rs`\n## Checklist\n- [ ] Finish leaf\n",
+        "# Plan\n## Critical Challenge & Trade-offs\n- Keep API stable\n## Cross-Feature Impact\n- Check callers\n## Edge Cases & Failure Modes\n- Handle empty inputs and invalid bounds.\n## Proposed Changes\n- `src/leaf.rs`\n## Checklist\n- [ ] Finish leaf\n",
     ).unwrap();
     let mut s_ph = ServerState::new();
     s_ph.priority_gate_pass();
-    handle_tool_call("workflow_gate", json!({ "action": "approve_plan", "user_confirmed": true, "project_path": proj }), &mut s_ph).unwrap();
+    let ph_app = handle_tool_call("workflow_gate", json!({ "action": "approve_plan", "user_confirmed": true, "project_path": proj }), &mut s_ph)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(ph_app.contains("Status: PASSED"), "got={ph_app}");
     s_ph.active_phase = Some("build".to_string());
     let cont_out = handle_tool_call(
         "task_pipeline",
@@ -1336,7 +1436,7 @@ fn test_pass3_skill_pending_mixed_fast_path_approve_header_and_upgrade_guards() 
     std::fs::write(
         &ext_plan,
         format!(
-            "# Plan\n## Critical Challenge & Trade-offs\n- Cross-ws check\n## Cross-Feature Impact\n- External path\n## Proposed Changes\n- `{}`\n## Checklist\n- [ ] Do thing\n",
+            "# Plan\n## Critical Challenge & Trade-offs\n- Cross-ws check\n## Cross-Feature Impact\n- External path\n## Edge Cases & Failure Modes\n- Block paths outside workspace roots.\n## Proposed Changes\n- `{}`\n## Checklist\n- [ ] Do thing\n",
             ext_file.to_string_lossy().replace('\\', "/")
         ),
     ).unwrap();
@@ -1722,7 +1822,7 @@ fn test_pass5_advance_revokes_fast_path_validate_guard_rollback_quota_and_negati
 
     // 1. approve_plan with plan target_paths outside workspace revokes Fast-Path
     let plan_md = format!(
-        "# Plan\n## Critical Challenge / Trade-offs\n- Keep scope tight for external guard test.\n## Cross-Feature Impact\n- External boundary must stay blocked.\n## Proposed Changes\n- `{ext_file}`\n## Checklist\n- [ ] Update external file\n"
+        "# Plan\n## Critical Challenge / Trade-offs\n- Keep scope tight for external guard test.\n## Cross-Feature Impact\n- External boundary must stay blocked.\n## Edge Cases & Failure Modes\n- Reject external paths outside workspace roots.\n## Proposed Changes\n- `{ext_file}`\n## Checklist\n- [ ] Update external file\n"
     );
     std::fs::write(repo.join("implementation_plan.md"), &plan_md).unwrap();
     let mut s_fp = ServerState::new();

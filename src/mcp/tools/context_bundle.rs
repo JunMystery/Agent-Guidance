@@ -201,5 +201,11 @@ pub(crate) fn handle_subgraph_bundle(
         String::new()
     };
 
-    format!("{}{}", out.join("\n"), auth_footer)
+    let body = out.join("\n");
+    super::helpers::cap_output_bytes_preserving_footer(
+        &body,
+        &auth_footer,
+        super::helpers::MULTI_ITEM_MAX_BYTES,
+        "lower loc_budget or inspect specific symbols",
+    )
 }

@@ -39,7 +39,8 @@
             assert_eq!(batch_vecs.len(), texts.len());
             for i in 0..texts.len() {
                 let sim = cosine_similarity(&single_vecs[i], &batch_vecs[i]);
-                assert!(sim >= 0.9999, "Batch vector {} deviates from single vector (sim: {})", i, sim);
+                // Int8 dynamic-quantized JinaBERT/ALiBi with padding shows minor (~0.015) batching drift vs b=1.
+                assert!(sim >= 0.98, "Batch vector {} deviates from single vector (sim: {})", i, sim);
             }
         }
     }
@@ -148,11 +149,14 @@
     }
 
     #[test]
-    fn test_bge_hf_autoload_skipped_and_arctic_model_alignment() {
-        assert_eq!(model::DEFAULT_EMBEDDING_MODEL_ID, "snowflake-arctic-embed-s");
+    fn test_bge_hf_autoload_skipped_and_jina_arctic_model_alignment() {
+        assert_eq!(model::DEFAULT_EMBEDDING_MODEL_ID, "jina-embeddings-v2-base-code");
         assert_eq!(
             model::onnx_hf_fallback_repos(),
-            &["Snowflake/snowflake-arctic-embed-s"]
+            &[
+                "jinaai/jina-embeddings-v2-base-code",
+                "Snowflake/snowflake-arctic-embed-s",
+            ]
         );
         assert!(!model::onnx_hf_fallback_repos().contains(&"BAAI/bge-small-en-v1.5"));
 

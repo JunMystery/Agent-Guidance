@@ -139,6 +139,7 @@ mod tests {
                 namespace: None,
                 receiver: None,
                 is_abstract: false,
+                doc_comment: None,
             },
             ExtractedSymbol {
                 id: "src/foo.java::class::Foo::L1".to_string(),
@@ -152,6 +153,7 @@ mod tests {
                 namespace: None,
                 receiver: None,
                 is_abstract: false,
+                doc_comment: None,
             },
         ];
 

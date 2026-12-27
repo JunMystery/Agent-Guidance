@@ -30,8 +30,8 @@
         assert!(state.plan_approved);
         assert!(state.set_stage("Build").is_ok());
 
-        // Fix circuit breaker persists across Test_Recheck loops and trips on (max_fix_attempts + 1)th entry
-        for expected in 1..=3 {
+        // Fix circuit breaker persists across Test_Recheck loops and trips on (max_distinct_failures + 1)th entry
+        for expected in 1..=5 {
             assert_eq!(state.set_stage("Fix").unwrap(), "Fix");
             assert_eq!(state.fix_attempts, expected);
             assert_eq!(state.set_stage("Test_Recheck").unwrap(), "Test_Recheck");

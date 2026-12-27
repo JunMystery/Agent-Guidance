@@ -44,4 +44,11 @@ impl EmbeddingBackend {
             Self::CandleBert(bert) => bert.model_id(),
         }
     }
+
+    pub fn precision(&self) -> &str {
+        match self {
+            Self::OnnxInt8(onnx) => onnx.precision(),
+            Self::CandleBert(_) => "fp32",
+        }
+    }
 }

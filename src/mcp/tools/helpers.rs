@@ -141,8 +141,10 @@ pub fn truncate_chars(s: &str, max_chars: usize) -> &str {
     }
 }
 
+pub const MULTI_ITEM_MAX_BYTES: usize = 20 * 1024;
+pub const SINGLE_READ_MAX_BYTES: usize = 32 * 1024;
+
 /// Truncate string to at most `max_bytes` without splitting UTF-8 char boundaries.
-#[cfg(test)]
 pub fn truncate_bytes_safe(s: &str, max_bytes: usize) -> &str {
     if max_bytes >= s.len() {
         return s;
@@ -152,4 +154,61 @@ pub fn truncate_bytes_safe(s: &str, max_bytes: usize) -> &str {
         end -= 1;
     }
     &s[..end]
+}
+
+/// Caps `body + footer` to `max_bytes` without truncating `footer` or leaving an unclosed code fence.
+pub fn cap_output_bytes_preserving_footer(
+    body: &str,
+    footer: &str,
+    max_bytes: usize,
+    hint: &str,
+) -> String {
+    if body.len() + footer.len() <= max_bytes {
+        return format!("{}{}", body, footer);
+    }
+    let notice = format!(
+        "\n[ag: Output capped at {} KB to prevent spill; {}]",
+        max_bytes.div_ceil(1024),
+        hint
+    );
+    let reserved = footer.len() + notice.len() + 8;
+    let body_budget = max_bytes.saturating_sub(reserved);
+    let mut sliced = truncate_bytes_safe(body, body_budget);
+    if let Some(nl) = sliced.rfind('\n')
+        && nl * 5 >= body_budget * 3
+    {
+        sliced = &sliced[..nl];
+    }
+    let fence_count = sliced
+        .lines()
+        .filter(|l| l.trim_start().starts_with("```"))
+        .count();
+    let close_fence = if fence_count % 2 == 1 { "\n```" } else { "" };
+    format!("{}{}{}{}", sliced, close_fence, notice, footer)
+}
+
+#[cfg(test)]
+mod byte_cap_tests {
+    use super::*;
+
+    #[test]
+    fn test_cap_output_bytes_preserves_footer_utf8_and_fences() {
+        let footer = "\n---\n# Auth Footer\nStatus: PASSED";
+        let line = "```rust\nlet msg = \"Xin chao — tieng Viet\";\n";
+        let body = format!("{}{}", line, "let x = 1234567890;\n".repeat(120));
+        let capped = cap_output_bytes_preserving_footer(&body, footer, 512, "use :start-end");
+        assert!(capped.ends_with(footer));
+        assert!(capped.contains("[ag: Output capped at 1 KB"), "got: {capped}");
+        let fence_count = capped
+            .lines()
+            .filter(|l| l.trim_start().starts_with("```"))
+            .count();
+        assert_eq!(fence_count % 2, 0, "unclosed fence in:\n{capped}");
+        assert!(capped.len() <= 512);
+
+        let vn = "```text\nThiết kế mô-đun — đa ngôn ngữ\n".repeat(30);
+        let capped_vn = cap_output_bytes_preserving_footer(&vn, footer, 400, "narrow query");
+        assert!(capped_vn.ends_with(footer));
+        assert!(capped_vn.len() <= 400);
+    }
 }

@@ -45,12 +45,18 @@ pub(crate) fn try_lsp_references(
         lines.push(format!("- {}:L{} [LSP reference]", file_rel, file_line));
     }
 
-    Some(format!(
-        "# Symbol References for '{}' (Source: LSP [{}], Total: {})\n\n{}",
+    let body = format!(
+        "# Symbol References for '{}' (Source: LSP [{}], Total: {})\n- **Coverage**: `lsp_verified`\n\n{}",
         if query.is_empty() { rel_path } else { query },
         server_name,
         lines.len(),
         lines.join("\n")
+    );
+    Some(super::helpers::cap_output_bytes_preserving_footer(
+        &body,
+        "",
+        super::helpers::MULTI_ITEM_MAX_BYTES,
+        "narrow query or inspect file directly",
     ))
 }
 

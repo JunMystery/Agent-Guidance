@@ -3,7 +3,7 @@
 //! Allows repositories to configure a code-specialized ONNX model (such as
 //! `jinaai/jina-embeddings-v2-base-code` or `nijaru/jina-code-int8`) for
 //! `code_graph.db` symbol/chunk indexing & queries via `.agent-guidance.toml`
-//! `[ml]` or environment variables, without changing the 384-dim skill catalog.
+//! `[ml]` or environment variables, without changing the 768-dim skill catalog.
 
 use hf_hub::Cache;
 use std::collections::HashMap;
@@ -215,6 +215,14 @@ pub fn try_code_embedding_model(proj_path: &Path) -> Option<Arc<OnnxQuantizedMod
         guard.insert(spec.cache_key, loaded.clone());
     }
     loaded
+}
+
+pub fn clear_code_model_cache() {
+    if let Some(slot) = CODE_MODEL_CACHE.get()
+        && let Ok(mut guard) = slot.write()
+    {
+        guard.clear();
+    }
 }
 
 pub fn active_code_embedding_model_id(proj_path: &Path) -> String {

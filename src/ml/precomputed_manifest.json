@@ -1,9 +1,9 @@
 {
   "catalog_fingerprint": 3014734837938234768,
   "count": 623,
-  "created_at": 1798303949,
-  "dimension": 384,
-  "model": "Snowflake/snowflake-arctic-embed-s",
+  "created_at": 1798387028,
+  "dimension": 768,
+  "model": "jinaai/jina-embeddings-v2-base-code",
   "skills": [
     {
       "action_triggers": [

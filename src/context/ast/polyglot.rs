@@ -83,6 +83,7 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
             parent_symbol: None,
             package: package.clone(),
             language: lang.as_str().to_string(),
+            doc_comment: None,
         });
     }
 
@@ -113,6 +114,7 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
                     parent_symbol: None,
                     package: None,
                     language: lang.as_str().to_string(),
+                    doc_comment: None,
                 });
             }
         }
@@ -147,6 +149,7 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
                     parent_symbol: receiver,
                     package: package.clone(),
                     language: lang.as_str().to_string(),
+                    doc_comment: None,
                 });
             }
         }
@@ -180,6 +183,7 @@ pub fn extract_symbols(content: &str, lang: AstLanguage) -> Vec<AstSymbol> {
                         parent_symbol: None,
                         package: package.clone(),
                         language: lang.as_str().to_string(),
+                        doc_comment: None,
                     });
                 }
             }

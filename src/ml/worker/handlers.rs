@@ -205,9 +205,17 @@ pub fn handle_slice(state: &WorkerState, req: SliceRequest) -> Result<SliceRespo
 }
 
 fn slice_sections_neural(content: &str, task: &str, top_k: usize) -> Result<String> {
+    let budget = crate::catalog::slicing::SLICE_TOKEN_BUDGET;
+    let compressed_full = crate::optimizer::compressor::compress_markdown(content);
+    if estimate_tokens(&compressed_full, false) <= budget {
+        return Ok(compressed_full);
+    }
     let sections = crate::catalog::slicing::split_markdown_into_sections(content);
-    if sections.len() <= top_k {
-        return Ok(crate::optimizer::compressor::compress_markdown(content));
+    if sections.is_empty() {
+        return Ok(crate::catalog::slicing::truncate_markdown_to_token_budget(
+            &compressed_full,
+            budget,
+        ));
     }
 
     let model = cached_model().map_err(|e| anyhow::anyhow!("Model unavailable: {}", e))?;
@@ -226,10 +234,15 @@ fn slice_sections_neural(content: &str, task: &str, top_k: usize) -> Result<Stri
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut acc = Vec::new();
     let mut token_acc = 0;
-    for (_score, s) in scored.into_iter().take(top_k) {
+    for (_score, s) in scored.into_iter().take(top_k.max(1)) {
         let comp = crate::optimizer::compressor::compress_markdown(&s.content);
-        let toks = crate::optimizer::compressor::estimate_tokens(&comp, false);
-        if !acc.is_empty() && token_acc + toks > 2400 {
+        let toks = estimate_tokens(&comp, false);
+        if acc.is_empty() && toks > budget {
+            let capped = crate::catalog::slicing::truncate_markdown_to_token_budget(&comp, budget);
+            acc.push(format!("#### {}\n{}", s.title, capped));
+            break;
+        }
+        if !acc.is_empty() && token_acc + toks > budget {
             break;
         }
         token_acc += toks;

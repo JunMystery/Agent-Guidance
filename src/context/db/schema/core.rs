@@ -27,6 +27,7 @@ pub fn create_core_tables(tx: &Transaction) -> Result<()> {
             namespace TEXT,
             receiver TEXT,
             is_abstract INTEGER DEFAULT 0,
+            doc_comment TEXT,
             FOREIGN KEY (file_path) REFERENCES files(path) ON DELETE CASCADE
         );",
         [],
@@ -37,12 +38,31 @@ pub fn create_core_tables(tx: &Transaction) -> Result<()> {
     let _ = tx.execute("ALTER TABLE symbols ADD COLUMN namespace TEXT;", []);
     let _ = tx.execute("ALTER TABLE symbols ADD COLUMN receiver TEXT;", []);
     let _ = tx.execute("ALTER TABLE symbols ADD COLUMN is_abstract INTEGER DEFAULT 0;", []);
+    let _ = tx.execute("ALTER TABLE symbols ADD COLUMN doc_comment TEXT;", []);
+
+    let existing_fts_sql: Option<String> = tx
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='symbols_fts'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    let needs_fts_rebuild = existing_fts_sql
+        .as_deref()
+        .is_some_and(|sql| !sql.to_ascii_lowercase().contains("doc_comment"));
+    if needs_fts_rebuild {
+        tx.execute("DROP TRIGGER IF EXISTS symbols_ai;", [])?;
+        tx.execute("DROP TRIGGER IF EXISTS symbols_ad;", [])?;
+        tx.execute("DROP TRIGGER IF EXISTS symbols_au;", [])?;
+        tx.execute("DROP TABLE IF EXISTS symbols_fts;", [])?;
+    }
 
     tx.execute(
         "CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
             name,
             kind,
             signature,
+            doc_comment,
             content='symbols',
             content_rowid='rowid'
         );",
@@ -61,23 +81,26 @@ pub fn create_core_tables(tx: &Transaction) -> Result<()> {
     // FTS5 Triggers for symbols
     tx.execute(
         "CREATE TRIGGER IF NOT EXISTS symbols_ai AFTER INSERT ON symbols BEGIN
-            INSERT INTO symbols_fts(rowid, name, kind, signature) VALUES (new.rowid, new.name, new.kind, new.signature);
+            INSERT INTO symbols_fts(rowid, name, kind, signature, doc_comment) VALUES (new.rowid, new.name, new.kind, new.signature, new.doc_comment);
         END;",
         [],
     )?;
     tx.execute(
         "CREATE TRIGGER IF NOT EXISTS symbols_ad AFTER DELETE ON symbols BEGIN
-            INSERT INTO symbols_fts(symbols_fts, rowid, name, kind, signature) VALUES('delete', old.rowid, old.name, old.kind, old.signature);
+            INSERT INTO symbols_fts(symbols_fts, rowid, name, kind, signature, doc_comment) VALUES('delete', old.rowid, old.name, old.kind, old.signature, old.doc_comment);
         END;",
         [],
     )?;
     tx.execute(
         "CREATE TRIGGER IF NOT EXISTS symbols_au AFTER UPDATE ON symbols BEGIN
-            INSERT INTO symbols_fts(symbols_fts, rowid, name, kind, signature) VALUES('delete', old.rowid, old.name, old.kind, old.signature);
-            INSERT INTO symbols_fts(rowid, name, kind, signature) VALUES (new.rowid, new.name, new.kind, new.signature);
+            INSERT INTO symbols_fts(symbols_fts, rowid, name, kind, signature, doc_comment) VALUES('delete', old.rowid, old.name, old.kind, old.signature, old.doc_comment);
+            INSERT INTO symbols_fts(rowid, name, kind, signature, doc_comment) VALUES (new.rowid, new.name, new.kind, new.signature, new.doc_comment);
         END;",
         [],
     )?;
+    if needs_fts_rebuild {
+        tx.execute("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');", [])?;
+    }
 
     Ok(())
 }

@@ -202,6 +202,14 @@ impl CodeGraphDb {
         Ok(())
     }
 
+    pub fn set_symbol_doc_comment(&self, id: &str, doc_comment: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE symbols SET doc_comment = ?1 WHERE id = ?2",
+            params![doc_comment, id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_symbol_abstract(&self, id: &str, is_abstract: bool) -> Result<()> {
         self.conn.execute(
             "UPDATE symbols SET is_abstract = ?1 WHERE id = ?2",

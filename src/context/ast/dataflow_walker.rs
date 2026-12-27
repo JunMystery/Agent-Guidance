@@ -251,7 +251,7 @@ fn extract_arguments_from_call(
             let selector: String = expr_text.chars().take(64).collect();
             (selector, "field_access".to_string())
         } else {
-            (expr_text.to_string(), "direct_param".to_string())
+            (expr_text.to_string(), "expr".to_string())
         };
 
         if !source_var.is_empty() && !source_var.starts_with('"') && !source_var.starts_with('\'') {

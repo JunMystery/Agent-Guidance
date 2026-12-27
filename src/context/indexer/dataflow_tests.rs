@@ -66,9 +66,24 @@ fn test_dataflow_param_alias_ts_arrow_nested_and_mcp_query() {
     }
 
     let fwd = crate::mcp::tools::context_dataflow::handle_data_flow(&dir, "raw_password", None);
-    assert!(fwd.contains("# Data Flow & Dispatch Analysis for 'raw_password'") && fwd.contains("Forward Data Flow (Sinks)") && fwd.contains("cred") && fwd.contains("dispatch"));
+    assert!(fwd.contains("# Data Flow & Dispatch Analysis for 'raw_password'") && fwd.contains("Forward Data Flow (Sinks)") && fwd.contains("cred") && fwd.contains("dispatch") && fwd.contains("`ast_only`"), "got: {fwd}");
     let bwd = crate::mcp::tools::context_dataflow::handle_data_flow(&dir, "cred", None);
     assert!(bwd.contains("Backward Data Flow (Sources)") && bwd.contains("login") && bwd.contains("raw_password"));
+
+    // Non-param/alias/field expression uses "expr" instead of "direct_param"
+    let expr_src = "pub fn f() { g(compute_val()); }\n";
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_rust::LANGUAGE.into()).unwrap();
+    let tree = parser.parse(expr_src, None).unwrap();
+    let extracted = crate::context::ast::dataflow_walker::extract_dataflow(
+        tree.root_node(),
+        expr_src.as_bytes(),
+        crate::context::ast::types::AstLanguage::Rust,
+    );
+    assert!(
+        extracted.iter().any(|(fn_name, _, args)| fn_name == "f" && args.iter().any(|a| a.callee_name == "g" && a.flow_type == "expr")),
+        "expected expr flow_type: {extracted:?}"
+    );
 
     // Exact match excludes substring noise like `wrapHtml` when querying `Wrap`
     {

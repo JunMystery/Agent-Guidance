@@ -98,7 +98,7 @@ The visualizer offers 3 specialized modes to explore and analyze codebase archit
 ### 4. Diagnostics (`#logs`)
 - **System Health & Runtime Info**: Daemon uptime, memory usage, CPU/GPU compute provider (`CPU`, `CUDA`, `DirectML`, `Metal`).
 - **IDE Process Detector**: Status of connected IDE client instances and detected IDE processes (monitoring 26 supported IDE binaries).
-- **ML Engine Status**: Int8 ONNX embeddings engine status (Snowflake Arctic-embed-s primary, Candle BERT fallback), loaded models, and vector cache stats.
+- **ML Engine Status**: 2-Model ONNX engine status (`jinaai/jina-embeddings-v2-base-code` 768-dim and `Xenova/bge-reranker-base` defaults, precision-aware `ort-int8` / `ort-fp16` / `ort-fp32`, legacy offline fallback), active model IDs, and vector cache stats.
 - **Filesystem Watcher**: Active watches, debounce status, and queue depth for real-time AST re-indexing.
 
 ### 5. Skill Registry (`#skills`)
@@ -107,8 +107,9 @@ The visualizer offers 3 specialized modes to explore and analyze codebase archit
 ### 6. Tool Micro-Rules Editor (`#rules`)
 - **Skill Selection Policy & Tool Micro-Rules**: Toggle **Auto Skill Selection** ON/OFF (ON by default, Global + Project override with instant auto-save) and customize MCP tool micro-rules while automatically upgrading legacy hard-cap defaults to project-adaptive cohesion, AST complexity, and Reusability-First guidance rules.
 
-### 7. Server & Connection Settings (`#settings`)
+### 7. Server, Connection & Search Models Settings (`#settings`)
 - **Remote ML Worker Configuration**: Switch between local standalone and Remote ML Worker modes, test server latency/health (automatically reusing the stored server key when testing the saved URL), configure Bearer keys (`api_key_configured` status flag without exposing raw secrets), and clear saved keys cleanly (`clear_api_key`).
+- **Search & Ranking Models**: Choose curated embedding presets (`minilm-l6-int8` 22 MB to `jina-code-fp32` 612 MB) and reranker presets (`minilm-l6-ce-int8` 22 MB to `bge-large-fp32` 2.14 GB), or configure custom Hugging Face (`owner/model`) and local `.onnx` paths. Shows Quality/Speed/Memory ratings, tradeoff warnings, environment-override notices, background download + smoke-test + live hot-swap with rollback, and a 5-case local **Quick Test** benchmark.
 
 ---
 
@@ -143,11 +144,14 @@ The embedded HTTP server exposes a complete REST API for programmatic telemetry 
 | `POST` | `/api/cleanup` | Trigger database vacuuming, expired log pruning, and dead project cleanup. |
 | `GET` | `/api/logs` | Paginated action logs (`page`, `limit`, `search`, `level`). |
 | `POST` | `/api/logs/clear` | Clear diagnostic or execution action logs from the database. |
-| `GET` / `POST` | `/api/config` | Read sanitized server settings (`api_key_configured` flag) or update configuration (`clear_api_key` supported). |
+| `GET` / `POST` | `/api/config/server` | Read sanitized server settings (`api_key_configured` flag) or update configuration (`clear_api_key` supported). |
 | `POST` | `/api/config/test` | Test Remote ML Worker health & latency (falls back to saved `server.api_key` when URL matches saved config). |
+| `GET` | `/api/ml/models` | List curated embedding/reranker presets with `cached` status, active model/precision runtime info, `env_overridden` vars, and background switch progress. |
+| `POST` | `/api/ml/apply` | Download, smoke-test, persist, and hot-swap embedding and/or reranker models in background (`409` if another switch is in flight). |
+| `POST` | `/api/ml/quick-score` | Run a 5-case local micro-benchmark against the active embedding and reranker models (`overall_score` 0-100, Top-1 hits, latency ms). |
 | `GET` / `POST` | `/api/skills/*` | List, read, save staged overrides, revert, delete (with tombstones), and reindex skill catalog entries. |
-| `GET` / `POST` | `/api/rules/*` | Read, update, and auto-migrate tool micro-rules per project or globally. |
-| `POST` | `/api/engine/refresh` | Trigger immediate on-demand AST symbol indexing and GraphRAG re-clustering for active project. |
+| `GET` / `POST` | `/api/tool-rules` | Read, update, and auto-migrate tool micro-rules per project or globally. |
+| `POST` | `/api/engine/refresh` | Reload active embedding/reranker models from config and refresh the passage vector cache in background. |
 
 ### Example API Request
 

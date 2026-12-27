@@ -286,6 +286,31 @@ export async function testServerConnection(payload) {
   return resp.json();
 }
 
+export async function fetchMlModels() {
+  const resp = await apiFetch('/api/ml/models');
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.message || ('HTTP ' + resp.status));
+  return data;
+}
+
+export async function applyMlModels(payload) {
+  const resp = await apiFetch('/api/ml/apply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.message || ('HTTP ' + resp.status));
+  return data;
+}
+
+export async function runMlQuickScore() {
+  const resp = await apiFetch('/api/ml/quick-score', { method: 'POST' });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.message || ('HTTP ' + resp.status));
+  return data;
+}
+
 export async function fetchSkillsRegistry() {
   const resp = await apiFetch('/api/skills/registry');
   if (!resp.ok) throw new Error('Failed to fetch skill registry: ' + resp.statusText);

@@ -77,6 +77,81 @@ impl CodeGraphDb {
         Ok(())
     }
 
+    /// Returns up to `per_symbol_limit` unique callee leaf names per symbol ID.
+    pub fn get_top_callees_for_symbols(
+        &self,
+        symbol_ids: &[&str],
+        per_symbol_limit: usize,
+    ) -> Result<HashMap<String, Vec<String>>> {
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        if symbol_ids.is_empty() || per_symbol_limit == 0 {
+            return Ok(out);
+        }
+        for chunk in symbol_ids.chunks(PHASE2_BIND_CHUNK_SIZE) {
+            let placeholders = (1..=chunk.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT source_id, target_id
+                 FROM symbol_edges
+                 WHERE source_id IN ({placeholders})
+                   AND edge_type IN ('calls', 'dynamic_dispatch')
+                 ORDER BY confidence DESC, weight DESC"
+            );
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let rows = stmt.query_map(params_from_iter(chunk.iter().copied()), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for r in rows {
+                let (src, tgt) = r?;
+                let list = out.entry(src).or_default();
+                if list.len() >= per_symbol_limit {
+                    continue;
+                }
+                let parts: Vec<&str> = tgt.split("::").collect();
+                let leaf = if parts.len() >= 3 {
+                    parts[2]
+                } else {
+                    parts.last().copied().unwrap_or(&tgt)
+                }
+                .trim();
+                if !leaf.is_empty() && !list.iter().any(|existing| existing == leaf) {
+                    list.push(leaf.to_string());
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Deletes symbol/chunk vectors belonging to stale embedding models once the active model works.
+    pub fn purge_stale_model_vectors(&self, active_model_version: &str) -> Result<usize> {
+        let has_stale: i64 = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM symbol_vectors WHERE model_version != ?1 LIMIT 1)
+                 OR EXISTS(SELECT 1 FROM chunk_vectors WHERE model_version != ?1 LIMIT 1)",
+            params![active_model_version],
+            |row| row.get(0),
+        )?;
+        if has_stale == 0 {
+            return Ok(0);
+        }
+        let del_syms = self.conn.execute(
+            "DELETE FROM symbol_vectors WHERE model_version != ?1",
+            params![active_model_version],
+        )?;
+        let del_chunks = self.conn.execute(
+            "DELETE FROM chunk_vectors WHERE model_version != ?1",
+            params![active_model_version],
+        )?;
+        if del_syms > 0 {
+            invalidate_table_cache(&self.conn, "symbol_vectors");
+        }
+        if del_chunks > 0 {
+            invalidate_table_cache(&self.conn, "chunk_vectors");
+        }
+        Ok(del_syms + del_chunks)
+    }
+
     pub fn invalidate_vector_cache(&self, table_name: &'static str) {
         invalidate_table_cache(&self.conn, table_name);
     }
@@ -101,7 +176,7 @@ impl CodeGraphDb {
         limit: usize,
     ) -> Result<Vec<SymbolWithContextRow>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT s.id, s.name, s.kind, s.file_path, s.signature, s.parent, s.receiver
+            "SELECT s.id, s.name, s.kind, s.file_path, s.signature, s.parent, s.receiver, s.doc_comment
              FROM symbols s
              LEFT JOIN symbol_vectors v ON s.id = v.symbol_id
              WHERE v.symbol_id IS NULL
@@ -116,6 +191,7 @@ impl CodeGraphDb {
                 row.get(4)?,
                 row.get(5)?,
                 row.get(6)?,
+                row.get(7)?,
             ))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
@@ -147,7 +223,7 @@ impl CodeGraphDb {
         model_version: &str,
     ) -> Result<Vec<SymbolWithContextRow>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT s.id, s.name, s.kind, s.file_path, s.signature, s.parent, s.receiver
+            "SELECT s.id, s.name, s.kind, s.file_path, s.signature, s.parent, s.receiver, s.doc_comment
              FROM symbols s
              LEFT JOIN symbol_vectors v ON s.id = v.symbol_id
              LEFT JOIN files f ON s.file_path = f.path
@@ -164,6 +240,7 @@ impl CodeGraphDb {
                 row.get(4)?,
                 row.get(5)?,
                 row.get(6)?,
+                row.get(7)?,
             ))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
@@ -185,7 +262,7 @@ impl CodeGraphDb {
             .join(", ");
         let limit_idx = unique.len() + 2;
         let sql = format!(
-            "SELECT s.id, s.name, s.kind, s.file_path, s.signature, s.parent, s.receiver
+            "SELECT s.id, s.name, s.kind, s.file_path, s.signature, s.parent, s.receiver, s.doc_comment
              FROM symbols s
              LEFT JOIN symbol_vectors v ON s.id = v.symbol_id
              LEFT JOIN files f ON s.file_path = f.path
@@ -210,6 +287,7 @@ impl CodeGraphDb {
                 row.get(4)?,
                 row.get(5)?,
                 row.get(6)?,
+                row.get(7)?,
             ))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)

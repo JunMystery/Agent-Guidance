@@ -232,13 +232,13 @@ mod tests {
         assert!(text.contains("[Rule:task_pipeline (Default Rule)]") && text.contains("User RULES take precedence") && text.contains("Initial output."));
 
         for (tool, raw, expected_substr) in [
-            ("project_context", "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.", "function-aware"),
-            ("project_context", "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.", "function-aware"),
+            ("project_context", "Read bounded code (max 300 LOC). Files >= 300 LOC are monolithic: decompose into sub-modules (< 150 LOC) rather than adding code.", "MCP-first"),
+            ("project_context", "Read bounded code (max 300 lines/read for token budget). Files > 300 LOC trigger a soft cohesion check; prioritize splitting long/complex functions and grouping by domain/feature.", "reusable"),
             ("project_context", "My custom project rule", "My custom project rule"),
             ("guidance", "Lookup architecture standards, official docs, isolate tests from live/prod data, and run empirical verification + static linters (clippy/eslint/ruff/golangci-lint) before claiming success.", "add tests for new logic/bug fixes"),
             ("task_pipeline", "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, and respect project-adaptive soft cohesion thresholds.", "reusable assets"),
             ("select_skills", "Load only confirmed domain skills. Skip irrelevant skills to preserve context tokens.", "Auto Skill Selection"),
-            ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.", "design tokens/assets"),
+            ("project_context", "Read bounded code (function-aware: default 400L whole-file, up to 800L per symbol). Review cohesion, function complexity, and repo conventions rather than splitting blindly.", "base classes"),
             ("workflow_gate", "Batch-authorize file edits upfront. Thresholds adapt to the project (.agent-guidance.toml / calibrated baseline)—split only by real repo structure and cohesion.", "REUSE_ABSTRACTION_REMINDER"),
             ("task_pipeline", "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Reset phase state, inspect real project topology, plan around reusable assets/components/functions over hardcoded code, and respect project-adaptive soft cohesion thresholds.", "Critically challenge"),
             ("task_pipeline", "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; trace related features & overlapping impacts; stay on every approved plan item until fully complete and verified (no premature stop). Plan around reusable assets/components/functions and project-adaptive cohesion.", "base classes"),
@@ -267,7 +267,28 @@ mod tests {
         v3_default.schema_version = Some(3);
         let upgraded_v3 = ToolRulesConfig::upgrade_legacy_rule("workflow_gate", &v3_default);
         assert!(upgraded_v3.rule.contains("REUSE_ABSTRACTION_REMINDER"));
-        assert_eq!(upgraded_v3.schema_version, Some(4));
+        assert_eq!(upgraded_v3.schema_version, Some(ToolRuleItem::CURRENT_SCHEMA_VERSION));
+
+        let mut v4_default = ToolRuleItem::new_default(true, "Old v4 default text");
+        v4_default.schema_version = Some(4);
+        let upgraded_v4 = ToolRulesConfig::upgrade_legacy_rule("project_context", &v4_default);
+        assert!(upgraded_v4.rule.contains("MCP-first"));
+        assert_eq!(upgraded_v4.schema_version, Some(ToolRuleItem::CURRENT_SCHEMA_VERSION));
+
+        let mut v5_default = ToolRuleItem::new_default(true, "Old v5 default text");
+        v5_default.schema_version = Some(5);
+        let upgraded_v5 = ToolRulesConfig::upgrade_legacy_rule("workflow_gate", &v5_default);
+        assert!(upgraded_v5.rule.contains("Edge Cases & Failure Modes") && upgraded_v5.rule.contains("smallest complete change"));
+        assert_eq!(upgraded_v5.schema_version, Some(ToolRuleItem::CURRENT_SCHEMA_VERSION));
+
+        let upgraded_v5_task = ToolRulesConfig::upgrade_legacy_rule(
+            "task_pipeline",
+            &ToolRuleItem::new(true, "CALL FIRST before coding (pass task/query in concise English; keep user replies in user's language). Critically challenge flawed premises, hidden risks, or unjustified scope with trade-offs upfront; trace related features & overlapping impacts; stay on every approved plan item until fully complete and verified (no premature stop). Check existing base classes, abstract classes, interfaces, traits/protocols, shared modules, and reusable assets before proposing new files/classes."),
+        );
+        assert!(upgraded_v5_task.rule.contains("avoid over-engineering") && upgraded_v5_task.rule.contains("function edge cases"));
+        assert_eq!(upgraded_v5_task.schema_version, Some(ToolRuleItem::CURRENT_SCHEMA_VERSION));
+        assert!(upgraded_v4.rule.contains("MCP-first"));
+        assert_eq!(upgraded_v4.schema_version, Some(ToolRuleItem::CURRENT_SCHEMA_VERSION));
 
         let mut v2_custom = ToolRuleItem::new(true, "My preserved custom rule");
         v2_custom.source = Some("custom".to_string());

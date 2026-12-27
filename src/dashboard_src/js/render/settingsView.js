@@ -1,6 +1,7 @@
 import { fetchServerConfig, saveServerConfig, testServerConnection } from '../api.js';
 import { showAlert } from '../dialog.js';
 import { escapeHtml } from '../dom.js';
+import { initMlSettingsView } from './mlSettingsView.js';
 
 let initialized = false;
 let clearApiKeyRequested = false;
@@ -27,7 +28,7 @@ export async function initSettingsView() {
     clearApiKeyRequested = false;
   });
 
-  await loadCurrentConfig();
+  await Promise.all([loadCurrentConfig(), initMlSettingsView()]);
 }
 
 async function loadCurrentConfig() {

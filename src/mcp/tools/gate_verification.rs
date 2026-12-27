@@ -18,16 +18,24 @@ fn record_verification_failure(
         state,
     );
     let has_tracked_files = !fp.files_hash.is_empty();
+    let prev_sig = state.last_failure_signature.clone();
+    let cur_sig = fp.signature_hash.clone();
     let (repeat_count, files_unchanged) = state.record_failure_signature(
         fp.signature_hash,
         fp.summary.clone(),
         fp.files_hash,
     );
     let max_attempts = state.effective_max_fix_attempts();
+    let max_distinct = state.effective_max_distinct_failures().max(max_attempts);
     let total_sig_failures: u32 = state.failure_signature_counts.values().sum();
+    let is_oscillating = repeat_count >= 2
+        && total_sig_failures >= max_attempts
+        && prev_sig
+            .as_deref()
+            .is_some_and(|prev| prev != cur_sig.as_str());
     // Keep `fix_attempts` owned solely by `set_stage("Fix")`; `pass_verification` enforces
-    // both repeated-signature and total consecutive failure ceilings at `max_attempts`.
-    if repeat_count >= max_attempts || total_sig_failures >= max_attempts {
+    // repeated-signature / A->B->A oscillation ceiling at `max_attempts` (3) and distinct ceiling at `max_distinct` (5).
+    if repeat_count >= max_attempts || is_oscillating || total_sig_failures >= max_distinct {
         let file_note = if !has_tracked_files {
             "No tracked code edits recorded between attempts."
         } else if files_unchanged {
@@ -38,8 +46,8 @@ fn record_verification_failure(
         state.trip_circuit_breaker();
         let _ = state.auto_checkpoint(proj_path);
         return Err(format!(
-            "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (CIRCUIT_BREAKER_TRIPPED) | Repeated Failure: {}/{} | Total Failures: {}\n- Signature: `{}`\n- Workspace State: {}\n\nCircuit breaker tripped (repeated/oscillation failure or consecutive verification failure ceiling reached). Stage reset to `Ask_Revise`, `plan_approved=false`, and file leases released. Inspect diffs with `session_continuity(operation=\"diff\")`, revert with `workflow_gate(action=\"rollback\")`, or ask the user before continuing.",
-            repeat_count, max_attempts, total_sig_failures, fp.summary, file_note
+            "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (CIRCUIT_BREAKER_TRIPPED) | Repeated Failure: {}/{} | Total Failures: {}/{}\n- Signature: `{}`\n- Workspace State: {}\n\nCircuit breaker tripped (repeated/oscillation failure or distinct verification failure ceiling reached). Stage reset to `Ask_Revise`, `plan_approved=false`, and file leases released. Inspect diffs with `session_continuity(operation=\"diff\")`, revert with `workflow_gate(action=\"rollback\")`, or ask the user before continuing.",
+            repeat_count, max_attempts, total_sig_failures, max_distinct, fp.summary, file_note
         ));
     }
     let _ = state.auto_checkpoint(proj_path);
@@ -260,7 +268,8 @@ pub(crate) fn handle_pass_verification(
         .and_then(|v| v.as_str());
 
     let mut exit_code_val: Option<i64> = None;
-    if let Some(exit_val) = arguments.get("exit_code").filter(|v| !v.is_null()) {
+    let raw_exit_arg = arguments.get("exit_code").filter(|v| !v.is_null());
+    if let Some(exit_val) = raw_exit_arg {
         let Some(code) = exit_val.as_i64() else {
             state.verification_passed = false;
             let _ = state.auto_checkpoint(proj_path);
@@ -286,6 +295,10 @@ pub(crate) fn handle_pass_verification(
                 format_self_repair_directive(state)
             );
         }
+    } else if state.verification_command.is_some() {
+        state.verification_passed = false;
+        let _ = state.auto_checkpoint(proj_path);
+        return "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (VERIFICATION_EXIT_CODE_MISSING)\n\nExplicit integer `exit_code` is required when a verification contract is registered.".to_string();
     }
 
     if let Some(expected_kw) = state
@@ -348,6 +361,19 @@ pub(crate) fn handle_pass_verification(
         );
     }
 
+    let justification = arguments.get("justification").and_then(|v| v.as_str());
+    let integrity_advisories = match check_test_integrity_against_snapshots(proj_path, state, justification) {
+        Ok(advs) => advs,
+        Err(reason) => {
+            state.verification_passed = false;
+            let _ = state.auto_checkpoint(proj_path);
+            return format!(
+                "# Workflow Gate: [pass_verification]\n\nStatus: BLOCKED (TEST_INTEGRITY_VIOLATION)\n\n{}\n\nRestore skipped/ignored tests, or pass an explicit `justification` (>= 10 chars) if disabling a test is intentional.",
+                reason
+            );
+        }
+    };
+
     state.verification_passed = true;
     state.fix_attempts = 0;
     state.clear_failure_tracking();
@@ -400,10 +426,121 @@ pub(crate) fn handle_pass_verification(
                 .join("\n")
         )
     };
+    let integrity_note = if integrity_advisories.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\n### Test Integrity Advisory\n{}",
+            integrity_advisories.join("\n")
+        )
+    };
     format!(
-        "# Workflow Gate: [pass_verification]\n\nStatus: {} | Plan Approved: {} | Stage: {} | Verification Passed: true | Fix Attempts: 0\n\nVerification passed and recorded in session checkpoint.{}{}",
-        status_label, state.plan_approved, state.workflow_stage, related_note, plan_note
+        "# Workflow Gate: [pass_verification]\n\nStatus: {} | Plan Approved: {} | Stage: {} | Verification Passed: true | Fix Attempts: 0\n\nVerification passed and recorded in session checkpoint.{}{}{}",
+        status_label, state.plan_approved, state.workflow_stage, related_note, integrity_note, plan_note
     )
+}
+
+fn count_skip_directives(content: &str) -> usize {
+    const MARKERS: &[&str] = &[
+        "#[ignore",
+        ".skip(",
+        "xit(",
+        "xdescribe(",
+        "xtest(",
+        "@pytest.mark.skip",
+        "@unittest.skip",
+        "t.skip(",
+        "t.skipf(",
+        "t.skipnow(",
+    ];
+    content
+        .lines()
+        .filter(|raw| {
+            let t = raw.trim();
+            !t.is_empty() && !t.starts_with("//") && (!t.starts_with('#') || t.starts_with("#["))
+        })
+        .map(|raw| {
+            let low = raw.to_ascii_lowercase();
+            MARKERS.iter().filter(|m| low.contains(**m)).count()
+        })
+        .sum()
+}
+
+fn count_assertion_markers(content: &str) -> usize {
+    const MARKERS: &[&str] = &["assert", "expect(", "t.error", "t.fatal"];
+    content
+        .lines()
+        .map(|raw| {
+            let low = raw.trim().to_ascii_lowercase();
+            if low.starts_with("//") || low.starts_with('#') {
+                0
+            } else {
+                MARKERS.iter().filter(|m| low.contains(**m)).count()
+            }
+        })
+        .sum()
+}
+
+fn check_test_integrity_against_snapshots(
+    proj_path: &Path,
+    state: &ServerState,
+    justification: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let snap_dir = crate::mcp::snapshots::get_session_snapshot_dir(proj_path, &state.session_id);
+    let has_justification = justification.map(str::trim).is_some_and(|j| j.len() >= 10);
+    let mut seen = std::collections::HashSet::new();
+    let mut advisories = Vec::new();
+    let mut violations = Vec::new();
+
+    for rel in state.modified_files.iter().chain(state.authorized_files.iter()) {
+        let norm = rel.replace('\\', "/");
+        let is_test_path = crate::context::ast::metrics::is_test_file_path(&norm);
+        if !seen.insert(norm.clone()) || (!is_test_path && !norm.ends_with(".rs")) {
+            continue;
+        }
+        let snap_path = snap_dir.join(&norm);
+        let cur_path = proj_path.join(&norm);
+        let (Ok(before), Ok(after)) = (
+            std::fs::read_to_string(&snap_path),
+            std::fs::read_to_string(&cur_path),
+        ) else {
+            continue;
+        };
+        if !is_test_path
+            && !before.contains("#[test]")
+            && !after.contains("#[test]")
+            && !before.contains("#[cfg(test)]")
+            && !after.contains("#[cfg(test)]")
+        {
+            continue;
+        }
+        let before_skips = count_skip_directives(&before);
+        let after_skips = count_skip_directives(&after);
+        if after_skips > before_skips && !has_justification {
+            violations.push(format!(
+                "- `{}` added {} new skip/ignore directive(s) ({} -> {}).",
+                norm,
+                after_skips - before_skips,
+                before_skips,
+                after_skips
+            ));
+        }
+        let before_asserts = count_assertion_markers(&before);
+        let after_asserts = count_assertion_markers(&after);
+        if before_asserts > 0 && after_asserts == 0 {
+            advisories.push(format!(
+                "- `{}` dropped from {} assertion marker(s) to 0; confirm coverage was moved intentionally.",
+                norm, before_asserts
+            ));
+        }
+    }
+    if !violations.is_empty() {
+        return Err(format!(
+            "Newly added test skip/ignore directives detected without justification:\n{}",
+            violations.join("\n")
+        ));
+    }
+    Ok(advisories)
 }
 
 #[cfg(test)]
@@ -470,5 +607,100 @@ mod tests {
         assert!(output_indicates_failure(
             "thread 'worker' panicked at 'boom', src/lib.rs:3:1"
         ));
+    }
+
+    #[test]
+    fn test_pass_verification_requires_exit_code_and_checks_test_integrity() {
+        let dir = std::env::temp_dir().join(format!(
+            "ag_verify_int_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        let test_file = dir.join("tests/sample.test.js");
+        std::fs::write(&test_file, "test('a', () => { assert.equal(1, 1); });\n").unwrap();
+
+        let mut state = ServerState::new();
+        state.verification_command = Some("node --test".to_string());
+        state.expected_output_keyword = Some("pass".to_string());
+        let missing_exit = handle_pass_verification(
+            &serde_json::json!({ "verification_output": "pass 1" }),
+            &mut state,
+            &dir,
+        );
+        assert!(missing_exit.contains("VERIFICATION_EXIT_CODE_MISSING"), "got: {missing_exit}");
+
+        crate::mcp::snapshots::create_file_snapshot(&dir, "tests/sample.test.js", &state.session_id).unwrap();
+        state.record_modified_file("tests/sample.test.js");
+        std::fs::write(&test_file, "test.skip('a', () => { assert.equal(1, 1); });\n").unwrap();
+        let skipped = handle_pass_verification(
+            &serde_json::json!({ "exit_code": 0, "verification_output": "pass 1" }),
+            &mut state,
+            &dir,
+        );
+        assert!(skipped.contains("TEST_INTEGRITY_VIOLATION"), "got: {skipped}");
+
+        let allowed = handle_pass_verification(
+            &serde_json::json!({ "exit_code": 0, "verification_output": "pass 1", "justification": "Temporarily skipped pending upstream fix" }),
+            &mut state,
+            &dir,
+        );
+        assert!(allowed.contains("Status: PASSED"), "got: {allowed}");
+
+        std::fs::write(&test_file, "test('a', () => { /* empty */ });\n").unwrap();
+        let zero_assert = handle_pass_verification(
+            &serde_json::json!({ "exit_code": 0, "verification_output": "pass 1" }),
+            &mut state,
+            &dir,
+        );
+        assert!(zero_assert.contains("Status: PASSED") && zero_assert.contains("assertion marker"), "got: {zero_assert}");
+
+        // Inline Rust #[cfg(test)] inside src/lib.rs must also be checked for newly added #[ignore]
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let lib_rs = dir.join("src/lib.rs");
+        std::fs::write(&lib_rs, "pub fn f() {}\n#[cfg(test)]\nmod t { #[test] fn ok() { assert_eq!(1, 1); } }\n").unwrap();
+        crate::mcp::snapshots::create_file_snapshot(&dir, "src/lib.rs", &state.session_id).unwrap();
+        state.record_modified_file("src/lib.rs");
+        std::fs::write(&lib_rs, "pub fn f() {}\n#[cfg(test)]\nmod t { #[test] #[ignore(\"skip\")] fn ok() { assert_eq!(1, 1); } }\n").unwrap();
+        let inline_skip = handle_pass_verification(
+            &serde_json::json!({ "exit_code": 0, "verification_output": "pass 1" }),
+            &mut state,
+            &dir,
+        );
+        assert!(inline_skip.contains("TEST_INTEGRITY_VIOLATION") && inline_skip.contains("src/lib.rs"), "got: {inline_skip}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_distinct_failures_trip_at_five_not_three() {
+        let dir = std::env::temp_dir().join(format!(
+            "ag_verify_distinct_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = ServerState::new();
+        for i in 1..=4 {
+            let res = record_verification_failure(
+                &mut state,
+                &dir,
+                Some(&format!("ERROR: distinct_case_{i} failed")),
+                Some(1),
+                "failed",
+            );
+            assert!(res.is_ok(), "distinct failure {i} must not trip early: {res:?}");
+        }
+        let fifth = record_verification_failure(
+            &mut state,
+            &dir,
+            Some("ERROR: distinct_case_5 failed"),
+            Some(1),
+            "failed",
+        );
+        assert!(fifth.is_err() && fifth.unwrap_err().contains("Total Failures: 5/5"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

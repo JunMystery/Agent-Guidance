@@ -102,7 +102,58 @@ fn test_onnx_model_discovery_precedence_subdir_direct_and_dylib() {
     let opts = super::model::infer_custom_onnx_options(&direct_file);
     assert_eq!((opts.model_id.as_str(), opts.pooling, opts.prompt_style), ("e5-small-v2", PoolingMode::Mean, super::model::PromptStyle::E5Prefix));
     let arctic_opts = super::model::infer_custom_onnx_options(std::path::Path::new("models/snowflake-arctic-embed-s"));
-    assert_eq!((arctic_opts.model_id.as_str(), arctic_opts.pooling), (super::model::DEFAULT_EMBEDDING_MODEL_ID, PoolingMode::Cls));
+    assert_eq!((arctic_opts.model_id.as_str(), arctic_opts.pooling, arctic_opts.prompt_style), (super::model::LEGACY_ARCTIC_MODEL_ID, PoolingMode::Cls, super::model::PromptStyle::ArcticQuery));
+    let bge_m3_opts = super::model::infer_custom_onnx_options(std::path::Path::new("BAAI/bge-m3"));
+    assert_eq!((bge_m3_opts.pooling, bge_m3_opts.prompt_style), (PoolingMode::Cls, super::model::PromptStyle::None));
+
+    // Config-driven repo resolution must infer repo-specific ONNX file instead of forcing Jina's file
+    let arctic_cfg = crate::config::GlobalMlConfig {
+        embedding_repo: Some("Snowflake/snowflake-arctic-embed-s".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        super::model::resolved_embedding_onnx_file_opt_from(&arctic_cfg, "Snowflake/snowflake-arctic-embed-s").as_deref(),
+        Some("onnx/model_int8.onnx")
+    );
+    assert_eq!(
+        super::model::config_embedding_onnx_file_opt(&arctic_cfg, "Snowflake/snowflake-arctic-embed-s").as_deref(),
+        Some("onnx/model_int8.onnx")
+    );
+    assert!(!super::model::is_default_embedding_config(&arctic_cfg));
+    assert!(super::model::is_default_embedding_config(&crate::config::GlobalMlConfig::default()));
+
+    // Exact HF lookup must not silently fall back to a different precision file
+    let hf_root = temp_dir.join("hf_cache_emb");
+    let snap = hf_root
+        .join("models--owner--exact-emb")
+        .join("snapshots")
+        .join("rev1");
+    std::fs::create_dir_all(snap.join("onnx")).unwrap();
+    std::fs::create_dir_all(hf_root.join("models--owner--exact-emb").join("refs")).unwrap();
+    std::fs::write(hf_root.join("models--owner--exact-emb").join("refs").join("main"), b"rev1").unwrap();
+    std::fs::write(snap.join("tokenizer.json"), b"{}").unwrap();
+    std::fs::write(snap.join("onnx").join("model_int8.onnx"), b"dummy").unwrap();
+    let hf_cache = hf_hub::Cache::new(hf_root);
+    assert!(super::model::find_hf_onnx_files_in_repo_exact(&hf_cache, "owner/exact-emb", "onnx/model_int8.onnx").is_some());
+    assert!(super::model::find_hf_onnx_files_in_repo_exact(&hf_cache, "owner/exact-emb", "onnx/model.onnx").is_none());
+    assert!(super::model::find_hf_onnx_files_in_repo_preferred(&hf_cache, "owner/exact-emb", Some("onnx/model.onnx")).is_some());
+
+    // Legacy TOML config lacking [ml] parses cleanly; GlobalMlConfig round-trips
+    let legacy_cfg: crate::config::AppConfig = toml::from_str("[server]\nmode = \"local\"\n").unwrap();
+    assert_eq!(legacy_cfg.ml, crate::config::GlobalMlConfig::default());
+    let mut cfg_with_ml = legacy_cfg;
+    cfg_with_ml.ml.embedding_preset = Some("jina-code-fp16".to_string());
+    cfg_with_ml.ml.reranker_preset = Some("bge-large-fp32".to_string());
+    let encoded = toml::to_string_pretty(&cfg_with_ml).unwrap();
+    let decoded: crate::config::AppConfig = toml::from_str(&encoded).unwrap();
+    assert_eq!(decoded.ml, cfg_with_ml.ml);
+
+    // Strict load against missing local path must fail cleanly without panicking
+    let missing_ml = crate::config::GlobalMlConfig {
+        embedding_local_path: Some(temp_dir.join("missing_model_dir").to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    assert!(super::model::EmbeddingModel::load_strict_for_ml_config(&missing_ml).is_err());
 
     // dylib resolution + idempotent runtime readiness
     let missing_file = temp_dir.join("nonexistent_onnxruntime.dll");

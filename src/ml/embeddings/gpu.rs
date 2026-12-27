@@ -7,7 +7,7 @@ use super::cache::{cached_model, warmup_cache};
 /// GPU VRAM-Resident 2D Tensor Matrix for sub-0.1ms Skill Matching
 #[derive(Clone, Debug)]
 pub struct GpuSkillMatrix {
-    pub matrix: Tensor, // [N, 384] normalized vectors on GPU/CPU device
+    pub matrix: Tensor, // [N, dim] normalized vectors on GPU/CPU device (768 default)
     pub count: usize,
     pub dim: usize,
     pub fingerprint: u64,

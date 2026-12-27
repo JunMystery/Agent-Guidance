@@ -127,22 +127,31 @@ pub fn build_subgraph_bundle(
         None => return Ok(None),
     };
 
-    // 2. Count total callers & fetch top callers (1-hop inbound calls only, excluding self-recursion)
-    let total_callers_count: usize = db
+    // 2. Count total callers & fetch top callers (1-hop calls + dynamic_dispatch, excluding self-recursion)
+    let (direct_callers_count, dispatch_callers_count): (usize, usize) = db
         .conn
         .query_row(
-            "SELECT COUNT(*) FROM symbol_edges WHERE (target_id = ?1 OR target_id = ?2) AND edge_type = 'calls' AND source_id != ?1 AND source_id != ?2",
+            "SELECT
+                COALESCE(SUM(CASE WHEN edge_type = 'calls' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN edge_type = 'dynamic_dispatch' THEN 1 ELSE 0 END), 0)
+             FROM symbol_edges
+             WHERE (target_id = ?1 OR target_id = ?2)
+               AND edge_type IN ('calls', 'dynamic_dispatch')
+               AND source_id != ?1 AND source_id != ?2",
             rusqlite::params![target.id, target.name],
-            |r| Ok(r.get::<_, i64>(0)? as usize),
+            |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize)),
         )
-        .unwrap_or(0);
+        .unwrap_or((0, 0));
+    let total_callers_count = direct_callers_count + dispatch_callers_count;
 
     let mut callers_stmt = db.conn.prepare(
         "SELECT s.name, s.file_path, COALESCE(e.call_line, s.start_line), e.edge_type, e.weight
          FROM symbol_edges e
          JOIN symbols s ON e.source_id = s.id
-         WHERE (e.target_id = ?1 OR e.target_id = ?2) AND e.edge_type = 'calls' AND s.id != ?1 AND s.id != ?2
-         ORDER BY (e.call_line IS NOT NULL) DESC, e.weight DESC, e.call_line ASC
+         WHERE (e.target_id = ?1 OR e.target_id = ?2)
+           AND e.edge_type IN ('calls', 'dynamic_dispatch')
+           AND s.id != ?1 AND s.id != ?2
+         ORDER BY (e.edge_type = 'calls') DESC, (e.call_line IS NOT NULL) DESC, e.weight DESC, e.call_line ASC
          LIMIT 25",
     )?;
 
@@ -166,22 +175,31 @@ pub fn build_subgraph_bundle(
         })
         .collect();
 
-    // 3. Count total callees & fetch top callees (1-hop outbound calls only, excluding self-recursion)
-    let total_callees_count: usize = db
+    // 3. Count total callees & fetch top callees (1-hop calls + dynamic_dispatch, excluding self-recursion)
+    let (direct_callees_count, dispatch_callees_count): (usize, usize) = db
         .conn
         .query_row(
-            "SELECT COUNT(*) FROM symbol_edges WHERE (source_id = ?1 OR source_id = ?2) AND edge_type = 'calls' AND target_id != ?1 AND target_id != ?2",
+            "SELECT
+                COALESCE(SUM(CASE WHEN edge_type = 'calls' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN edge_type = 'dynamic_dispatch' THEN 1 ELSE 0 END), 0)
+             FROM symbol_edges
+             WHERE (source_id = ?1 OR source_id = ?2)
+               AND edge_type IN ('calls', 'dynamic_dispatch')
+               AND target_id != ?1 AND target_id != ?2",
             rusqlite::params![target.id, target.name],
-            |r| Ok(r.get::<_, i64>(0)? as usize),
+            |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize)),
         )
-        .unwrap_or(0);
+        .unwrap_or((0, 0));
+    let total_callees_count = direct_callees_count + dispatch_callees_count;
 
     let mut callees_stmt = db.conn.prepare(
         "SELECT s.name, s.file_path, s.start_line, s.end_line, e.edge_type, e.weight
          FROM symbol_edges e
          JOIN symbols s ON e.target_id = s.id
-         WHERE (e.source_id = ?1 OR e.source_id = ?2) AND e.edge_type = 'calls' AND s.id != ?1 AND s.id != ?2
-         ORDER BY e.weight DESC, s.start_line ASC
+         WHERE (e.source_id = ?1 OR e.source_id = ?2)
+           AND e.edge_type IN ('calls', 'dynamic_dispatch')
+           AND s.id != ?1 AND s.id != ?2
+         ORDER BY (e.edge_type = 'calls') DESC, e.weight DESC, s.start_line ASC
          LIMIT 28",
     )?;
 
@@ -205,9 +223,11 @@ pub fn build_subgraph_bundle(
         })
         .collect();
 
-    // 4. Calculate blast radius accurately from full counts
-    let (blast_radius_score, risk_level_str) =
-        compute_blast_radius(total_callers_count, total_callees_count);
+    // 4. Cap dynamic_dispatch contribution so high-implementor traits do not falsely inflate risk to HIGH.
+    let (blast_radius_score, risk_level_str) = compute_blast_radius(
+        direct_callers_count + dispatch_callers_count.min(3),
+        direct_callees_count + dispatch_callees_count.min(3),
+    );
     let risk_level = risk_level_str.to_string();
 
     // 5. Budget distribution

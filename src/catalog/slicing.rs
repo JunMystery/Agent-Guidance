@@ -92,17 +92,42 @@ pub fn split_markdown_into_sections(md: &str) -> Vec<MarkdownSection> {
     sections
 }
 
-const SLICE_TOKEN_BUDGET: usize = 2400;
+pub const SLICE_TOKEN_BUDGET: usize = 800;
+
+/// Truncates compressed skill markdown to `token_budget` tokens without splitting UTF-8 or leaving an unclosed fence.
+pub fn truncate_markdown_to_token_budget(md: &str, token_budget: usize) -> String {
+    if crate::optimizer::compressor::estimate_tokens(md, false) <= token_budget {
+        return md.to_string();
+    }
+    let note = format!(
+        "\n\n[ag: Skill slice capped at {} tokens; call guidance(operation=\"get\", identifier=\"<skill>\") without task for full content]",
+        token_budget
+    );
+    let byte_budget = token_budget.saturating_mul(4).saturating_sub(note.len() + 8);
+    let mut sliced = crate::mcp::tools::truncate_bytes_safe(md, byte_budget);
+    if let Some(nl) = sliced.rfind('\n')
+        && nl * 5 >= byte_budget * 3
+    {
+        sliced = &sliced[..nl];
+    }
+    let fence_count = sliced
+        .lines()
+        .filter(|l| l.trim_start().starts_with("```"))
+        .count();
+    let close_fence = if fence_count % 2 == 1 { "\n```" } else { "" };
+    format!("{}{}{}", sliced, close_fence, note)
+}
 
 /// Slices a raw Markdown skill document by task context using fast token-overlap and title relevance scoring.
 /// Returns the top-k most relevant sections compressed to preserve instructions without destructive truncation (< 1ms).
 pub fn slice_skill_markdown(raw_md: &str, task: &str, top_k: usize) -> String {
     let clean_md = strip_yaml_frontmatter(raw_md);
 
-    // If skill is compact (<= 250 LOC AND <= SLICE_TOKEN_BUDGET tokens), preserve full instructions without slicing.
-    if (clean_md.lines().count() <= 250
-        && crate::optimizer::compressor::estimate_tokens(clean_md, false) <= SLICE_TOKEN_BUDGET)
-        || task.trim().is_empty()
+    // If task is empty, preserve full compressed instructions for `guidance(operation="get")`.
+    // Otherwise only skip slicing when the full document already fits within `SLICE_TOKEN_BUDGET`.
+    if task.trim().is_empty()
+        || (clean_md.lines().count() <= 250
+            && crate::optimizer::compressor::estimate_tokens(clean_md, false) <= SLICE_TOKEN_BUDGET)
     {
         return compress_markdown(clean_md);
     }
@@ -114,8 +139,8 @@ pub fn slice_skill_markdown(raw_md: &str, task: &str, top_k: usize) -> String {
 
     let effective_top_k = top_k.max(5);
 
-    if sections.len() <= effective_top_k {
-        return compress_markdown(clean_md);
+    if sections.is_empty() {
+        return truncate_markdown_to_token_budget(&compress_markdown(clean_md), SLICE_TOKEN_BUDGET);
     }
 
     // Extract significant keywords from task (len >= 3, excluding common stop words)
@@ -133,6 +158,11 @@ pub fn slice_skill_markdown(raw_md: &str, task: &str, top_k: usize) -> String {
         for s in secs {
             let comp = compress_markdown(&s.content);
             let toks = crate::optimizer::compressor::estimate_tokens(&comp, false);
+            if acc.is_empty() && toks > SLICE_TOKEN_BUDGET {
+                let capped = truncate_markdown_to_token_budget(&comp, SLICE_TOKEN_BUDGET);
+                acc.push(format!("#### {}\n{}", s.title, capped));
+                break;
+            }
             if !acc.is_empty() && token_acc + toks > SLICE_TOKEN_BUDGET {
                 break;
             }
@@ -263,6 +293,24 @@ mod tests {
         assert!(prose.lines().count() <= 250 && crate::optimizer::compressor::estimate_tokens(&prose, false) > SLICE_TOKEN_BUDGET);
         let sliced = slice_skill_markdown(&prose, "jwt auth flow", 5);
         assert!(sliced.contains("Target Auth Flow"));
-        assert!(crate::optimizer::compressor::estimate_tokens(&sliced, false) <= SLICE_TOKEN_BUDGET + 50);
+        assert!(crate::optimizer::compressor::estimate_tokens(&sliced, false) <= SLICE_TOKEN_BUDGET + 60);
+
+        // <= 5 sections and oversized first section must still obey SLICE_TOKEN_BUDGET
+        let huge_first = format!(
+            "# Skill\n\n## Huge First\n{}\n\n## Second\nShort note.\n",
+            "Detailed authentication rule sentence explaining token validation carefully. ".repeat(80)
+        );
+        let capped_huge = slice_skill_markdown(&huge_first, "authentication rule", 5);
+        assert!(capped_huge.contains("Huge First"));
+        assert!(capped_huge.contains("Skill slice capped"));
+        assert!(
+            crate::optimizer::compressor::estimate_tokens(&capped_huge, false) <= SLICE_TOKEN_BUDGET + 80,
+            "got {} tokens",
+            crate::optimizer::compressor::estimate_tokens(&capped_huge, false)
+        );
+
+        // Empty task preserves full content for guidance(operation="get")
+        let full = slice_skill_markdown(&huge_first, "", 5);
+        assert!(full.contains("Second") && !full.contains("Skill slice capped"));
     }
 }

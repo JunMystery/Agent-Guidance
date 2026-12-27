@@ -7,7 +7,8 @@ mod tests {
     use crate::context::indexer::embedder::{
         active_embedding_model_version, embed_chunks_batched, embed_chunks_batched_with_model,
         embed_symbols_batched, embed_symbols_batched_with_model, format_chunk_passage,
-        format_symbol_passage, CHUNK_PASSAGE_MAX_CHARS, DEFAULT_EMBEDDING_MODEL_VERSION,
+        format_symbol_passage, format_symbol_passage_enriched, split_identifier_words,
+        CHUNK_PASSAGE_MAX_CHARS, DEFAULT_EMBEDDING_MODEL_VERSION,
     };
 
     #[test]
@@ -29,6 +30,25 @@ mod tests {
         let expected_prefix = "code in src/long.rs lines 1-50: ";
         assert_eq!(expected_passage.chars().count(), expected_prefix.chars().count() + 1500);
         assert!(expected_passage.ends_with(&"b".repeat(100)));
+        assert_eq!(split_identifier_words("HTTPServer"), "http server");
+        assert_eq!(split_identifier_words("parseJSONData"), "parse json data");
+        assert_eq!(split_identifier_words("validate_plan_item"), "validate plan item");
+        assert_eq!(split_identifier_words("v2Base"), "v2 base");
+        assert_eq!(split_identifier_words("oauth2Token"), "oauth2 token");
+        assert_eq!(split_identifier_words("http2"), "http2");
+        let rich = format_symbol_passage_enriched(
+            "function",
+            "src/http.rs",
+            "parseJSONData",
+            Some("pub fn parseJSONData(buf: &[u8])"),
+            None,
+            None,
+            Some("Parses UTF-8 JSON payloads."),
+            &["decode".to_string(), "validate".to_string()],
+        );
+        assert!(rich.contains("terms: parse json data"));
+        assert!(rich.contains("doc: Parses UTF-8 JSON payloads."));
+        assert!(rich.contains("calls: decode, validate"));
     }
 
     #[test]
@@ -55,7 +75,7 @@ mod tests {
         db.insert_symbol("src/lib.rs::function::execute::L10", "execute", "function", "src/lib.rs", None, 10, 20, Some("pub fn execute()")).unwrap();
         assert_eq!(embed_symbols_batched(&db, 10, 32).unwrap(), 0, "must not reuse legacy-model-v0");
 
-        db.store_cached_embedding(&sym_hash, &[0.5, 0.6, 0.7, 0.8], "snowflake-arctic-embed-s").unwrap();
+        db.store_cached_embedding(&sym_hash, &[0.5, 0.6, 0.7, 0.8], DEFAULT_EMBEDDING_MODEL_VERSION).unwrap();
         assert_eq!(embed_symbols_batched(&db, 10, 32).unwrap(), 1);
         assert!(db.get_symbols_without_vectors(10).unwrap().is_empty());
 
@@ -91,6 +111,8 @@ mod tests {
         assert_eq!((stored_sym_ver.as_str(), stored_chunk_ver.as_str()), (custom_model, custom_model));
         assert_eq!(db.get_symbols_without_vectors_for_model(10, "jina-code-int8").unwrap().len(), 3);
         assert_eq!(db.get_chunks_without_vectors_for_model(10, "jina-code-int8").unwrap().len(), 2);
+        assert_eq!(db.purge_stale_model_vectors(custom_model).unwrap(), 3);
+        assert_eq!(db.purge_stale_model_vectors(custom_model).unwrap(), 0);
 
         drop(db);
         let _ = std::fs::remove_dir_all(&temp_dir);

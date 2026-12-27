@@ -159,6 +159,7 @@ mod ordering_tests {
             parent_symbol: None,
             package: None,
             language: "rust".to_string(),
+            doc_comment: None,
         }
     }
 

@@ -77,11 +77,11 @@ try {
     $ciPolicy = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy" -ErrorAction SilentlyContinue
     if ($ciPolicy -and $ciPolicy.VerifiedAndReputablePolicyState -eq 1) {
         Write-Host "`n[!] ATTENTION: Windows 11 Smart App Control (SAC) is active and ENFORCING." -ForegroundColor Yellow
-        Write-Host "    SAC blocks self-signed or unverified binaries (error 0xc0e90002)." -ForegroundColor Yellow
-        Write-Host "    If 'agent-guidance.exe' is blocked by language_server.exe or your shell:" -ForegroundColor Yellow
-        Write-Host "    1. Open Windows Security > App & browser control > Smart App Control settings" -ForegroundColor Cyan
-        Write-Host "    2. Set Smart App Control to 'Off' (recommended by Microsoft for dev machines)" -ForegroundColor Cyan
-        Write-Host "    3. Re-run this installer or restart your IDE.`n" -ForegroundColor Cyan
+        Write-Host "    SAC may block unsigned or unverified binaries (error 0xc0e90002)." -ForegroundColor Yellow
+        Write-Host "    Safer options if 'agent-guidance.exe' is blocked:" -ForegroundColor Yellow
+        Write-Host "    1. Build locally from source: cargo build --release" -ForegroundColor Cyan
+        Write-Host "    2. Request an allowlist exception under your security policy" -ForegroundColor Cyan
+        Write-Host "    3. Wait for a CA-signed release binary.`n" -ForegroundColor Cyan
     }
 } catch {}
 
@@ -91,7 +91,7 @@ function Try-DownloadPrebuilt {
     try {
         $meta = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing -ErrorAction Stop
         $version = $meta.tag_name
-    } catch { $version = "v2.1.4" }
+    } catch { $version = "v2.2.0" }
 
     $tag = switch ($Prof) { { $_ -in "Client", "2" } { "client" }; { $_ -in "Server", "3" } { "server" }; default { "standalone" } }
     $candidates = @("agent-guidance-$tag-windows-x86_64.zip")
@@ -167,10 +167,10 @@ function Build-FromSource {
     if (-not $sDir) {
         $sDir = Join-Path $HOME ".agent-guidance\src"
         if (Test-Path (Join-Path $sDir "Cargo.toml")) {
-            Push-Location $sDir; try { git pull --depth 1 2>$null | Out-Null } finally { Pop-Location }
+            Push-Location $sDir; try { git fetch --depth 1 origin tag v2.2.0 2>$null | Out-Null; git checkout -f FETCH_HEAD 2>$null | Out-Null } finally { Pop-Location }
         } else {
             New-Item -ItemType Directory -Path $sDir -Force | Out-Null
-            git clone --depth 1 https://github.com/JunMystery/Agent-Guidance.git "$sDir" 2>$null | Out-Null
+            git clone --depth 1 --branch v2.2.0 https://github.com/JunMystery/Agent-Guidance.git "$sDir" 2>$null | Out-Null
         }
     }
     Push-Location $sDir

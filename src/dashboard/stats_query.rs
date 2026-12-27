@@ -60,6 +60,58 @@ fn open_stats_connection(db_path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+pub fn classify_token_bucket(tool_name: &str, operation: Option<&str>) -> &'static str {
+    match tool_name {
+        "select_skills" | "select_skill" => "skill_load",
+        "guidance" if matches!(operation, Some("get" | "docs" | "search" | "list")) => "skill_load",
+        "project_context" => "context_read",
+        _ => "workflow_gate",
+    }
+}
+
+/// Aggregates `(calls, tokens_original, tokens_optimized)` dynamically across `tool_calls`
+/// and `dashboard_daily_rollups` without altering the SQLite schema.
+pub fn query_token_bucket_totals(
+    db_path: &Path,
+) -> Result<std::collections::BTreeMap<&'static str, (i64, i64, i64)>> {
+    let mut totals: std::collections::BTreeMap<&'static str, (i64, i64, i64)> =
+        std::collections::BTreeMap::new();
+    for key in ["workflow_gate", "context_read", "skill_load"] {
+        totals.insert(key, (0, 0, 0));
+    }
+    if !db_path.exists() {
+        return Ok(totals);
+    }
+    let conn = open_stats_connection(db_path)?;
+    for sql in [
+        "SELECT tool_name, operation, COUNT(*), COALESCE(SUM(tokens_original), 0), COALESCE(SUM(tokens_optimized), 0)
+         FROM tool_calls WHERE tool_name != 'mcp_tool' GROUP BY tool_name, operation",
+        "SELECT tool_name, operation, COALESCE(SUM(calls), 0), COALESCE(SUM(tokens_original), 0), COALESCE(SUM(tokens_optimized), 0)
+         FROM dashboard_daily_rollups GROUP BY tool_name, operation",
+    ] {
+        if let Ok(mut stmt) = conn.prepare(sql)
+            && let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })
+        {
+            for (t, op, cnt, orig, opt) in rows.flatten() {
+                let bucket = classify_token_bucket(&t, op.as_deref());
+                let entry = totals.entry(bucket).or_default();
+                entry.0 += cnt;
+                entry.1 += orig;
+                entry.2 += opt;
+            }
+        }
+    }
+    Ok(totals)
+}
+
 pub fn query_usage_stats(db_path: &Path, proj_filter: Option<&str>, timeframe: &str) -> Result<Value> {
     if !db_path.exists() {
         return Ok(json!({ "db_status": "missing" }));
@@ -120,17 +172,35 @@ pub fn query_usage_stats(db_path: &Path, proj_filter: Option<&str>, timeframe: &
             }
         }
     }
+    let mut bucket_map: std::collections::BTreeMap<&'static str, (i64, i64, i64)> =
+        std::collections::BTreeMap::new();
+    for k in ["workflow_gate", "context_read", "skill_load"] {
+        bucket_map.insert(k, (0, 0, 0));
+    }
     let tool_breakdown: Vec<Value> = tb_map.into_iter().map(|((tool_name, operation), (cnt, orig, opt, dur))| {
+        let bucket = classify_token_bucket(&tool_name, operation.as_deref());
+        let b = bucket_map.entry(bucket).or_default();
+        b.0 += cnt; b.1 += orig; b.2 += opt;
         let avg_dur = if cnt > 0 { dur as f64 / cnt as f64 } else { 0.0 };
         json!({
             "tool_name": tool_name,
             "operation": operation,
+            "token_bucket": bucket,
             "count": cnt,
             "tokens_original": orig,
             "tokens_optimized": opt,
             "avg_duration_ms": avg_dur
         })
     }).collect();
+    let token_buckets: serde_json::Map<String, Value> = bucket_map
+        .into_iter()
+        .map(|(k, (calls, orig, opt))| {
+            (
+                k.to_string(),
+                json!({ "calls": calls, "tokens_original": orig, "tokens_optimized": opt }),
+            )
+        })
+        .collect();
 
     // 2. Top Skills
     let mut top_skills_map: HashMap<String, i64> = HashMap::new();
@@ -264,6 +334,7 @@ pub fn query_usage_stats(db_path: &Path, proj_filter: Option<&str>, timeframe: &
         "totals": active_totals,
         "summaries": summaries,
         "tool_breakdown": tool_breakdown,
+        "token_buckets": token_buckets,
         "top_skills": top_skills,
         "recent_skill_calls": recent_skill_calls,
         "recent_actions": recent_actions,
@@ -370,5 +441,45 @@ mod tests {
 
         drop(writer);
         let _ = fs::remove_dir_all(&dir_wal);
+    }
+
+    #[test]
+    fn test_token_bucket_classification_and_rollup_aggregation() {
+        let dir = unique_stats_test_dir("buckets");
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("usage.db");
+        let conn = Connection::open(&db_path).unwrap();
+        ensure_tables(&conn);
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS dashboard_daily_rollups (
+                day TEXT NOT NULL, project_path TEXT NOT NULL, tool_name TEXT NOT NULL,
+                operation TEXT NOT NULL, phase TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0,
+                tokens_original INTEGER NOT NULL DEFAULT 0, tokens_optimized INTEGER NOT NULL DEFAULT 0,
+                total_duration_ms INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, project_path, tool_name, operation, phase)
+            )",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO tool_calls (tool_name, operation, started_at, tokens_original, tokens_optimized) VALUES
+             ('project_context', 'read', 10, 1000, 300),
+             ('select_skills', 'rust-patterns', 10, 800, 400),
+             ('guidance', 'get', 10, 600, 250),
+             ('workflow_gate', 'approve_plan', 10, 200, 150)",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO dashboard_daily_rollups VALUES
+             ('2026-12-01', '', 'project_context', 'search', 'build', 2, 500, 200, 15)",
+            [],
+        ).unwrap();
+        drop(conn);
+
+        let totals = query_token_bucket_totals(&db_path).unwrap();
+        assert_eq!(totals["context_read"], (3, 1500, 500));
+        assert_eq!(totals["skill_load"], (2, 1400, 650));
+        assert_eq!(totals["workflow_gate"], (1, 200, 150));
+        assert_eq!(classify_token_bucket("guidance", Some("verify")), "workflow_gate");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

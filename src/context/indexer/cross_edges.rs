@@ -131,6 +131,7 @@ fn resolve_cross_edges_inner(
                 namespace: None,
                 receiver: None,
                 is_abstract: false,
+                doc_comment: None,
             });
             name_to_syms.entry(name.clone()).or_default().push(SymbolMeta {
                 id,

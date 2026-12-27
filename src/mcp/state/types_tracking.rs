@@ -173,6 +173,7 @@ impl ServerState {
     pub fn pending_checklist_items(&self) -> Vec<&str> {
         self.plan_checklist
             .iter()
+            .chain(self.followup_checklist.iter())
             .filter(|item| !item.done)
             .map(|item| item.text.as_str())
             .collect()
@@ -219,6 +220,7 @@ impl ServerState {
     pub fn clear_plan_tracking(&mut self) {
         self.plan_artifact_path = None;
         self.plan_checklist.clear();
+        self.followup_checklist.clear();
         self.plan_checklist_hash = None;
         self.impacted_related_files.clear();
     }

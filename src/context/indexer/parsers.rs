@@ -13,6 +13,7 @@ pub struct ExtractedSymbol {
     pub namespace: Option<String>,
     pub receiver: Option<String>,
     pub is_abstract: bool,
+    pub doc_comment: Option<String>,
 }
 
 pub struct ExtractedEdge {
@@ -55,6 +56,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
         namespace: None,
         receiver: None,
         is_abstract: false,
+        doc_comment: None,
     };
 
     let stem = std::path::Path::new(rel_path)
@@ -84,6 +86,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
                         namespace: s.package,
                         receiver: None,
                         is_abstract,
+                        doc_comment: s.doc_comment,
                     }
                 })
                 .collect();
@@ -101,6 +104,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
                     namespace: Some(pkg),
                     receiver: None,
                     is_abstract: false,
+                    doc_comment: None,
                 });
             }
 
@@ -117,6 +121,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
                     namespace: None,
                     receiver: None,
                     is_abstract: false,
+                    doc_comment: None,
                 });
             }
 
@@ -174,6 +179,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
                 namespace: None,
                 receiver: None,
                 is_abstract: false,
+                doc_comment: None,
             });
         }
     }
@@ -191,6 +197,7 @@ pub fn extract_symbols_from_content(rel_path: &str, content: &str) -> Vec<Extrac
             namespace: None,
             receiver: None,
             is_abstract: false,
+            doc_comment: None,
         });
     }
 

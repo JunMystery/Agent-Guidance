@@ -11,8 +11,8 @@ use crate::context::db::{CodeGraphDb, bytes_to_f32_vec};
 use crate::mcp::tools::gate_exemptions::is_exempt_from_loc_limit;
 
 use super::reusability::{
-    ClonePairKey, canonical_clone_key, compute_cosine_similarity, is_os_build_sibling_pair,
-    is_role_mismatched_clone,
+    ClonePairKey, canonical_clone_key, clone_similarity_threshold, compute_cosine_similarity,
+    is_os_build_sibling_pair, is_role_mismatched_clone,
 };
 use super::reuse_guard::{
     IndexedSym, contains_word_ci, is_abstraction_indexed, is_abstraction_symbol,
@@ -282,7 +282,6 @@ fn collect_vector_clone_advisories(
             continue;
         }
         let is_type_a = is_concrete_type_sym(kind_a, sig_a);
-        let threshold: f32 = if is_type_a { 0.92 } else { 0.88 };
         for (name_b, kind_b, file_b, sig_b, vec_b) in &entries {
             let cmp_b = normalize_cmp(file_b);
             if cmp_a == cmp_b
@@ -292,6 +291,7 @@ fn collect_vector_clone_advisories(
             {
                 continue;
             }
+            let threshold = clone_similarity_threshold(file_a, file_b, is_type_a);
             let sim = compute_cosine_similarity(vec_a, vec_b);
             if sim >= threshold {
                 let (pair_key, _) = canonical_clone_key(&cmp_a, name_a, &cmp_b, name_b);

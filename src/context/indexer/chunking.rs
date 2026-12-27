@@ -210,6 +210,7 @@ mod zero_window_tests {
             namespace: None,
             receiver: None,
             is_abstract: false,
+            doc_comment: None,
         }];
 
         let chunks = build_semantic_chunks("demo.rs", &code, &symbols, 0, 10);

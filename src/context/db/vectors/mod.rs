@@ -22,6 +22,7 @@ pub type SymbolWithContextRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 pub type ChunkWithoutVectorRow = (i64, String, usize, usize, String);
 

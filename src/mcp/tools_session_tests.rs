@@ -225,3 +225,64 @@ fn test_load_and_switch_sanitize_out_of_workspace_plan_artifact() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn test_compaction_recovery_preserves_append_only_followups_to_proposal() {
+    let base = std::env::temp_dir().join(format!("ag_compact_rec_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let proj = base.to_str().unwrap();
+    let plan_path = base.join("implementation_plan.md");
+    let base_plan = "# Plan\n\n## Critical Challenge / Trade-offs\nConcrete trade-off rationale exceeding ten chars.\n\n## Cross-Feature Impact\nImpacts module A and module B directly.\n\n## Checklist\n- [ ] Original step 1\n\n## Discovered Follow-ups\n- [ ] Initial follow-up\n";
+    std::fs::write(&plan_path, base_plan).unwrap();
+
+    let mut state = ServerState::new();
+    handle_tool_call("workflow_gate", json!({ "action": "approve_plan", "user_confirmed": true, "artifact_path": plan_path.to_str().unwrap(), "project_path": proj }), &mut state).unwrap();
+    assert_eq!(state.plan_checklist.len(), 1);
+    assert_eq!(state.followup_checklist.len(), 1);
+
+    // Check off original item and save + handoff
+    std::fs::write(&plan_path, base_plan.replace("- [ ] Original step 1", "- [x] Original step 1")).unwrap();
+    handle_tool_call("session_continuity", json!({ "operation": "save", "project_path": proj }), &mut state).unwrap();
+    handle_tool_call("session_continuity", json!({ "operation": "handoff", "project_path": proj, "next_action": "Finish follow-ups" }), &mut state).unwrap();
+
+    // Zero-trust reload via session_continuity(load) preserves follow-ups and resets plan_approved
+    let mut reloaded = ServerState::new();
+    reloaded.session_id = state.session_id.clone();
+    handle_tool_call("session_continuity", json!({ "operation": "load", "project_path": proj }), &mut reloaded).unwrap();
+    assert!(!reloaded.plan_approved);
+    assert_eq!(reloaded.followup_checklist.len(), 1);
+
+    // Removing an existing follow-up must trigger PLAN_TAMPERED
+    let removed_followup = base_plan
+        .replace("- [ ] Original step 1", "- [x] Original step 1")
+        .replace("- [ ] Initial follow-up\n", "");
+    std::fs::write(&plan_path, removed_followup).unwrap();
+    reloaded.plan_approved = true;
+    reloaded.workflow_stage = "Build".to_string();
+    let tamper_err = crate::mcp::tools::gate_plan_parser::verify_and_sync_plan_from_disk(&mut reloaded, &base).unwrap_err();
+    assert!(tamper_err.contains("append-only"), "got: {tamper_err}");
+
+    // Appending a new follow-up is allowed; unchecked follow-up blocks Proposal (PLAN_INCOMPLETE)
+    let appended = format!("{}- [ ] Extra follow-up\n", base_plan.replace("- [ ] Original step 1", "- [x] Original step 1"));
+    std::fs::write(&plan_path, &appended).unwrap();
+    assert!(crate::mcp::tools::gate_plan_parser::verify_and_sync_plan_from_disk(&mut reloaded, &base).is_ok());
+    assert_eq!(reloaded.followup_checklist.len(), 2);
+    let incomplete = handle_tool_call("workflow_gate", json!({ "action": "advance", "target_stage": "Proposal", "project_path": proj }), &mut reloaded)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(incomplete.contains("PLAN_INCOMPLETE"), "got: {incomplete}");
+
+    // Checking all follow-ups + passing verification with exit_code=0 advances cleanly to Proposal
+    let all_done = appended.replace("- [ ] ", "- [x] ");
+    std::fs::write(&plan_path, &all_done).unwrap();
+    handle_tool_call("guidance", json!({ "operation": "verify", "project_path": proj, "verification_command": "echo ok", "expected_output_keyword": "ok" }), &mut reloaded).unwrap();
+    reloaded.priority_gate_pass();
+    let passed = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "project_path": proj, "exit_code": 0, "verification_output": "ok" }), &mut reloaded)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(passed.contains("Status: PASSED"), "got: {passed}");
+    let advanced = handle_tool_call("workflow_gate", json!({ "action": "advance", "target_stage": "Proposal", "project_path": proj }), &mut reloaded)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(advanced.contains("Proposal") && reloaded.workflow_stage == "Proposal", "got: {advanced}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

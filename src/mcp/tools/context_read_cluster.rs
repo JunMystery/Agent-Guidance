@@ -16,8 +16,9 @@ pub(crate) fn handle_cluster_read(
         return "Error: No target files specified for clustered read.".to_string();
     }
 
-    let mut sections = Vec::new();
+    let mut sections: Vec<String> = Vec::new();
     let mut total_lines_read = 0usize;
+    let mut total_bytes_rendered = 0usize;
     let mut total_raw_tokens = 0u64;
     let mut valid_local_paths: Vec<String> = Vec::new();
     let mut linked_auth_targets: Vec<(PathBuf, String, String, String)> = Vec::new();
@@ -136,8 +137,14 @@ pub(crate) fn handle_cluster_read(
                     .unwrap_or("");
                 let lang_str = detect_lang_tag(ext);
 
-                // Cluster line budget guard: if total lines read exceeds budget, skeletonize/cap remaining files
-                let budget_exceeded = total_lines_read >= read_budget.cluster_line_budget;
+                // Cluster line & byte budget guard: pre-check before appending next full file
+                let line_budget_exceeded = total_lines_read >= read_budget.cluster_line_budget
+                    || (total_lines_read > 0
+                        && total_lines_read + total_lines > read_budget.cluster_line_budget);
+                let byte_budget_exceeded = total_bytes_rendered > 0
+                    && total_bytes_rendered + content.len() > super::helpers::MULTI_ITEM_MAX_BYTES;
+                let budget_exceeded = line_budget_exceeded || byte_budget_exceeded;
+                let section_idx_before = sections.len();
 
                 // 1. Line Range Slicing (function-aware cap)
                 if let Some((start, end)) = spec.line_range {
@@ -233,7 +240,12 @@ pub(crate) fn handle_cluster_read(
                 // 3. Fallback / Large File Skeleton or Bounded Exempt Cap
                 } else if (total_lines > read_budget.default_read_cap || budget_exceeded) && !is_exempt {
                     let skeleton = crate::optimizer::skeleton::generate_code_skeleton(&content, &resolved.resolved_subpath);
-                    let reason = if budget_exceeded {
+                    let reason = if byte_budget_exceeded {
+                        format!(
+                            "Cluster Byte Budget ({} KB) Exceeded",
+                            super::helpers::MULTI_ITEM_MAX_BYTES / 1024
+                        )
+                    } else if line_budget_exceeded {
                         format!("Cluster Line Budget ({} lines) Exceeded", read_budget.cluster_line_budget)
                     } else {
                         format!("Token Read Cap (> {} LOC)", read_budget.default_read_cap)
@@ -260,6 +272,9 @@ pub(crate) fn handle_cluster_read(
                 }
                 if content_shown && !resolved.is_linked {
                     state.record_inspected_file(&resolved.resolved_subpath);
+                }
+                for added in &sections[section_idx_before..] {
+                    total_bytes_rendered += added.len();
                 }
             }
             Err(e) => {
@@ -317,14 +332,24 @@ pub(crate) fn handle_cluster_read(
         }
     }
 
-    format!(
-        "# Multi-File Clustered Context ({} file(s), {} total lines read, ~{} baseline tokens)\n\n{}{}\n{}",
+    let main_body = format!(
+        "# Multi-File Clustered Context ({} file(s), {} total lines read, ~{} baseline tokens)\n\n{}{}",
         sections.len(),
         total_lines_read,
         total_raw_tokens,
         truncation_warning,
-        sections.join("\n\n"),
-        auth_footers.join("\n")
+        sections.join("\n\n")
+    );
+    let footer = if auth_footers.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", auth_footers.join("\n"))
+    };
+    super::helpers::cap_output_bytes_preserving_footer(
+        &main_body,
+        &footer,
+        super::helpers::MULTI_ITEM_MAX_BYTES,
+        "use #symbol or :start-end for specific files",
     )
 }
 

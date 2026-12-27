@@ -357,3 +357,40 @@ fn test_heuristic_symbol_fallback_emits_cap_notice_at_ceiling() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_read_minified_file_capped_on_miss_and_cache_hit_preserving_footer() {
+    let temp_dir = std::env::temp_dir().join(format!("read_min_cap_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let minified = format!("export const data = \"{}\";\n", "x".repeat(42_000));
+    std::fs::write(temp_dir.join("bundle.js"), minified).unwrap();
+
+    let mut state = ServerState::new();
+    state.plan_approved = true;
+    state.set_stage("Build").unwrap();
+
+    for attempt in ["cache miss", "cache hit"] {
+        let res = handle_tool_call(
+            "project_context",
+            json!({
+                "operation": "read",
+                "project_path": temp_dir.to_str().unwrap(),
+                "relative_path": "bundle.js",
+                "authorize": true
+            }),
+            &mut state,
+        )
+        .unwrap();
+        let text = res["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.len() <= crate::mcp::tools::SINGLE_READ_MAX_BYTES + 1024,
+            "{attempt}: output exceeded cap ({} bytes)",
+            text.len()
+        );
+        assert!(text.contains("Output capped at 32 KB"), "{attempt}: missing cap notice");
+        assert!(text.contains("Edit Approval Gate Authorization") || text.contains("PASSED"), "{attempt}: missing auth footer");
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

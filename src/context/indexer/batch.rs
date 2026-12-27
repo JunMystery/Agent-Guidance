@@ -84,6 +84,11 @@ pub fn persist_file_symbols(
         if s.is_abstract {
             db.set_symbol_abstract(&s.id, true)?;
         }
+        if let Some(ref doc) = s.doc_comment
+            && !doc.trim().is_empty()
+        {
+            db.set_symbol_doc_comment(&s.id, doc)?;
+        }
         report.symbols_extracted += 1;
     }
     Ok(())

@@ -57,6 +57,112 @@ fn extract_go_receiver_type(node: Node, source: &[u8]) -> Option<String> {
     None
 }
 
+fn clean_doc_comment(raw: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for line in raw.lines() {
+        let mut t = line.trim();
+        t = t
+            .strip_prefix("///")
+            .or_else(|| t.strip_prefix("//!"))
+            .or_else(|| t.strip_prefix("/**"))
+            .or_else(|| t.strip_prefix("/*!"))
+            .or_else(|| t.strip_prefix("/*"))
+            .or_else(|| t.strip_prefix("//"))
+            .or_else(|| t.strip_prefix('#'))
+            .unwrap_or(t);
+        t = t.trim();
+        t = t.strip_suffix("*/").unwrap_or(t).trim();
+        t = t.strip_prefix('*').unwrap_or(t).trim();
+        t = t
+            .strip_prefix("\"\"\"")
+            .or_else(|| t.strip_prefix("'''"))
+            .unwrap_or(t);
+        t = t
+            .strip_suffix("\"\"\"")
+            .or_else(|| t.strip_suffix("'''"))
+            .unwrap_or(t)
+            .trim();
+        if !t.is_empty() {
+            parts.push(t);
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let joined = parts.join(" ");
+    let truncated: String = joined.chars().take(400).collect();
+    let trimmed = truncated.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn extract_doc_comment(
+    node: Node,
+    source: &[u8],
+    lang: AstLanguage,
+    body_node: Option<Node>,
+) -> Option<String> {
+    if lang == AstLanguage::Python
+        && let Some(body) = body_node
+    {
+        let mut cur = body.walk();
+        if let Some(first) = body.named_children(&mut cur).next()
+            && first.kind() == "expression_statement"
+            && let Some(expr) = first.named_child(0)
+            && matches!(expr.kind(), "string" | "concatenated_string")
+            && let Some(cleaned) = clean_doc_comment(node_text(&expr, source))
+        {
+            return Some(cleaned);
+        }
+    }
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut prev_start_row = node.start_position().row;
+    let mut curr = node.prev_sibling();
+    while let Some(sib) = curr {
+        let kind = sib.kind();
+        let is_attr = matches!(
+            kind,
+            "attribute_item" | "inner_attribute_item" | "decorator" | "decorators" | "annotation"
+        );
+        let is_comment = kind.contains("comment");
+        if is_attr {
+            prev_start_row = sib.start_position().row;
+            curr = sib.prev_sibling();
+            continue;
+        }
+        if !is_comment {
+            break;
+        }
+        if prev_start_row > sib.end_position().row + 1 {
+            break;
+        }
+        let raw = node_text(&sib, source);
+        let keep = match lang {
+            AstLanguage::Rust => {
+                raw.starts_with("///") || raw.starts_with("//!") || raw.starts_with("/**")
+            }
+            AstLanguage::Go => raw.starts_with("//"),
+            _ => raw.starts_with("/**") || raw.starts_with("///") || raw.starts_with("//"),
+        };
+        if !keep {
+            break;
+        }
+        if let Some(c) = clean_doc_comment(raw) {
+            lines.push(c);
+        }
+        prev_start_row = sib.start_position().row;
+        curr = sib.prev_sibling();
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    lines.reverse();
+    let joined = lines.join(" ");
+    let truncated: String = joined.chars().take(400).collect();
+    let trimmed = truncated.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 fn collect_symbols(
     node: Node,
     source: &[u8],
@@ -81,6 +187,7 @@ fn collect_symbols(
             parent_sym.map(|s| s.to_string())
         };
 
+        let doc_comment = extract_doc_comment(node, source, lang, body_node);
         let sym = AstSymbol {
             name: name.clone(),
             kind,
@@ -94,6 +201,7 @@ fn collect_symbols(
             parent_symbol: effective_parent,
             package: package.map(|p| p.to_string()),
             language: lang.as_str().to_string(),
+            doc_comment,
         };
         symbols.push(sym);
 

@@ -60,23 +60,29 @@ pub fn catalog_fingerprint(skills: &[SkillItem]) -> u64 {
     hasher.finish()
 }
 
-fn is_manifest_model_compatible(manifest: &serde_json::Value) -> bool {
+pub(crate) fn is_manifest_model_compatible_for(
+    manifest: &serde_json::Value,
+    active_model_id: &str,
+) -> bool {
     match manifest.get("model").and_then(|v| v.as_str()) {
         Some(m) => {
-            m == super::model::DEFAULT_EMBEDDING_HF_REPO
-                || m == super::model::DEFAULT_EMBEDDING_MODEL_ID
+            m == active_model_id
+                || (active_model_id == super::model::DEFAULT_EMBEDDING_MODEL_ID
+                    && m == super::model::DEFAULT_EMBEDDING_HF_REPO)
         }
-        None => true,
+        None => active_model_id == super::model::DEFAULT_EMBEDDING_MODEL_ID,
     }
 }
 
-pub fn load_precomputed_map() -> Option<(usize, std::collections::HashMap<String, Vec<f32>>)> {
+pub fn load_precomputed_map_for_model(
+    active_model_id: &str,
+) -> Option<(usize, std::collections::HashMap<String, Vec<f32>>)> {
     if PRECOMPUTED_VECTORS.is_empty() || PRECOMPUTED_MANIFEST.is_empty() {
         return None;
     }
 
     let manifest: serde_json::Value = serde_json::from_slice(PRECOMPUTED_MANIFEST).ok()?;
-    if !is_manifest_model_compatible(&manifest) {
+    if !is_manifest_model_compatible_for(&manifest, active_model_id) {
         return None;
     }
     let data = PRECOMPUTED_VECTORS;
@@ -120,12 +126,19 @@ pub(crate) fn lookup_precomputed_vector<'a>(
 }
 
 pub fn load_precomputed_cache(skills: &[SkillItem]) -> Option<Vec<Vec<f32>>> {
+    load_precomputed_cache_for_model(skills, super::model::DEFAULT_EMBEDDING_MODEL_ID)
+}
+
+pub fn load_precomputed_cache_for_model(
+    skills: &[SkillItem],
+    active_model_id: &str,
+) -> Option<Vec<Vec<f32>>> {
     if PRECOMPUTED_VECTORS.is_empty() || PRECOMPUTED_MANIFEST.is_empty() {
         return None;
     }
 
     let manifest: serde_json::Value = serde_json::from_slice(PRECOMPUTED_MANIFEST).ok()?;
-    if !is_manifest_model_compatible(&manifest) {
+    if !is_manifest_model_compatible_for(&manifest, active_model_id) {
         return None;
     }
     let data = PRECOMPUTED_VECTORS;
@@ -164,7 +177,7 @@ pub fn load_precomputed_cache(skills: &[SkillItem]) -> Option<Vec<Vec<f32>>> {
     if !skills.iter().all(|s| matches!(s.source, SkillSource::Embedded)) {
         return None;
     }
-    let (_, name_to_vec) = load_precomputed_map()?;
+    let (_, name_to_vec) = load_precomputed_map_for_model(active_model_id)?;
     let mut aligned_vectors = Vec::with_capacity(skills.len());
     for skill in skills {
         let vec = lookup_precomputed_vector(&name_to_vec, skill)?;
@@ -271,5 +284,10 @@ mod tests {
         let vectors = load_precomputed_cache(&skills)
             .expect("Embedded catalog with different line endings/fingerprint must align by frontmatter or directory name");
         assert_eq!(vectors.len(), skills.len());
+        assert!(
+            load_precomputed_cache_for_model(&skills, super::super::model::LEGACY_ARCTIC_MODEL_ID)
+                .is_none(),
+            "768-dim Jina precomputed cache must not load for legacy 384-dim Arctic model"
+        );
     }
 }

@@ -244,6 +244,14 @@ impl ServerState {
         val
     }
 
+    pub fn effective_max_distinct_failures(&self) -> u32 {
+        let Some(p) = self.project_path.as_deref() else {
+            return 5;
+        };
+        crate::context::quality::config::load_project_config(Path::new(p))
+            .effective_max_distinct_failures()
+    }
+
     pub fn trip_circuit_breaker(&mut self) {
         self.workflow_stage = super::types::WorkflowStage::AskRevise.as_str().to_string();
         self.plan_approved = false;
@@ -320,13 +328,15 @@ impl ServerState {
         }
 
         if stage == WorkflowStage::Fix {
-            let max_attempts = self.effective_max_fix_attempts();
+            let max_fix = self
+                .effective_max_distinct_failures()
+                .max(self.effective_max_fix_attempts());
             self.fix_attempts += 1;
-            if self.fix_attempts > max_attempts {
+            if self.fix_attempts > max_fix {
                 self.trip_circuit_breaker();
                 return Err(format!(
                     "WORKFLOW_STAGE_BLOCKED: Circuit breaker triggered after {} consecutive failed fix attempts. Workflow stage automatically reset to 'Ask_Revise' with plan_approved=false. Please request user guidance.",
-                    max_attempts
+                    max_fix
                 ));
             }
         } else if matches!(stage, WorkflowStage::Proposal | WorkflowStage::Context) {

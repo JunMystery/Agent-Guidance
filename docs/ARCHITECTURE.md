@@ -83,9 +83,10 @@ src/
 │   ├── db/            # SQLite usage.db telemetry logging & daily aggregations
 │   └── mod.rs
 ├── ml/                # Machine Learning & Vector Search Engine
-│   ├── embeddings/    # ONNX Int8 / Candle BERT (snowflake-arctic-embed-s), optional code_model.rs & local cache (~/.agent-guidance/passage_vectors.bin)
+│   ├── presets.rs     # Verified embedding/reranker preset catalog (22 MB Int8 to 2.14 GB FP32) & HF repo/path validation
+│   ├── embeddings/    # ONNX Int8/FP16/FP32 (jina-embeddings-v2-base-code 768-dim default), optional code_model.rs & legacy Arctic fallback
 │   ├── worker/        # Remote ML worker HTTP daemon (vectors.bin, AGENT_GUIDANCE_API_KEY, non-loopback key enforcement, 1 MB body cap)
-│   ├── cross_encoder/ # MiniLM cross-encoder reranker (Int8 ONNX primary + Candle BERT fallback, 512-token truncation, non-ASCII safety guard)
+│   ├── cross_encoder/ # BGE reranker base default (Int8/FP16/FP32 ONNX + legacy MiniLM Candle BERT fallback, non-ASCII safety guard)
 │   └── mod.rs
 └── optimizer/         # Token Optimization Engine
     ├── compressor.rs  # Language-aware token compressor & whitespace stripper
@@ -192,21 +193,22 @@ The daemon accepts connections immediately without blocking handshake (< 2ms res
 ```
 daemon start / connection opened
   └─ spawn_background_auto_warmup() (detached thread)
-      ├─ load_precomputed_cache() → instant 623-vector load (0.1ms if count matches)
-      ├─ cached_model() → Candle BERT OnceLock init (~0.5s disk load)
-      └─ cached_cross_encoder() → CrossEncoder OnceLock init (~0.07s)
+      ├─ load_precomputed_cache_for_model() → instant 623-vector load (0.1ms for default 768-dim Jina)
+      ├─ cached_model() → hot-swappable RwLock<ModelSlot<Arc<EmbeddingModel>>> init
+      └─ cached_cross_encoder() → hot-swappable RwLock<ModelSlot<Arc<CrossEncoder>>> init
 ```
 
 - **Non-blocking Handshake**: Immediate tool availability; requests initially use fast heuristic paths.
-- **Seamless Upgrade**: As soon as OnceLock initialization completes, subsequent queries automatically leverage BERT vector cosine similarity and Cross-Encoder neural reranking.
+- **Seamless Upgrade & Live Hot-Swap**: As soon as background initialization completes, queries automatically use neural vector similarity and Cross-Encoder reranking. Changing presets or custom models in Dashboard `#settings` (`src/dashboard/ml_api.rs`) downloads, smoke-tests, persists `~/.agent-guidance/config.toml` `[ml]`, and atomically swaps `Arc` handles without restarting the daemon.
 - **Turn-1 GraphRAG Indexing**: `task_pipeline` automatically invokes `ensure_indexed()` on Turn 1 to sync workspace AST symbols and code chunks into SQLite without manual intervention.
 
-| Component | Model | Size | Init Time |
+| Component | Default Model (`v2.2.0`) | Size | Init / Notes |
 |---|---|---|---|
-| Embedding (Skills + Default Code) | `Snowflake/snowflake-arctic-embed-s` (384-dim, CLS pooling) | 34MB (Int8 ONNX) | ~120ms (background) |
-| Cross-encoder Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` (non-ASCII guard) | 23MB (Int8 ONNX) | ~40ms (background) |
-| Code Embedding *(Optional `[ml]`)* | Configurable ONNX model (e.g. `nijaru/jina-code-int8`) | ~154MB (Int8 ONNX) | Lazy per-project cache |
-| Precomputed Cache | 623 skill passage vectors | ~966KB (embedded) | ~0.1ms (instant) |
+| Embedding (Skills + Default Code) | `jinaai/jina-embeddings-v2-base-code` (768-dim, Mean pooling) | 154 MB (Int8 ONNX) | Configurable from 22 MB MiniLM to 612 MB FP32 in `#settings` |
+| Cross-encoder Reranker | `Xenova/bge-reranker-base` (Int8 ONNX) | 266 MB (Int8 ONNX) | Configurable from 22 MB MiniLM to 2.14 GB `bge-large` FP32 (`*.onnx_data`) |
+| Legacy Offline Fallback | `Snowflake/snowflake-arctic-embed-s` / `cross-encoder/ms-marco-MiniLM-L-6-v2` | 32 MB / 22 MB | Used only if cached and default models are absent; skips 768-dim cache |
+| Code Embedding *(Optional `[ml]`)* | Configurable per-project ONNX model | Varies | Lazy per-project cache (`.agent-guidance.toml`) |
+| Precomputed Cache | 623 skill passage vectors (768-dim) | 1.91 MB (embedded) | ~0.1ms instant load for `jina-embeddings-v2-base-code` |
 
 ### Cached Passage Embeddings (`PASSAGE_CACHE` & `GPU_SKILL_MATRIX`)
 
@@ -214,25 +216,25 @@ daemon start / connection opened
 pub static PASSAGE_CACHE: OnceLock<RwLock<Vec<PassageCache>>> = OnceLock::new();
 ```
 
-- Embedded and workspace-local skill passage vectors (`Snowflake/snowflake-arctic-embed-s`) are cached up to `MAX_PASSAGE_CACHE_ENTRIES = 4` (retaining full catalogs `>= 128` skills), protecting `GPU_SKILL_MATRIX` from small candidate-slice overwrites, and persisted locally at `~/.agent-guidance/passage_vectors.bin` with `model` ID validation (stale E5 caches invalidate automatically).
-- Main AI Agents pass `task` and `query` parameters in concise English (instructed via MCP schemas and `AGENTS.md`/`GEMINI.md`/`task_pipeline` rules) while keeping user replies and `ask_question` labels in the user's language, maximizing English 57 MB Int8 model precision without blocking non-English workflows.
+- Embedded and workspace-local skill passage vectors are cached up to `MAX_PASSAGE_CACHE_ENTRIES = 4` (retaining full catalogs `>= 128` skills), protecting `GPU_SKILL_MATRIX` from small candidate-slice overwrites, validated by `model_id` (so legacy 384-dim fallbacks never load 768-dim Jina vectors), and persisted locally at `~/.agent-guidance/passage_vectors.bin`.
+- Main AI Agents pass `task` and `query` parameters in concise English (instructed via MCP schemas and `AGENTS.md`/`GEMINI.md`/`task_pipeline` rules) while keeping user replies and `ask_question` labels in the user's language, maximizing English model precision without blocking non-English workflows.
 - Stage 1 (`hybrid_vector_search_with_context`) passes its computed `query_vec` and candidate vectors directly into Stage 1.5 GraphRAG gating with zero duplicate embedding.
 
-### Hybrid Vector Search & Int8 ONNX Cross-Encoder
+### Hybrid Vector Search & ONNX Cross-Encoder
 
 ```
 task_pipeline(task_en)
-  ├─ embed query once (CLS pooling): "Represent this sentence ...: ..." → q_vec (384-dim)
+  ├─ embed query once (Mean pooling, 768-dim default Jina Code) → q_vec
   ├─ score against GPU_SKILL_MATRIX / cached_passage[i] + lexical boosts
   ├─ Stage 1.5 GraphRAG gate (reuses Stage 1 q_vec + candidate vectors)
-  └─ Stage 2 CrossEncoder::score_batch() [Int8 ONNX primary → Candle fallback; bypassed if English-only + non-ASCII] → LLMSelector::rerank()
+  └─ Stage 2 CrossEncoder::score_batch() [ONNX Int8/FP16/FP32 primary → legacy Candle BERT fallback; bypassed if English-only + non-ASCII] → LLMSelector::rerank()
 ```
 
 ### Cross-Encoder Reranker (`src/ml/cross_encoder/`)
 
-Second-stage re-ranking using `cross-encoder/ms-marco-MiniLM-L-6-v2` (23 MB Int8 ONNX primary engine with dynamic `token_type_ids` detection + pure-Rust Candle BERT FP32 fallback, or custom multilingual/BGE reranker via `AGENT_GUIDANCE_RERANKER_ONNX_PATH`):
+Second-stage re-ranking using `Xenova/bge-reranker-base` (266 MB Int8 ONNX default, dynamic `token_type_ids` detection, configurable presets up to `Xenova/bge-reranker-large` FP32 with external `onnx/model.onnx_data`, or custom local/HF models via Dashboard `#settings` / `AGENT_GUIDANCE_RERANKER_ONNX_PATH`):
 
-- Input encoding: native tokenizer batched sentence-pair encoding (`score_batch`) with padding (`pad_token_id` detected from tokenizer) and mandatory 512-token truncation (`max_length: 512`)
+- Input encoding: native tokenizer batched sentence-pair encoding (`score_batch`) with padding (`pad_token_id` detected from tokenizer) and configurable truncation (default `256`, clamped `32..=512` via `AGENT_GUIDANCE_RERANKER_MAX_LEN` or `config.toml` `[ml]`)
 - Scores: supports `[B, 1]`, `[B]`, and `[B, 2]` logit outputs normalized via sigmoid alongside `SkillItem::to_search_passage()`
 - Safety & Fallback: skips English-only cross-encoders cleanly on non-ASCII queries; falls back to keyword-frequency ranking if unavailable
 
@@ -241,10 +243,10 @@ Second-stage re-ranking using `cross-encoder/ms-marco-MiniLM-L-6-v2` (23 MB Int8
 ```bash
 agent-guidance --setup   # or --download-models (skips IDE config edits)
   ├─ Configure MCP clients in IDE configs
-  └─ download_models()
-      ├─ hf_hub: Snowflake/snowflake-arctic-embed-s (onnx/model_int8.onnx ~34MB)
-      ├─ hf_hub: cross-encoder/ms-marco-MiniLM-L-6-v2 (onnx/model_quint8_avx2.onnx / arm64 ~23MB)
-      ├─ [only if compatible ORT v1.22+ dylib absent (`ORT_DYLIB_PATH`, `<exe_dir>`, `~/.agent-guidance/lib/`, ignoring Windows inbox v1.17) or `AGENT_GUIDANCE_DOWNLOAD_FP32=1`] → FP32 model.safetensors (~224MB total)
+  └─ download_models()  # reuses shared download_hf_model_artifacts()
+      ├─ hf_hub: resolved embedding model (default: jinaai/jina-embeddings-v2-base-code onnx/model_quantized.onnx ~154 MB)
+      ├─ hf_hub: resolved reranker model (default: Xenova/bge-reranker-base onnx/model_int8.onnx ~266 MB; fetches *.onnx_data sidecars when present)
+      ├─ [only for legacy BERT repos when ORT absent or `AGENT_GUIDANCE_DOWNLOAD_FP32=1`] → FP32 model.safetensors
       └─ [optional AGENT_GUIDANCE_CODE_EMBEDDING_REPO] → quantized code ONNX weights
 ```
 

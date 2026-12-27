@@ -16,8 +16,45 @@ pub(crate) struct PlanAnalysis {
     pub target_paths: Vec<String>,
     pub has_critique_section: bool,
     pub has_impact_section: bool,
+    pub has_edge_cases_section: bool,
+    pub touches_source_code: bool,
     pub checklist_items: Vec<PlanChecklistItem>,
+    pub followup_items: Vec<PlanChecklistItem>,
     pub checklist_hash: String,
+}
+
+fn is_edge_cases_heading(lower: &str) -> bool {
+    [
+        "edge case",
+        "failure mode",
+        "boundary case",
+        "function case",
+        "function scenario",
+        "scenarios",
+        "trường hợp biên",
+        "tình huống lỗi",
+        "case biên",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn plan_touches_source_code(target_paths: &[String]) -> bool {
+    target_paths.iter().any(|p| {
+        !super::gate_exemptions::is_exempt_from_loc_limit(p)
+            && !crate::context::ast::metrics::is_test_file_path(p)
+    })
+}
+
+fn is_followup_heading(lower: &str) -> bool {
+    [
+        "discovered follow-ups",
+        "discovered followups",
+        "discovered follow-up",
+        "follow-up items",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
 }
 
 fn is_critique_heading(lower: &str) -> bool {
@@ -125,12 +162,17 @@ pub(crate) fn analyze_plan_content(content: &str, proj_path: &Path) -> PlanAnaly
     let mut fence_marker: Option<&str> = None;
     let mut active_critique_level: Option<usize> = None;
     let mut active_impact_level: Option<usize> = None;
+    let mut active_edge_cases_level: Option<usize> = None;
+    let mut active_followup_level: Option<usize> = None;
     let mut excluded_level: Option<usize> = None;
     let mut critique_chars = 0usize;
     let mut impact_chars = 0usize;
+    let mut edge_cases_chars = 0usize;
     let mut critique_lines = 0usize;
     let mut impact_lines = 0usize;
+    let mut edge_cases_lines = 0usize;
     let mut shared_only_line = false;
+    let mut shared_edge_only_line = false;
 
     for raw_line in content.lines() {
         let trimmed = raw_line.trim();
@@ -144,16 +186,28 @@ pub(crate) fn analyze_plan_content(content: &str, proj_path: &Path) -> PlanAnaly
             if active_impact_level.is_some_and(|l| level <= l) {
                 active_impact_level = None;
             }
+            if active_edge_cases_level.is_some_and(|l| level <= l) {
+                active_edge_cases_level = None;
+            }
+            if active_followup_level.is_some_and(|l| level <= l) {
+                active_followup_level = None;
+            }
             if is_checklist_excluded_heading(&lower) {
                 excluded_level = Some(level);
             } else if excluded_level.is_some_and(|l| level <= l) {
                 excluded_level = None;
+            }
+            if is_followup_heading(&lower) {
+                active_followup_level = Some(level);
             }
             if is_critique_heading(&lower) {
                 active_critique_level = Some(level);
             }
             if is_impact_heading(&lower) {
                 active_impact_level = Some(level);
+            }
+            if is_edge_cases_heading(&lower) {
+                active_edge_cases_level = Some(level);
             }
             continue;
         }
@@ -162,6 +216,7 @@ pub(crate) fn analyze_plan_content(content: &str, proj_path: &Path) -> PlanAnaly
                 let len = trimmed.chars().filter(|c| c.is_alphanumeric()).count();
                 let in_c = active_critique_level.is_some();
                 let in_i = active_impact_level.is_some();
+                let in_e = active_edge_cases_level.is_some();
                 if in_c {
                     critique_chars += len;
                     critique_lines += 1;
@@ -170,22 +225,39 @@ pub(crate) fn analyze_plan_content(content: &str, proj_path: &Path) -> PlanAnaly
                     impact_chars += len;
                     impact_lines += 1;
                 }
+                if in_e {
+                    edge_cases_chars += len;
+                    edge_cases_lines += 1;
+                }
                 if in_c && in_i {
                     shared_only_line = true;
+                }
+                if in_e && (in_c || in_i) {
+                    shared_edge_only_line = true;
                 }
             }
             if excluded_level.is_none()
                 && let Some(item) = parse_checklist_line(trimmed)
             {
-                analysis.checklist_items.push(item);
+                if active_followup_level.is_some() {
+                    analysis.followup_items.push(item);
+                } else {
+                    analysis.checklist_items.push(item);
+                }
             }
         }
     }
 
     let min_chars = 10usize;
     let both_single_shared = shared_only_line && critique_lines == 1 && impact_lines == 1 && critique_chars < 20;
+    let edge_single_shared = shared_edge_only_line
+        && edge_cases_lines == 1
+        && (critique_lines == 1 || impact_lines == 1)
+        && edge_cases_chars < 20;
+    analysis.touches_source_code = plan_touches_source_code(&analysis.target_paths);
     analysis.has_critique_section = critique_chars >= min_chars && !both_single_shared;
     analysis.has_impact_section = impact_chars >= min_chars && !both_single_shared;
+    analysis.has_edge_cases_section = edge_cases_chars >= min_chars && !edge_single_shared;
     analysis.checklist_hash = compute_checklist_hash(&analysis.checklist_items);
     analysis
 }
@@ -326,28 +398,71 @@ pub(crate) fn verify_and_sync_plan_from_disk(
     }
     if state.plan_checklist.is_empty() {
         state.plan_checklist = disk.checklist_items;
-        return Ok(());
-    }
-    let same_positions = state.plan_checklist.len() == disk.checklist_items.len()
-        && state
-            .plan_checklist
-            .iter()
-            .zip(&disk.checklist_items)
-            .all(|(e, d)| e.text.trim().to_lowercase() == d.text.trim().to_lowercase());
-    if same_positions {
-        for (existing, disk_item) in state.plan_checklist.iter_mut().zip(&disk.checklist_items) {
-            existing.done = disk_item.done;
+    } else {
+        let same_positions = state.plan_checklist.len() == disk.checklist_items.len()
+            && state
+                .plan_checklist
+                .iter()
+                .zip(&disk.checklist_items)
+                .all(|(e, d)| e.text.trim().to_lowercase() == d.text.trim().to_lowercase());
+        if same_positions {
+            for (existing, disk_item) in state.plan_checklist.iter_mut().zip(&disk.checklist_items) {
+                existing.done = disk_item.done;
+            }
+        } else {
+            for existing in &mut state.plan_checklist {
+                let e_norm = existing.text.trim().to_lowercase();
+                if let Some(disk_item) = disk
+                    .checklist_items
+                    .iter()
+                    .find(|d| d.text.trim().to_lowercase() == e_norm)
+                {
+                    existing.done = disk_item.done;
+                }
+            }
         }
-        return Ok(());
     }
-    for existing in &mut state.plan_checklist {
-        let e_norm = existing.text.trim().to_lowercase();
-        if let Some(disk_item) = disk
-            .checklist_items
+    sync_append_only_followups(&mut state.followup_checklist, &disk.followup_items)?;
+    Ok(())
+}
+
+fn sync_append_only_followups(
+    state_followups: &mut Vec<PlanChecklistItem>,
+    disk_followups: &[PlanChecklistItem],
+) -> Result<(), String> {
+    let missing: Vec<&str> = state_followups
+        .iter()
+        .filter(|e| {
+            let norm = e.text.trim().to_lowercase();
+            !disk_followups
+                .iter()
+                .any(|d| d.text.trim().to_lowercase() == norm)
+        })
+        .map(|e| e.text.as_str())
+        .take(6)
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "Discovered Follow-ups section is append-only; previously recorded follow-up item(s) were removed or altered: {}",
+            missing.join("; ")
+        ));
+    }
+    for existing in state_followups.iter_mut() {
+        let norm = existing.text.trim().to_lowercase();
+        if let Some(disk_item) = disk_followups
             .iter()
-            .find(|d| d.text.trim().to_lowercase() == e_norm)
+            .find(|d| d.text.trim().to_lowercase() == norm)
         {
             existing.done = disk_item.done;
+        }
+    }
+    for disk_item in disk_followups {
+        let norm = disk_item.text.trim().to_lowercase();
+        if !state_followups
+            .iter()
+            .any(|e| e.text.trim().to_lowercase() == norm)
+        {
+            state_followups.push(disk_item.clone());
         }
     }
     Ok(())

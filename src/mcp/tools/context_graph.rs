@@ -202,16 +202,23 @@ pub(crate) fn handle_callers(proj_path: &Path, query: &str, rel_path: Option<&st
         }
     }
 
-    if callers.is_empty() {
-        format!("# Callers of '{}'\n\nNo incoming callers found in symbol graph.", clean_sym)
+    let coverage = "- **Coverage**: `ast_only` (static AST symbol edges; Go implicit interface satisfaction, runtime DI, and macros may be omitted)";
+    let body = if callers.is_empty() {
+        format!("# Callers of '{}'\n\n{}\n\nNo incoming callers found in symbol graph.", clean_sym, coverage)
     } else if total_local > local_shown {
         format!(
-            "# Callers of '{}' (Showing {} of {} local edges; pass `limit` up to 200)\n\n{}",
-            clean_sym, local_shown, total_local, callers.join("\n")
+            "# Callers of '{}' (Showing {} of {} local edges; pass `limit` up to 200)\n\n{}\n\n{}",
+            clean_sym, local_shown, total_local, coverage, callers.join("\n")
         )
     } else {
-        format!("# Callers of '{}' (Found: {})\n\n{}", clean_sym, callers.len(), callers.join("\n"))
-    }
+        format!("# Callers of '{}' (Found: {})\n\n{}\n\n{}", clean_sym, callers.len(), coverage, callers.join("\n"))
+    };
+    super::helpers::cap_output_bytes_preserving_footer(
+        &body,
+        "",
+        super::helpers::MULTI_ITEM_MAX_BYTES,
+        "narrow query, pass relative_path, or lower limit",
+    )
 }
 
 pub(crate) fn handle_callees(proj_path: &Path, query: &str, rel_path: Option<&str>, arguments: Option<&Value>) -> String {
@@ -278,16 +285,23 @@ pub(crate) fn handle_callees(proj_path: &Path, query: &str, rel_path: Option<&st
         }
     }
 
-    if callees.is_empty() {
-        format!("# Callees of '{}'\n\nNo outgoing callees found in symbol graph.", clean_sym)
+    let coverage = "- **Coverage**: `ast_only` (static AST symbol edges; Go implicit interface satisfaction, runtime DI, and macros may be omitted)";
+    let body = if callees.is_empty() {
+        format!("# Callees of '{}'\n\n{}\n\nNo outgoing callees found in symbol graph.", clean_sym, coverage)
     } else if total_local > local_shown {
         format!(
-            "# Callees of '{}' (Showing {} of {} local edges; pass `limit` up to 200)\n\n{}",
-            clean_sym, local_shown, total_local, callees.join("\n")
+            "# Callees of '{}' (Showing {} of {} local edges; pass `limit` up to 200)\n\n{}\n\n{}",
+            clean_sym, local_shown, total_local, coverage, callees.join("\n")
         )
     } else {
-        format!("# Callees of '{}' (Found: {})\n\n{}", clean_sym, callees.len(), callees.join("\n"))
-    }
+        format!("# Callees of '{}' (Found: {})\n\n{}\n\n{}", clean_sym, callees.len(), coverage, callees.join("\n"))
+    };
+    super::helpers::cap_output_bytes_preserving_footer(
+        &body,
+        "",
+        super::helpers::MULTI_ITEM_MAX_BYTES,
+        "narrow query, pass relative_path, or lower limit",
+    )
 }
 
 pub(crate) fn handle_blast_radius(proj_path: &Path, query: &str, rel_path: Option<&str>) -> String {
@@ -414,8 +428,8 @@ pub(crate) fn handle_blast_radius(proj_path: &Path, query: &str, rel_path: Optio
     let (risk_score, risk_level) =
         crate::context::graph_rag::subgraph_bundle::compute_blast_radius(upstream_count, downstream_count);
 
-    format!(
-        "# Blast Radius Impact Analysis for '{}'\n\n- **Risk Level**: {} (Score: {:.1}/10)\n- **Direct Callers (Upstream Impact)**: {} unique symbol(s) | {} typed edge(s)\n- **Dependencies (Downstream Impact)**: {} unique symbol(s) | {} typed edge(s)\n\n### Dependency DAG (Mermaid):\n```mermaid\n{}\n```",
+    let body = format!(
+        "# Blast Radius Impact Analysis for '{}'\n\n- **Risk Level**: {} (Score: {:.1}/10)\n- **Coverage**: `ast_only` (static AST symbol edges; Go implicit interface satisfaction, runtime DI, and macros may be omitted)\n- **Direct Callers (Upstream Impact)**: {} unique symbol(s) | {} typed edge(s)\n- **Dependencies (Downstream Impact)**: {} unique symbol(s) | {} typed edge(s)\n\n### Dependency DAG (Mermaid):\n```mermaid\n{}\n```",
         clean_sym,
         risk_level,
         risk_score,
@@ -424,5 +438,11 @@ pub(crate) fn handle_blast_radius(proj_path: &Path, query: &str, rel_path: Optio
         downstream_count,
         downstream_call_sites,
         if dag.trim().is_empty() { "graph TD\n    None" } else { dag.trim() }
+    );
+    super::helpers::cap_output_bytes_preserving_footer(
+        &body,
+        "",
+        super::helpers::MULTI_ITEM_MAX_BYTES,
+        "narrow query, pass relative_path, or inspect callers/callees",
     )
 }

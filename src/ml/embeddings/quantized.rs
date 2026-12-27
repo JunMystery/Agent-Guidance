@@ -10,7 +10,8 @@ use tokenizers::Tokenizer;
 use tracing::info;
 
 use super::model::{
-    DEFAULT_EMBEDDING_MODEL_ID, PoolingMode, PromptStyle, format_embedding_input,
+    DEFAULT_EMBEDDING_MODEL_ID, LEGACY_ARCTIC_MODEL_ID, PoolingMode, PromptStyle,
+    format_embedding_input, infer_custom_onnx_options,
 };
 use super::providers::{ExecutionProvider, load_onnx_session_with_fallback};
 
@@ -23,9 +24,22 @@ pub struct OnnxLoadOptions {
 }
 
 impl OnnxLoadOptions {
-    pub fn arctic_default() -> Self {
+    pub fn jina_code_default() -> Self {
         Self {
             model_id: DEFAULT_EMBEDDING_MODEL_ID.to_string(),
+            pooling: PoolingMode::Mean,
+            prompt_style: PromptStyle::None,
+            max_length: 512,
+        }
+    }
+
+    pub fn primary_default() -> Self {
+        Self::jina_code_default()
+    }
+
+    pub fn arctic_default() -> Self {
+        Self {
+            model_id: LEGACY_ARCTIC_MODEL_ID.to_string(),
             pooling: PoolingMode::Cls,
             prompt_style: PromptStyle::ArcticQuery,
             max_length: 512,
@@ -38,6 +52,7 @@ pub struct OnnxQuantizedModel {
     tokenizer: Tokenizer,
     pub provider: ExecutionProvider,
     pub model_id: String,
+    pub precision: String,
     pub has_token_type_ids: bool,
     pub pad_token_id: i64,
     pub output_name: String,
@@ -47,7 +62,14 @@ pub struct OnnxQuantizedModel {
 
 impl OnnxQuantizedModel {
     pub fn load_from_dir(model_dir: &Path) -> Result<Self> {
-        Self::load_from_dir_with_options(model_dir, OnnxLoadOptions::arctic_default())
+        let (onnx_path, _) = Self::discover_model_file(model_dir)?;
+        let lower = onnx_path.to_string_lossy().to_lowercase();
+        let opts = if lower.contains("arctic") || lower.contains("bge") || lower.contains("e5") {
+            infer_custom_onnx_options(&onnx_path)
+        } else {
+            OnnxLoadOptions::primary_default()
+        };
+        Self::load_from_dir_with_options(model_dir, opts)
     }
 
     pub fn load_from_dir_with_options(model_dir: &Path, opts: OnnxLoadOptions) -> Result<Self> {
@@ -120,23 +142,11 @@ impl OnnxQuantizedModel {
             .and_then(|n| n.to_str())
             .unwrap_or("model.onnx")
             .to_string();
-        let lower_name = model_name.to_lowercase();
-        let is_quantized = [
-            "quantized",
-            "int8",
-            "uint8",
-            "qint8",
-            "quint8",
-            "q8",
-            "q4",
-            "bnb4",
-        ]
-        .iter()
-        .any(|tag| lower_name.contains(tag));
+        let precision = crate::ml::presets::infer_onnx_precision(&model_name).to_string();
 
         info!(
-            "ONNX Quantized Engine initialized with '{}' on {} (Int8: {}, Pooling: {:?})",
-            model_name, prov_name, is_quantized, opts.pooling
+            "ONNX Engine initialized with '{}' on {} (precision: {}, Pooling: {:?})",
+            model_name, prov_name, precision, opts.pooling
         );
 
         Ok(Self {
@@ -144,6 +154,7 @@ impl OnnxQuantizedModel {
             tokenizer,
             provider,
             model_id: opts.model_id,
+            precision,
             has_token_type_ids,
             pad_token_id,
             output_name,
@@ -154,6 +165,10 @@ impl OnnxQuantizedModel {
 
     pub fn model_id(&self) -> &str {
         &self.model_id
+    }
+
+    pub fn precision(&self) -> &str {
+        &self.precision
     }
 
     pub(crate) fn discover_model_file(model_dir: &Path) -> Result<(PathBuf, bool)> {

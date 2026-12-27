@@ -119,6 +119,8 @@ pub struct ServerState {
     #[serde(default)]
     pub plan_checklist: Vec<PlanChecklistItem>,
     #[serde(default)]
+    pub followup_checklist: Vec<PlanChecklistItem>,
+    #[serde(default)]
     pub impacted_related_files: Vec<String>,
     #[serde(default)]
     pub inspected_files: Vec<String>,
@@ -196,6 +198,7 @@ impl Default for ServerState {
             fast_path_files: Vec::new(),
             plan_artifact_path: None,
             plan_checklist: Vec::new(),
+            followup_checklist: Vec::new(),
             impacted_related_files: Vec::new(),
             inspected_files: Vec::new(),
             failure_signature_counts: std::collections::HashMap::new(),

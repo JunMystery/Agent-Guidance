@@ -65,6 +65,7 @@ pub fn extract_doc_or_data_symbol(
         namespace: None,
         receiver: None,
         is_abstract: false,
+        doc_comment: None,
     }
 }
 

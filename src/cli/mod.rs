@@ -206,6 +206,17 @@ fn handle_stats() -> Result<bool> {
     println!("  Configured Server:  {}", cfg.server.url);
     println!("  Fallback to Local:  {}", cfg.resilience.fallback_to_local);
     println!("  Local DB Size:      {:.2} MB", (crate::mcp::db::get_db_size_bytes() as f64) / (1024.0 * 1024.0));
+    if let Ok(schema_json) = serde_json::to_string(&crate::mcp::router::tools::get_tools_list()) {
+        let schema_toks = crate::optimizer::compressor::estimate_tokens(&schema_json, false);
+        println!("  Tool Schema (meta): {} bytes (~{} tokens)", schema_json.len(), schema_toks);
+    }
+    if let Ok(buckets) = crate::dashboard::stats_query::query_token_bucket_totals(&crate::mcp::db::get_db_path()) {
+        println!("  Token Buckets (tool_calls + rollups):");
+        for key in ["workflow_gate", "context_read", "skill_load"] {
+            let (calls, orig, opt) = buckets.get(key).copied().unwrap_or((0, 0, 0));
+            println!("    - {:<14} {} call(s) | {} raw -> {} opt tok", key, calls, orig, opt);
+        }
+    }
     match crate::ml::embeddings::providers::resolve_onnx_dylib_path() {
         Some(path) => println!("  ONNX Runtime:       Installed ({})", path.display()),
         None => println!("  ONNX Runtime:       Not installed (run 'agent-guidance --setup-runtime')"),

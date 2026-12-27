@@ -51,6 +51,7 @@ pub fn handle_data_flow(project_path: &Path, query: &str, rel_path: Option<&str>
         format!(" in '{}'", file_filter)
     };
     output.push(format!("# Data Flow & Dispatch Analysis for '{}'{}", query, scope_note));
+    output.push("- **Coverage**: `ast_only` (intra-procedural AST data-flow & explicit dispatch edges; Go duck-typing, runtime DI, and macros may be omitted)".to_string());
 
     let escaped = escape_like_literal(query);
     let exact_id_pat = format!("%::{}::%", escaped);
@@ -110,7 +111,13 @@ pub fn handle_data_flow(project_path: &Path, query: &str, rel_path: Option<&str>
         }
     }
 
-    output.join("\n")
+    let body = output.join("\n");
+    super::helpers::cap_output_bytes_preserving_footer(
+        &body,
+        "",
+        super::helpers::MULTI_ITEM_MAX_BYTES,
+        "narrow query or pass relative_path",
+    )
 }
 
 struct FlowItem {

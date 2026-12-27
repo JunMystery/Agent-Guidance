@@ -192,8 +192,14 @@ pub(crate) fn handle_read(
         }
         state.last_raw_baseline_tokens = Some(baseline_tokens);
         let hit_notice = format!("\n[ag: AST Response Cache Hit (freshness: {}s/30s)]", age_secs);
+        let hit_body = format!("{}{}", cached_body, hit_notice);
         let auth_footer = eval_auth(state);
-        return format!("{}{}{}", cached_body, hit_notice, auth_footer);
+        return super::helpers::cap_output_bytes_preserving_footer(
+            &hit_body,
+            &auth_footer,
+            super::helpers::SINGLE_READ_MAX_BYTES,
+            "file has ultra-wide/minified lines; use start_line/end_line or target_symbol",
+        );
     }
 
     match std::fs::read_to_string(full_path) {
@@ -224,7 +230,13 @@ pub(crate) fn handle_read(
                     state.record_inspected_file(resolved_subpath);
                 }
                 state.ast_cache.insert(cache_key, body.clone(), full_path, full_file_tokens);
-                return format!("{}{}", body, eval_auth(state));
+                let auth_footer = eval_auth(state);
+                return super::helpers::cap_output_bytes_preserving_footer(
+                    &body,
+                    &auth_footer,
+                    super::helpers::SINGLE_READ_MAX_BYTES,
+                    "file has ultra-wide/minified lines; use start_line/end_line or target_symbol",
+                );
             }
 
             // 2. AST Semantic Context Slicing (Zoom Read)
@@ -243,7 +255,13 @@ pub(crate) fn handle_read(
                         state.record_inspected_file(resolved_subpath);
                     }
                     state.ast_cache.insert(cache_key, body.clone(), full_path, full_file_tokens);
-                    return format!("{}{}", body, eval_auth(state));
+                    let auth_footer = eval_auth(state);
+                    return super::helpers::cap_output_bytes_preserving_footer(
+                        &body,
+                        &auth_footer,
+                        super::helpers::SINGLE_READ_MAX_BYTES,
+                        "file has ultra-wide/minified lines; use start_line/end_line or target_symbol",
+                    );
                 }
 
             // 3. Fallback to isolated symbol snippet or bounded file content
@@ -271,7 +289,13 @@ pub(crate) fn handle_read(
                         state.record_inspected_file(resolved_subpath);
                     }
                     state.ast_cache.insert(cache_key, body.clone(), full_path, full_file_tokens);
-                    return format!("{}{}", body, eval_auth(state));
+                    let auth_footer = eval_auth(state);
+                    return super::helpers::cap_output_bytes_preserving_footer(
+                        &body,
+                        &auth_footer,
+                        super::helpers::SINGLE_READ_MAX_BYTES,
+                        "file has ultra-wide/minified lines; use start_line/end_line or target_symbol",
+                    );
                 }
 
             let (main_body, range_out_of_bounds) = format_read_output(sel, &meta);
@@ -282,7 +306,12 @@ pub(crate) fn handle_read(
                 state.ast_cache.insert(cache_key, main_body.clone(), full_path, full_file_tokens);
             }
             let auth_footer = eval_auth(state);
-            format!("{}{}", main_body, auth_footer)
+            super::helpers::cap_output_bytes_preserving_footer(
+                &main_body,
+                &auth_footer,
+                super::helpers::SINGLE_READ_MAX_BYTES,
+                "file has ultra-wide/minified lines; use start_line/end_line or target_symbol",
+            )
         }
         Err(e) => format!("Failed to read file '{}': {}", target_path, e),
     }

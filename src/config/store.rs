@@ -65,6 +65,27 @@ pub fn apply_env_overrides(config: &mut AppConfig) {
     apply_env_overrides_with(config, |k| std::env::var(k).ok());
 }
 
+pub fn active_ml_env_overrides() -> Vec<&'static str> {
+    const ML_ENV_VARS: &[&str] = &[
+        "AGENT_GUIDANCE_EMBEDDING_HF_REPO",
+        "AGENT_GUIDANCE_EMBEDDING_ONNX_FILE",
+        "AGENT_GUIDANCE_ONNX_PATH",
+        "AGENT_GUIDANCE_RERANKER_HF_REPO",
+        "AGENT_GUIDANCE_RERANKER_ONNX_FILE",
+        "AGENT_GUIDANCE_RERANKER_ONNX_PATH",
+        "AGENT_GUIDANCE_RERANKER_MAX_LEN",
+    ];
+    ML_ENV_VARS
+        .iter()
+        .copied()
+        .filter(|name| {
+            std::env::var(name)
+                .ok()
+                .is_some_and(|val| !val.trim().is_empty())
+        })
+        .collect()
+}
+
 pub fn save_config(config: &AppConfig) -> Result<()> {
     let dir = config_dir();
     if !dir.exists() {

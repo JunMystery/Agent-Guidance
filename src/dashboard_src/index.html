@@ -501,7 +501,7 @@
         <div style="margin-bottom:20px">
           <h3 style="margin:0 0 8px 0;font-size:16px">Remote ML Worker Connection</h3>
           <p style="margin:0 0 16px 0;color:var(--text-secondary);font-size:13px">
-            Configure the central server hosting Int8 ONNX embedding models (Snowflake Arctic-embed-s primary, Candle BERT fallback) and the vector skills database. The local client delegates ML queries over HTTP while running AST parsing locally.
+            Configure the central server hosting the search and ranking models (Jina Code Base Int8 and BGE Reranker Base Int8 by default) and the skills index. Remote clients delegate search scoring over HTTP while parsing code locally.
           </p>
         </div>
 
@@ -573,6 +573,116 @@
         </div>
 
         <div id="test-connection-result" style="margin-top:16px"></div>
+      </div>
+    </div>
+
+    <div class="terminal-window" style="margin-top:20px">
+      <div class="terminal-header">
+        <div class="terminal-dots">
+          <div class="terminal-dot dot-red"></div>
+          <div class="terminal-dot dot-yellow"></div>
+          <div class="terminal-dot dot-green"></div>
+        </div>
+        <div class="terminal-title">Search &amp; Ranking Models</div>
+      </div>
+      <div class="terminal-body-raw" style="padding:20px;max-width:960px">
+        <p style="margin:0 0 14px 0;color:var(--text-secondary);font-size:13px">
+          Choose the local embedding and reranking models used for code search and guidance matching. Smaller models run faster and use less memory; higher precision models (FP16 / FP32) improve accuracy at the cost of download size, memory, and speed.
+        </p>
+
+        <div id="ml-active-summary" class="ml-summary-bar">Loading active model status...</div>
+        <div id="ml-notice-banner" class="ml-warning-banner hidden"></div>
+
+        <div class="ml-slot-section">
+          <div class="ml-slot-header">
+            <h4 class="ml-slot-title">Embedding Model (Search &amp; Indexing)</h4>
+            <button id="btn-toggle-custom-emb" type="button" class="btn-secondary ml-toggle-btn">Use Custom Model</button>
+          </div>
+          <div id="ml-embedding-presets" class="ml-preset-grid"></div>
+          <div id="ml-custom-emb-panel" class="ml-custom-panel hidden">
+            <div class="ml-custom-grid">
+              <div>
+                <label class="ml-field-label" for="ml-custom-emb-source">Source</label>
+                <select id="ml-custom-emb-source" class="ml-input">
+                  <option value="hf">Hugging Face repository</option>
+                  <option value="local">Local folder or .onnx file</option>
+                </select>
+              </div>
+              <div id="ml-custom-emb-hf-wrap">
+                <label class="ml-field-label" for="ml-custom-emb-repo">Repository (owner/model)</label>
+                <input type="text" id="ml-custom-emb-repo" class="ml-input" placeholder="jinaai/jina-embeddings-v2-base-code">
+              </div>
+              <div id="ml-custom-emb-file-wrap">
+                <label class="ml-field-label" for="ml-custom-emb-file">ONNX file (optional)</label>
+                <input type="text" id="ml-custom-emb-file" class="ml-input" placeholder="Auto-detect">
+              </div>
+              <div id="ml-custom-emb-local-wrap" class="hidden">
+                <label class="ml-field-label" for="ml-custom-emb-local">Local path</label>
+                <input type="text" id="ml-custom-emb-local" class="ml-input" placeholder="~/.agent-guidance/models/my-model">
+              </div>
+              <div>
+                <label class="ml-field-label" for="ml-custom-emb-pooling">Pooling (optional)</label>
+                <select id="ml-custom-emb-pooling" class="ml-input">
+                  <option value="">Auto</option>
+                  <option value="mean">Mean</option>
+                  <option value="cls">CLS</option>
+                </select>
+              </div>
+              <div>
+                <label class="ml-field-label" for="ml-custom-emb-prompt">Query format (optional)</label>
+                <select id="ml-custom-emb-prompt" class="ml-input">
+                  <option value="">Auto</option>
+                  <option value="none">None</option>
+                  <option value="arctic">Arctic / BGE v1.5</option>
+                  <option value="e5">E5 query/passage</option>
+                </select>
+              </div>
+            </div>
+            <div class="ml-custom-note">Custom models are checked with a quick startup test before switching. If a custom model fails to load, your current model stays active.</div>
+          </div>
+        </div>
+
+        <div class="ml-slot-section">
+          <div class="ml-slot-header">
+            <h4 class="ml-slot-title">Reranker Model (Result Precision)</h4>
+            <button id="btn-toggle-custom-ce" type="button" class="btn-secondary ml-toggle-btn">Use Custom Model</button>
+          </div>
+          <div id="ml-reranker-presets" class="ml-preset-grid"></div>
+          <div id="ml-custom-ce-panel" class="ml-custom-panel hidden">
+            <div class="ml-custom-grid">
+              <div>
+                <label class="ml-field-label" for="ml-custom-ce-source">Source</label>
+                <select id="ml-custom-ce-source" class="ml-input">
+                  <option value="hf">Hugging Face repository</option>
+                  <option value="local">Local folder or .onnx file</option>
+                </select>
+              </div>
+              <div id="ml-custom-ce-hf-wrap">
+                <label class="ml-field-label" for="ml-custom-ce-repo">Repository (owner/model)</label>
+                <input type="text" id="ml-custom-ce-repo" class="ml-input" placeholder="Xenova/bge-reranker-base">
+              </div>
+              <div id="ml-custom-ce-file-wrap">
+                <label class="ml-field-label" for="ml-custom-ce-file">ONNX file (optional)</label>
+                <input type="text" id="ml-custom-ce-file" class="ml-input" placeholder="Auto-detect">
+              </div>
+              <div id="ml-custom-ce-local-wrap" class="hidden">
+                <label class="ml-field-label" for="ml-custom-ce-local">Local path</label>
+                <input type="text" id="ml-custom-ce-local" class="ml-input" placeholder="~/.agent-guidance/models/reranker">
+              </div>
+            </div>
+            <div class="ml-custom-note">Custom rerankers are verified before saving. Larger FP32 models require significantly more memory.</div>
+          </div>
+        </div>
+
+        <div id="ml-tradeoff-warning" class="ml-warning-banner hidden"></div>
+
+        <div class="ml-action-row">
+          <button id="btn-ml-apply" type="button" class="btn-accent" style="padding:8px 16px;cursor:pointer">Save &amp; Switch Models</button>
+          <button id="btn-ml-quick-score" type="button" class="btn-secondary" style="padding:8px 16px;cursor:pointer">Run Quick Test</button>
+        </div>
+
+        <div id="ml-apply-status" class="ml-status-line hidden"></div>
+        <div id="ml-quick-score-result" class="ml-quick-results hidden"></div>
       </div>
     </div>
   </section>

@@ -75,3 +75,37 @@
         let _ = std::fs::remove_dir_all(&temp_dir);
         Ok(())
     }
+
+    #[test]
+    fn test_legacy_symbols_fts_migrates_to_doc_comment_and_indexes_docs() -> Result<()> {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "ag_db_legacy_fts_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir)?;
+        let db_path = temp_dir.join("legacy.db");
+
+        {
+            let conn = rusqlite::Connection::open(&db_path)?;
+            conn.execute_batch(
+                "CREATE TABLE files (path TEXT PRIMARY KEY, content_hash TEXT NOT NULL, size INTEGER NOT NULL, modified_at INTEGER NOT NULL, indexed_at INTEGER NOT NULL);
+                 CREATE TABLE symbols (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, file_path TEXT NOT NULL, parent TEXT, start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, signature TEXT);
+                 CREATE VIRTUAL TABLE symbols_fts USING fts5(name, kind, signature, content='symbols', content_rowid='rowid');
+                 INSERT INTO files VALUES ('src/legacy.rs', 'h', 10, 1, 1);
+                 INSERT INTO symbols VALUES ('src/legacy.rs::fn::old_fn::L1', 'old_fn', 'function', 'src/legacy.rs', NULL, 1, 5, 'fn old_fn()');",
+            )?;
+        }
+
+        let db = CodeGraphDb::open(&db_path)?;
+        assert_eq!(db.search_symbols("old_fn", 5)?[0].1, "old_fn");
+        db.set_symbol_doc_comment("src/legacy.rs::fn::old_fn::L1", "handles idempotent invoice reconciliation")?;
+        let doc_hits = db.search_symbols("reconciliation", 5)?;
+        assert_eq!(doc_hits.len(), 1);
+        assert_eq!(doc_hits[0].1, "old_fn");
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }

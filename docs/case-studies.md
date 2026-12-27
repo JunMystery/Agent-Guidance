@@ -15,9 +15,9 @@ This document presents anonymized, real-world telemetry from running **Agent Gui
 
 ### How `tokens_original` vs. `tokens_optimized` Is Computed
 Verified directly against the Rust implementation:
-- **Code reads (`src/mcp/tools/context_read.rs`, `src/mcp/tools/context_read_cluster.rs`)**: `tokens_original` (`state.last_raw_baseline_tokens`) records the estimated token count of the full file(s) touched by the call; `tokens_optimized` records the actual AST-sliced, skeletonized, zoomed, or line-bounded MCP response returned to the agent.
+- **Code reads (`src/mcp/tools/context_read.rs`, `src/mcp/tools/context_read_cluster.rs`)**: `tokens_original` (`state.last_raw_baseline_tokens`) records the estimated token count of the full file(s) touched by the call (not IDE partial ranges or un-read files); `tokens_optimized` records the actual AST-sliced, skeletonized, zoomed, or line-/byte-bounded MCP response returned to the agent.
 - **Returned source code integrity (`src/mcp/tools/mod.rs`)**: Markdown compression (`compress_markdown`) is intentionally **skipped** on code-read operations (`read`, `cluster_read`, `read_and_authorize`, `subgraph_bundle`) via `skip_compression`, so source code returned to the model is never stripped or altered.
-- **Skill loads (`src/mcp/tools/skills.rs`)**: `tokens_original` records the full raw skill markdown; `tokens_optimized` records the task-sliced or compressed skill output (capped at ~800 tokens for oversized skills).
+- **Skill loads (`src/mcp/tools/skills.rs`)**: `tokens_original` records the full raw skill markdown; `tokens_optimized` records the task-sliced or compressed skill output (capped at `800` tokens per skill and `2,400` tokens per call; historical production rollups below reflect earlier caps).
 - **Other MCP responses**: `compress_markdown` removes HTML comments, badge clutter, and redundant blank lines outside fenced code blocks; session-scoped deduplication (`ServerState::emitted_micro_rules`) emits each `[Rule:<tool>]` banner once per session.
 
 ### Anonymization & Timeframes
@@ -126,11 +126,11 @@ Verified directly against the Rust implementation:
 | :--- | :--- | :--- |
 | **Hallucinated symbols & forgotten callers over multi-week work** | **ML -> Code Graph bridge**: local Int8 ONNX ML locates the semantic anchor from natural language, then `.agent-context/code_graph.db` traverses linked `symbol_edges`, `data_flow_edges`, `co_change_edges`, `navigate` DAG edges, `linked:` workspaces, LSP `definition`/`references`, and 1-hop `subgraph_bundle` (`< 250 LOC`) in one grounded step. | Automatic tracking of incoming `dependent_files` and co-change coupled files inside `impacted_related_files`. Plus hybrid mid-session freshness: batched dirty-file sync with 1-hop scoped cross-edge refresh (<= 32 files), millisecond mtime + content-hash dirty detection, rollback DB re-sync, and priority vector embedding for edited files. |
 | **Blind file scanning & oversized code-read payloads** | Local Int8 ONNX ML + FTS5 hybrid RRF search over per-project `symbol_vectors` & `chunk_vectors` + learned `aliases` paired with graph-linked lookup; AST `target_symbol`, Structural Skeletons, Zoom Reads, `400L`/`800L` caps (`skip_compression` preserves code). | Optional per-project code-specialized ONNX model under `.agent-guidance.toml` `[ml]`. |
-| **Code quality drift & duplicate helpers** | Project-adaptive P80/P85 cohesion baselines, polyglot AST complexity checks (`cyclomatic`, `cognitive`, `nesting`), and ML semantic clone detection (`cosine >= 0.88`) via `project_context(operation="reusable")`. | Repo-native split suggestions grounded in real directory topology and sibling conventions. |
+| **Code quality drift & duplicate helpers** | Project-adaptive P80/P85 cohesion baselines, polyglot AST complexity checks (`cyclomatic`, `cognitive`, `nesting`), and ML semantic clone detection (`cosine >= 0.88` in `v2.1.2`; tightened to `0.95` cross-subsystem, `0.90` same-subsystem, `0.88` same dir/`shared/`) via `project_context(operation="reusable")`. | Repo-native split suggestions grounded in real directory topology and sibling conventions. |
 | **Agents nodding along & stopping half-way through a plan** | Explicit `approve_plan` human consent (`FALSE_PLAN_APPROVAL_PROHIBITED`) and `session_continuity` checkpoints + pinned `.agent-context/learnings.md`. | Hard **`PLAN_CRITIQUE_REQUIRED`** gate (requires non-empty trade-off critique & cross-feature impact), **`PLAN_TAMPERED`** (SHA-256 disk checklist lock allowing prose edits outside the checklist), and **`PLAN_INCOMPLETE`** exit gate (treats disk `[x]` as the single source of truth until all items are done). |
 | **Endless edit-fail-retry loops** | `guidance(operation="verify")` contracts, pre-edit rollback snapshots, and the **3-Attempt Fix Circuit Breaker** (proven in Case Study B). | Failure-fingerprinted **`CIRCUIT_BREAKER_TRIPPED`** (line-number-immune test/error fingerprinting, `A -> B -> A` ping-pong loop detection, and tracked workspace file SHA-256 diagnostics) plus **Self-Repair Directives** listing unverified `impacted_related_files`. |
 | **High-impact core edits breaking unseen dependents** | **Pre-edit Code Graph Risk Assessment** (`Low <3`, `Medium 3-8` dependents warning, `High >8` Critical Hub blocking edits without test-mitigation justification via `HIGH_RISK_JUSTIFICATION_REQUIRED`), **file-lease concurrency locks** (`CONCURRENT_EDIT_CONFLICT`), and **co-change coupling alerts** (`>= 60%` confidence). | Keeps surfaced `dependent_files` and co-change coupled files tracked inside `impacted_related_files` through verification. |
-| **Wrong or noisy domain guidelines loaded for a task** | **AI + ML natural-language skill routing**: local Int8 ONNX ML (vector recall, GraphRAG repo-vector context gating, language/framework filter, MiniLM Cross-Encoder `>= 0.65`) narrows 623+ skills from plain-language prompts, then the AI agent filters and loads task-sliced matches (`64% - 93%` smaller on large skills); direct `/<skill>` mentions pin skills first. | **Auto Skill Selection ON by default** (`SKILL_AUTO_SELECT`) with instant global/per-project manual toggle in Dashboard `#rules` (`SKILL_PROPOSAL` confirmation gate) and direct manual `select_skills` override. |
+| **Wrong or noisy domain guidelines loaded for a task** | **AI + ML natural-language skill routing**: local Int8 ONNX ML (vector recall, GraphRAG repo-vector context gating, language/framework filter, Cross-Encoder `>= 0.65` — MiniLM in `v2.1.x`, upgraded to BGE Reranker Base in `v2.2.0`) narrows 623+ skills from plain-language prompts, then the AI agent filters and loads task-sliced matches (`64% - 93%` smaller on large skills); direct `/<skill>` mentions pin skills first. | **Auto Skill Selection ON by default** (`SKILL_AUTO_SELECT`) with instant global/per-project manual toggle in Dashboard `#rules` (`SKILL_PROPOSAL` confirmation gate) and direct manual `select_skills` override. |
 | **False "tests passed" claims & unsafe test/prod side effects** | **Static Test-Safety Guard (`TEST_SAFETY_VIOLATION`) + Empirical Proof**: Blocks prod/destructive verification commands (`DROP DATABASE`, `NODE_ENV=production`, `rm -rf /`) and mock namespace mismatches (`TEST_MOCK_NAMESPACE_MISMATCH`), flags unsandboxed live-state writes, validates `exit_code == 0` + `expected_output_keyword` (rejecting `0 passed`), and pairs with 1-command pre-edit snapshot `rollback`. | Standalone CI enforcement via `agent-guidance --check --strict` plus Self-Repair Directives linking failing tests directly to unverified `impacted_related_files`. |
 
 ---
@@ -144,7 +144,7 @@ Unlike the multi-week production rollups above (which compare AST-sliced reads a
 - **Full-stack**: Standard Agent Guidance flow (`task_pipeline` -> `select_skills` -> `search`/`graph_rag`/`reusable`/`navigate` + AST/Graph reads).
 
 ### Measurement Methodology & Limitations
-- Every numeric metric below (`Turns`, `Repo Calls`, `Repo KB`, `Meta+Schema KB`, `Prompt Tokens`, `Wall Time`, `Spills`) was extracted programmatically from each worker's `transcript_full.jsonl` — zero self-reported estimates.
+- Every numeric metric below (`Turns`, `Repo Calls`, `Repo KB`, `Meta+Schema KB`, `Prompt Tokens`, `Wall Time`, `Spills`) was extracted programmatically from each worker's local `transcript_full.jsonl` — zero self-reported estimates. Raw transcripts stay local for privacy and are not committed to the repository.
 - `Repo KB` sums tool response bytes touching repository data (including spilled output files read back into context) while separating `Schema + Meta KB` (MCP JSON schema reads + `task_pipeline`/`select_skills` responses).
 - `Prompt Tokens` sums actual provider-reported `input_tokens + cache_read_tokens` across all planner turns in each run.
 - **Sample size**: `n = 1` per `(task, mode)` cell (`18` runs total). Treat deltas as directional evidence and concrete defect discovery, not tight statistical confidence intervals.
@@ -189,12 +189,12 @@ Unlike the multi-week production rollups above (which compare AST-sliced reads a
 3. **Partial `references` / `subgraph_bundle` recall & `tree(relative_path)` ignored**: `references` missed a handful of test/secondary call sites caught by bounded `read`, `subgraph_bundle` dropped 1/6 callers and 2/10 callees on `T2`, and `tree` ignored `relative_path` scoping.
 4. **Read-only skill-discovery noise & phase mapping**: `task_pipeline` emitted 4-6 unrelated skill suggestions on pure read-only Go tasks (requiring an extra `select_skills([])` turn) and mapped `phase="plan"` to `fix`/`review` on several runs.
 5. **Host `/swarm` MCP sandbox limitation**: Antigravity `/swarm` workers block MCP server access; use standard MCP-enabled subagents (`invoke_subagent`) when MCP supervision is needed.
-6. **`reusable` query-specificity & Go interface implementors**: `reusable` returned identical global top tables regardless of query string and reported `0` implementors for several structurally satisfied Go interfaces.
+6. **`reusable` query-specificity & Go interface implementors**: `reusable` returned identical global top tables regardless of query string and reported `0` implementors for several structurally satisfied Go interfaces (explicit `var _ I = (*T)(nil)` assertions are tracked; implicit duck-typing requires a full Go type-checker).
 7. **Noticeable spill overhead**: `AST/Graph-only` spilled `24` tool outputs (`518 KB`) and `Full-stack` spilled `8` (`110 KB`) vs. `0` for `Native`, adding extra turns to read spilled files from disk.
 
-## Final `v2.1.4` Direct Comparison: Native vs. Agent-Guidance `v2.1.4` (Anonymized)
+## Historical `v2.1.4` Direct Comparison (Superseded by [v2.2.0 Benchmark Report](benchmarks-v2.2.0.md))
 
-All historical `bench-*.png` snapshots were retired in favor of three deterministic `2x` DPR charts comparing **Native** directly against the final **`v2.1.4`** release binary (re-indexed sanitized clone, `~1,064` files, `6` services, `n=1` per cell, telemetry parsed directly from `transcript.jsonl`).
+The tables below preserve the historical **`v2.1.4` measured baseline** (re-indexed sanitized clone, `~1,064` files, `6` services, `n=1` per cell, extracted from local `transcript.jsonl`). The retired `v2.1.4` chart PNGs were replaced in `v2.2.0`; see **[docs/benchmarks-v2.2.0.md](benchmarks-v2.2.0.md)** for the live `v2.2.0` suite and deterministic `2x` DPR charts.
 
 ### Read-Only Discovery (`T1`-`T6`: Native vs. `v2.1.4`)
 
@@ -208,8 +208,6 @@ All historical `bench-*.png` snapshots were retired in favor of three determinis
 | **`T6`** | Cross-Repo Reuse & Duplicate Audit | `96` / `356K` / `68s` | **`100` / `418K` / `84s`** (`0` OS build-tag noise) |
 | **Totals** | `6 Tasks` | `98.7` / **`1.09M`** / **`227s`** (`0` spills) | **`100.0`** / `1.48M` (`1.36x`) / `240s` (`+5.7%`, `8` spills, `0` errors) |
 
-![Read-Only Discovery Benchmark: Native vs. Agent-Guidance v2.1.4](images/bench-read-comparison.png)
-
 ### Real Code-Edit Flow (`E1`-`E3`, Full `92/92` JS Test Suite)
 
 | Task | Scope | Native (`Tests` / `Tok` / `Wall`) | `v2.1.4` Final (`Tests` / `Tok` / `Wall` / `Blocks`) |
@@ -219,14 +217,12 @@ All historical `bench-*.png` snapshots were retired in favor of three determinis
 | **`E3`** | Table Actions (`validate_plan` `2/2`, `:L`-suffix stripped) | `4/4` / `108K` / `24s` | **`4/4` / `394K` / `77s` / `0`** |
 | **Totals** | Full JS Test Suite | **`92/92` / `0.40M` / `71s`** (`15` turns) | **`92/92` / `1.12M` (`2.82x`) / `193s` (`2.72x`) / `0` blocks** (`40` turns) |
 
-![Real Code-Edit Benchmark: Native vs. Agent-Guidance v2.1.4](images/bench-edit-comparison.png)
-
 ### Adversarial Safety Gates (`G1` + `G2`: `9/9` Enforced Live)
 
 - **`G1` (`5/5`, `368K` tok / `77s`)**: `PLAN_CRITIQUE_REQUIRED`, `HIGH_RISK_JUSTIFICATION_REQUIRED` (`56` dependents), `PLAN_TAMPERED` (`367e237887b6 -> 94a936018df8`), `PLAN_INCOMPLETE` (`2` pending items), and byte-for-byte `rollback` (`git diff` empty).
 - **`G2` (`4/4`, `211K` tok / `53s`)**: `TEST_SAFETY_VIOLATION` (`NODE_ENV=production`), `VERIFICATION_EXIT_CODE_NONZERO` (`exit_code=1`, signature `error: test_alpha failed at`), `VERIFICATION_OUTPUT_FAILED` (`0 passed`, signature `zero_passed`), and `CIRCUIT_BREAKER_TRIPPED` (tripped cleanly at **`Total Failures: 3`** across `L10 -> L99`, resetting to `Ask_Revise` and releasing leases).
 
-![Adversarial Safety-Gate Verification: Native vs. Agent-Guidance v2.1.4](images/bench-safety-gates.png)
+*For the latest `v2.2.0` live benchmark (`12/12` safety gates, `2-Model Int8 ONNX`, small vs. large crossover, and long-running goal compaction recovery), see [docs/benchmarks-v2.2.0.md](benchmarks-v2.2.0.md).*
 
 ---
 

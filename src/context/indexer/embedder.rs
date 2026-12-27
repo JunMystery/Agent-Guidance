@@ -10,7 +10,42 @@ pub const DEFAULT_EMBEDDING_MODEL_VERSION: &str =
     crate::ml::embeddings::model::DEFAULT_EMBEDDING_MODEL_ID;
 pub const CHUNK_PASSAGE_MAX_CHARS: usize = 1500;
 
-/// Formats a symbol passage, preserving exact legacy text when parent and receiver are absent.
+/// Splits `snake_case`, `camelCase`, and acronym boundaries (`HTTPServer` -> `http server`).
+pub fn split_identifier_words(ident: &str) -> String {
+    let chars: Vec<char> = ident.chars().collect();
+    let mut out = String::with_capacity(ident.len() + 8);
+    for (i, &c) in chars.iter().enumerate() {
+        if c == '_' || c == '-' || c == '.' || c == ':' {
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            continue;
+        }
+        if c.is_ascii_uppercase() {
+            let prev = i.checked_sub(1).map(|j| chars[j]);
+            let next = chars.get(i + 1).copied();
+            let prev_lower_or_digit = prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit());
+            let prev_upper = prev.is_some_and(|p| p.is_ascii_uppercase());
+            let next_lower = next.is_some_and(|n| n.is_ascii_lowercase());
+            if !out.is_empty() && !out.ends_with(' ') && (prev_lower_or_digit || (prev_upper && next_lower)) {
+                out.push(' ');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else if c.is_ascii_lowercase() {
+            let prev_digit = i.checked_sub(1).is_some_and(|j| chars[j].is_ascii_digit());
+            if !out.is_empty() && !out.ends_with(' ') && prev_digit {
+                out.push(' ');
+            }
+            out.push(c);
+        } else {
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Formats a symbol passage with optional context fields.
+#[cfg(test)]
 pub fn format_symbol_passage(
     kind: &str,
     file_path: &str,
@@ -19,6 +54,21 @@ pub fn format_symbol_passage(
     parent: Option<&str>,
     receiver: Option<&str>,
 ) -> String {
+    format_symbol_passage_enriched(kind, file_path, name, signature, parent, receiver, None, &[])
+}
+
+/// Formats an enriched symbol passage including split identifier tokens, doc comment, and top callees.
+#[allow(clippy::too_many_arguments)]
+pub fn format_symbol_passage_enriched(
+    kind: &str,
+    file_path: &str,
+    name: &str,
+    signature: Option<&str>,
+    parent: Option<&str>,
+    receiver: Option<&str>,
+    doc_comment: Option<&str>,
+    callees: &[String],
+) -> String {
     let sig_or_name = signature
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -26,7 +76,7 @@ pub fn format_symbol_passage(
     let parent_part = parent.map(str::trim).filter(|s| !s.is_empty());
     let receiver_part = receiver.map(str::trim).filter(|s| !s.is_empty());
 
-    match (parent_part, receiver_part) {
+    let mut out = match (parent_part, receiver_part) {
         (None, None) => format!("{} in {} — {}", kind, file_path, sig_or_name),
         (Some(p), None) => format!("{} in {} (in {}) — {}", kind, file_path, p, sig_or_name),
         (None, Some(r)) => format!("{} in {} (receiver {}) — {}", kind, file_path, r, sig_or_name),
@@ -34,7 +84,19 @@ pub fn format_symbol_passage(
             "{} in {} (in {}, receiver {}) — {}",
             kind, file_path, p, r, sig_or_name
         ),
+    };
+    let words = split_identifier_words(name);
+    if !words.is_empty() && words != name.to_ascii_lowercase() {
+        out.push_str(&format!(" | terms: {words}"));
     }
+    if let Some(doc) = doc_comment.map(str::trim).filter(|s| !s.is_empty()) {
+        let clipped: String = doc.chars().take(400).collect();
+        out.push_str(&format!(" | doc: {}", clipped.trim()));
+    }
+    if !callees.is_empty() {
+        out.push_str(&format!(" | calls: {}", callees.join(", ")));
+    }
+    out
 }
 
 /// Formats a chunk passage capped at `CHUNK_PASSAGE_MAX_CHARS` characters.
@@ -158,14 +220,20 @@ fn embed_symbol_rows(
     };
     let mut misses = Vec::new();
 
-    for (id, name, kind, file_path, sig, parent, receiver) in unindexed {
-        let passage = format_symbol_passage(
+    let id_refs: Vec<&str> = unindexed.iter().map(|r| r.0.as_str()).collect();
+    let callees_map = db.get_top_callees_for_symbols(&id_refs, 5).unwrap_or_default();
+
+    for (id, name, kind, file_path, sig, parent, receiver, doc_comment) in unindexed {
+        let callees = callees_map.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+        let passage = format_symbol_passage_enriched(
             &kind,
             &file_path,
             &name,
             sig.as_deref(),
             parent.as_deref(),
             receiver.as_deref(),
+            doc_comment.as_deref(),
+            callees,
         );
         let p_hash = compute_hash(&passage);
 
@@ -180,6 +248,10 @@ fn embed_symbol_rows(
     }
 
     if misses.is_empty() {
+        if cache_hits > 0 {
+            let active_version = explicit_model.unwrap_or(lookup_version);
+            let _ = db.purge_stale_model_vectors(active_version);
+        }
         return Ok(cache_hits);
     }
 
@@ -188,6 +260,16 @@ fn embed_symbol_rows(
         return Ok(cache_hits);
     };
     let active_version = explicit_model.unwrap_or(&detected_version);
+    if !vectors.is_empty()
+        && let Ok(purged) = db.purge_stale_model_vectors(active_version)
+        && purged > 0
+    {
+        tracing::info!(
+            model = %active_version,
+            purged,
+            "Purged stale vectors from previous embedding model"
+        );
+    }
 
     let mut fresh_embedded = 0;
     for ((id, p_hash, _), vec) in misses.iter().zip(vectors.iter()) {
@@ -279,6 +361,10 @@ fn embed_chunk_rows(
     }
 
     if misses.is_empty() {
+        if cache_hits > 0 {
+            let active_version = explicit_model.unwrap_or(lookup_version);
+            let _ = db.purge_stale_model_vectors(active_version);
+        }
         return Ok(cache_hits);
     }
 
@@ -287,6 +373,16 @@ fn embed_chunk_rows(
         return Ok(cache_hits);
     };
     let active_version = explicit_model.unwrap_or(&detected_version);
+    if !vectors.is_empty()
+        && let Ok(purged) = db.purge_stale_model_vectors(active_version)
+        && purged > 0
+    {
+        tracing::info!(
+            model = %active_version,
+            purged,
+            "Purged stale chunk vectors from previous embedding model"
+        );
+    }
 
     let mut fresh_embedded = 0;
     for ((chunk_id, p_hash, _), vec) in misses.iter().zip(vectors.iter()) {

@@ -69,7 +69,9 @@ fn test_verification_command_blocks_comment_bypass_and_catastrophic_memory_mix()
     assert!(analyze_verification_command("rm -rf / && echo :memory:").has_blockers());
 
     assert!(!analyze_verification_command("rm -rf /tmp/test_sandbox && pytest").has_blockers());
-    assert!(!analyze_verification_command("TEST_SAFETY_ALLOW=test-safety-allow:prod NODE_ENV=production npm test").has_blockers());
+    assert!(analyze_verification_command("TEST_SAFETY_ALLOW=test-safety-allow:prod NODE_ENV=production npm test").has_blockers());
+    assert!(analyze_verification_command("TEST_SAFETY_ALLOW=test-safety-allow:all NODE_ENV=production npm test").has_blockers());
+    assert!(!analyze_verification_command("TEST_SAFETY_ALLOW=test-safety-allow:verify-command-prod-target NODE_ENV=production npm test").has_blockers());
 }
 
 #[test]

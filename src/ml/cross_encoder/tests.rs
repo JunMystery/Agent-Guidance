@@ -41,6 +41,10 @@ fn test_onnx_logits_multilingual_discovery_and_max_len_clamping() {
     assert!(extract_logits(&[2, 3], &[0.0; 6], 2).is_err());
     assert!(extract_logits(&[1, 1, 1], &[0.0], 1).is_err());
 
+    assert_eq!(super::onnx::DEFAULT_RERANKER_HF_REPO, "Xenova/bge-reranker-base");
+    assert_eq!(super::onnx::DEFAULT_RERANKER_MODEL_ID, "bge-reranker-base");
+    assert_eq!(super::onnx::LEGACY_RERANKER_HF_REPO, "cross-encoder/ms-marco-MiniLM-L-6-v2");
+    assert!(!infer_is_multilingual("Xenova/bge-reranker-base/onnx/model_int8.onnx"));
     assert!(!infer_is_multilingual("ms-marco-MiniLM-L-6-v2/onnx/model_quint8_avx2.onnx"));
     assert!(infer_is_multilingual("cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/model_quantized.onnx"));
     assert!(infer_is_multilingual("bge-reranker-v2-m3/model_int8.onnx"));
@@ -66,5 +70,34 @@ fn test_onnx_logits_multilingual_discovery_and_max_len_clamping() {
     std::fs::write(&bad_file, b"dummy").unwrap();
     assert_eq!(discover_reranker_onnx(&onnx_file).unwrap(), onnx_file);
     assert!(discover_reranker_onnx(&bad_file).is_err());
+
+    let baai_cfg = crate::config::GlobalMlConfig {
+        reranker_repo: Some("BAAI/bge-reranker-base".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        super::onnx::resolved_reranker_onnx_file_opt_from(&baai_cfg, "BAAI/bge-reranker-base").as_deref(),
+        Some("onnx/model.onnx")
+    );
+    assert_eq!(
+        super::onnx::config_reranker_onnx_file_opt(&baai_cfg, "BAAI/bge-reranker-base").as_deref(),
+        Some("onnx/model.onnx")
+    );
+
+    // Strict reranker lookup must reject fallback to a different precision file
+    let hf_root = temp_dir.join("hf_cache_ce");
+    let snap = hf_root
+        .join("models--owner--exact-ce")
+        .join("snapshots")
+        .join("rev1");
+    std::fs::create_dir_all(snap.join("onnx")).unwrap();
+    std::fs::create_dir_all(hf_root.join("models--owner--exact-ce").join("refs")).unwrap();
+    std::fs::write(hf_root.join("models--owner--exact-ce").join("refs").join("main"), b"rev1").unwrap();
+    std::fs::write(snap.join("tokenizer.json"), b"{}").unwrap();
+    std::fs::write(snap.join("onnx").join("model_int8.onnx"), b"dummy").unwrap();
+    let hf_cache = hf_hub::Cache::new(hf_root);
+    assert!(super::onnx::find_single_hf_reranker_files(&hf_cache, "owner/exact-ce", Some("onnx/model_int8.onnx"), true).is_some());
+    assert!(super::onnx::find_single_hf_reranker_files(&hf_cache, "owner/exact-ce", Some("onnx/model_fp16.onnx"), true).is_none());
+    assert!(super::onnx::find_single_hf_reranker_files(&hf_cache, "owner/exact-ce", Some("onnx/model_fp16.onnx"), false).is_some());
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

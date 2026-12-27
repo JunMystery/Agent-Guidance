@@ -41,7 +41,7 @@ function getTargetInfo() {
     };
   }
 
-  throw new Error(`Unsupported platform or architecture: ${platform}-${arch}. Build from source: cargo install --git https://github.com/${REPO}`);
+  throw new Error(`Unsupported platform or architecture: ${platform}-${arch}. Build from source: cargo install --git https://github.com/${REPO} --tag v${VERSION}`);
 }
 
 function getCacheDir() {
@@ -118,11 +118,18 @@ function fetchTextOptional(url) {
   });
 }
 
-async function verifySha256IfAvailable(filePath, shaUrl) {
-  const raw = await fetchTextOptional(shaUrl);
-  if (!raw) return;
-  const expected = (raw.trim().split(/\s+/)[0] || '').toLowerCase();
-  if (!/^[a-f0-9]{64}$/.test(expected)) return;
+async function verifySha256(filePath, shaUrl, fetcher = fetchTextOptional) {
+  const skip = process.env.AGENT_GUIDANCE_SKIP_CHECKSUM === '1';
+  const raw = await fetcher(shaUrl);
+  const expected = raw ? (raw.trim().split(/\s+/)[0] || '').toLowerCase() : '';
+  if (!/^[a-f0-9]{64}$/.test(expected)) {
+    if (skip) {
+      process.stderr.write(`[agent-guidance] WARN Skipping SHA-256 check for ${path.basename(filePath)} (AGENT_GUIDANCE_SKIP_CHECKSUM=1)\n`);
+      return;
+    }
+    try { fs.unlinkSync(filePath); } catch (_) {}
+    throw new Error(`Missing or malformed SHA-256 checksum for ${path.basename(filePath)} (${shaUrl}). Set AGENT_GUIDANCE_SKIP_CHECKSUM=1 to bypass.`);
+  }
   const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex').toLowerCase();
   if (actual !== expected) {
     try { fs.unlinkSync(filePath); } catch (_) {}
@@ -174,7 +181,7 @@ async function ensureBinary() {
 
   process.stderr.write(`[agent-guidance] Downloading v${VERSION} (${target.asset})...\n`);
   await downloadFile(downloadUrl, archivePath);
-  await verifySha256IfAvailable(archivePath, `${downloadUrl}.sha256`);
+  await verifySha256(archivePath, `${downloadUrl}.sha256`);
 
   process.stderr.write(`[agent-guidance] Extracting ${target.asset}...\n`);
   extractArchive(archivePath, cacheDir, target.isZip);
@@ -244,4 +251,4 @@ async function run(args) {
   await spawnBinary(binPath, effectiveArgs);
 }
 
-module.exports = { run, ensureBinary, getTargetInfo, getCacheDir, syncSystemPath };
+module.exports = { run, ensureBinary, verifySha256, getTargetInfo, getCacheDir, syncSystemPath };

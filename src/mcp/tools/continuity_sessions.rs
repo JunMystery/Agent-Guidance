@@ -139,6 +139,7 @@ pub(crate) fn sanitize_loaded_session_workspace(loaded: &mut ServerState, active
             if !super::gate_plan_parser::is_allowed_plan_artifact_path(&roots, Path::new(plan_path)) {
                 loaded.plan_artifact_path = None;
                 loaded.plan_checklist.clear();
+                loaded.followup_checklist.clear();
                 loaded.plan_checklist_hash = None;
             }
         }
@@ -148,6 +149,7 @@ pub(crate) fn sanitize_loaded_session_workspace(loaded: &mut ServerState, active
     {
         loaded.plan_artifact_path = None;
         loaded.plan_checklist.clear();
+        loaded.followup_checklist.clear();
         loaded.plan_checklist_hash = None;
     }
 }

@@ -40,6 +40,24 @@ pub struct SemanticClonePair {
     pub recommendation: String,
 }
 
+pub(super) fn clone_similarity_threshold(file_a: &str, file_b: &str, is_type: bool) -> f32 {
+    let dir_a = super::reuse_guard::parent_dir_of(file_a);
+    let dir_b = super::reuse_guard::parent_dir_of(file_b);
+    let base: f32 = if dir_a.eq_ignore_ascii_case(&dir_b)
+        || is_shared_path(file_a)
+        || is_shared_path(file_b)
+    {
+        0.88
+    } else if super::leiden::extract_macro_subsystem(file_a)
+        == super::leiden::extract_macro_subsystem(file_b)
+    {
+        0.90
+    } else {
+        0.95
+    };
+    if is_type { base.max(0.92) } else { base }
+}
+
 pub fn is_shared_path(path: &str) -> bool {
     let lower = path.to_lowercase().replace('\\', "/");
     lower.contains("/shared/")
@@ -268,7 +286,10 @@ pub fn analyze_project_reusability_for_query(
         let is_public = sig
             .as_ref()
             .map(|s| s.contains("pub ") || s.contains("export ") || s.contains("public "))
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || (file_path.ends_with(".go")
+                && name.chars().next().is_some_and(|c| c.is_ascii_uppercase()))
+            || (file_path.ends_with(".py") && !name.starts_with('_'));
 
         if *is_abstract || is_abstraction_symbol(name, kind, sig.as_deref(), impl_count) {
             base_abstractions.push(BaseAbstractionEntry {
@@ -343,15 +364,15 @@ pub fn analyze_project_reusability_for_query(
     }
 
     let q_tokens = query_tokens(query);
-    let clone_threshold: f32 = if q_tokens.len() >= 2 { 0.92 } else { 0.88 };
+    let broad_floor: f32 = if q_tokens.len() >= 2 { 0.92 } else { 0.0 };
     let mut best_pairs: HashMap<ClonePairKey, SemanticClonePair> = HashMap::new();
     let count = symbol_vectors.len();
     for i in 0..count {
         for j in (i + 1)..count {
             let (_id_a, name_a, kind_a, file_a, sig_a, vec_a) = &symbol_vectors[i];
             let (_id_b, name_b, kind_b, file_b, sig_b, vec_b) = &symbol_vectors[j];
-            let same_group =
-                is_concrete_type_sym(kind_a, sig_a) == is_concrete_type_sym(kind_b, sig_b);
+            let is_type_a = is_concrete_type_sym(kind_a, sig_a);
+            let same_group = is_type_a == is_concrete_type_sym(kind_b, sig_b);
 
             let cmp_a = normalize_cmp(file_a);
             let cmp_b = normalize_cmp(file_b);
@@ -360,8 +381,9 @@ pub fn analyze_project_reusability_for_query(
                 && !is_os_build_sibling_pair(Some(project_path), file_a, file_b)
                 && !is_role_mismatched_clone(name_a, name_b)
             {
+                let threshold = clone_similarity_threshold(file_a, file_b, is_type_a).max(broad_floor);
                 let sim = compute_cosine_similarity(vec_a, vec_b);
-                if sim >= clone_threshold {
+                if sim >= threshold {
                     let (pair_key, swapped) = canonical_clone_key(&cmp_a, name_a, &cmp_b, name_b);
                     let (sym_a, f_a, sym_b, f_b) = if swapped {
                         (name_b, file_b, name_a, file_a)
@@ -632,17 +654,48 @@ mod tests {
             "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, confidence, category) VALUES ('impl', 'fn', 'calls', 1.0, 1.0, 'symbol')",
             [],
         ).unwrap();
+        // Go/Python visibility scoring
+        for (id, name, f) in [
+            ("go_pub", "Exported", "src/svc.go"),
+            ("go_priv", "unexported", "src/svc.go"),
+            ("py_pub", "public_fn", "src/svc.py"),
+            ("py_priv", "_private_fn", "src/svc.py"),
+        ] {
+            conn.execute(
+                "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES (?1, 'h', 1, 1, 1)",
+                rusqlite::params![f],
+            ).ok();
+            conn.execute(
+                "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES (?1, ?2, 'function', ?3, 1, 5, '')",
+                rusqlite::params![id, name, f],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, confidence, category) VALUES ('impl', ?1, 'calls', 1.0, 1.0, 'symbol')",
+                rusqlite::params![id],
+            ).unwrap();
+        }
         drop(conn);
 
         let report = analyze_project_reusability(&temp).unwrap();
         assert!(report.contains("| `StreamSink` | `src/sink.hpp` | `class` | 1 | `class StreamSink` |"), "abstract C++ class missing: {report}");
         assert!(!report.contains("| `StreamSink` | `src/sink.hpp` | `class` | 1 | No |"), "implements_trait inflated fan_in: {report}");
         assert!(report.contains("| `formatId` | `src/util.java` | `method` | 1 | No | 3.5 |"), "public visibility missing in score: {report}");
+        assert!(report.contains("| `Exported` | `src/svc.go` | `function` | 1 | No | 3.5 |"), "Go exported visibility missing: {report}");
+        assert!(report.contains("| `unexported` | `src/svc.go` | `function` | 1 | No | 2.0 |"), "Go unexported should not get public bonus: {report}");
+        assert!(report.contains("| `public_fn` | `src/svc.py` | `function` | 1 | No | 3.5 |"), "Python public visibility missing: {report}");
+        assert!(report.contains("| `_private_fn` | `src/svc.py` | `function` | 1 | No | 2.0 |"), "Python private should not get public bonus: {report}");
 
         let filtered = analyze_project_reusability_for_query(&temp, Some("formatId")).unwrap();
         assert!(filtered.contains("Filtered by query `formatId`") && filtered.contains("formatId") && !filtered.contains("StreamSink"), "query filter failed: {filtered}");
         let fallback = analyze_project_reusability_for_query(&temp, Some("completelyUnmatchedToken")).unwrap();
         assert!(fallback.contains("No direct matches for query") && fallback.contains("StreamSink"), "fallback failed: {fallback}");
+
+        // Subsystem-aware clone thresholds (extract_macro_subsystem keeps 2 segments under src/)
+        assert!((clone_similarity_threshold("src/auth/a.rs", "src/auth/b.rs", false) - 0.88).abs() < 1e-6);
+        assert!((clone_similarity_threshold("src/auth/a.rs", "src/shared/b.rs", false) - 0.88).abs() < 1e-6);
+        assert!((clone_similarity_threshold("src/auth/jwt/v1/a.rs", "src/auth/jwt/v2/b.rs", false) - 0.90).abs() < 1e-6);
+        assert!((clone_similarity_threshold("src/auth/a.rs", "src/billing/b.rs", false) - 0.95).abs() < 1e-6);
+        assert!((clone_similarity_threshold("src/auth/a.rs", "src/auth/b.rs", true) - 0.92).abs() < 1e-6);
         let _ = std::fs::remove_dir_all(&temp);
     }
 

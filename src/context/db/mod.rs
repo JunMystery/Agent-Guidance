@@ -123,6 +123,9 @@ const FTS_STOP_WORDS: &[&str] = &[
     "how", "to", "use", "what", "is", "the", "a", "an", "in", "for",
     "of", "on", "with", "do", "does", "can", "should", "guide", "docs",
     "test", "tests", "find", "search", "get", "check", "view", "run",
+    "where", "which", "about", "from", "this", "that", "into", "please",
+    "show", "explain", "list", "tell", "need", "want", "code", "file",
+    "function", "method",
 ];
 
 /// Builds a relaxed `OR`-joined FTS5 query from >= 2 non-stopword content tokens (capped at 8).

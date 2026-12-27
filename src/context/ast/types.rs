@@ -272,6 +272,7 @@ pub struct AstSymbol {
     pub parent_symbol: Option<String>,
     pub package: Option<String>,
     pub language: String,
+    pub doc_comment: Option<String>,
 }
 
 /// A function/method call detected in AST for call graph building.

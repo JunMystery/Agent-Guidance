@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use tracing::info;
 
 use crate::catalog::store::{SkillItem, SkillSource, load_embedded_skills};
 use super::gpu::GpuSkillMatrix;
 use super::model::EmbeddingModel;
 use super::precomputed::{
-    catalog_fingerprint, load_passage_cache, load_precomputed_cache, load_precomputed_map,
-    lookup_precomputed_vector, save_passage_cache,
+    catalog_fingerprint, load_passage_cache, load_precomputed_cache_for_model,
+    load_precomputed_map_for_model, lookup_precomputed_vector, save_passage_cache,
 };
 
 #[derive(Clone)]
@@ -149,10 +149,10 @@ pub fn lookup_cached_skill_vectors_by_name(skills: &[SkillItem]) -> HashMap<Stri
             .map(|(skill, vec)| (skill.name.clone(), vec.clone()))
             .collect();
     }
-    if try_cached_model().is_some_and(|m| m.model_id() != super::model::DEFAULT_EMBEDDING_MODEL_ID) {
-        return HashMap::new();
-    }
-    let Some((_, precomputed_map)) = load_precomputed_map() else {
+    let active_model_id = try_cached_model()
+        .map(|m| m.model_id().to_string())
+        .unwrap_or_else(|| super::model::DEFAULT_EMBEDDING_MODEL_ID.to_string());
+    let Some((_, precomputed_map)) = load_precomputed_map_for_model(&active_model_id) else {
         return HashMap::new();
     };
     let mut found = HashMap::with_capacity(skills.len());
@@ -177,42 +177,123 @@ pub fn mark_warmup_complete() {
         .store(true, Ordering::Relaxed);
 }
 
-static MODEL: OnceLock<Result<RwLock<EmbeddingModel>, String>> = OnceLock::new();
-
-pub fn try_cached_model() -> Option<std::sync::RwLockReadGuard<'static, EmbeddingModel>> {
-    MODEL.get().and_then(|res| res.as_ref().ok()).and_then(|rw| rw.try_read().ok())
+enum ModelSlot<T> {
+    Unloaded,
+    Loaded(Arc<T>),
+    Failed(String),
 }
 
-pub fn cached_model() -> Result<std::sync::RwLockReadGuard<'static, EmbeddingModel>, String> {
-    match MODEL.get_or_init(|| {
-        EmbeddingModel::load_or_download()
-            .map(RwLock::new)
-            .map_err(|e| e.to_string())
-    }) {
-        Ok(model) => model.read().map_err(|_| "RwLock poisoned".to_string()),
-        Err(err) => Err(err.clone()),
+static MODEL: OnceLock<RwLock<ModelSlot<EmbeddingModel>>> = OnceLock::new();
+static MODEL_INIT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn model_slot() -> &'static RwLock<ModelSlot<EmbeddingModel>> {
+    MODEL.get_or_init(|| RwLock::new(ModelSlot::Unloaded))
+}
+
+pub fn try_cached_model() -> Option<Arc<EmbeddingModel>> {
+    let slot = MODEL.get()?;
+    match slot.try_read().ok().as_deref() {
+        Some(ModelSlot::Loaded(model)) => Some(Arc::clone(model)),
+        _ => None,
     }
+}
+
+pub fn cached_model() -> Result<Arc<EmbeddingModel>, String> {
+    if let Ok(guard) = model_slot().read() {
+        match &*guard {
+            ModelSlot::Loaded(model) => return Ok(Arc::clone(model)),
+            ModelSlot::Failed(err) => return Err(err.clone()),
+            ModelSlot::Unloaded => {}
+        }
+    }
+    let _init = MODEL_INIT_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if let Ok(guard) = model_slot().read() {
+        match &*guard {
+            ModelSlot::Loaded(model) => return Ok(Arc::clone(model)),
+            ModelSlot::Failed(err) => return Err(err.clone()),
+            ModelSlot::Unloaded => {}
+        }
+    }
+    match EmbeddingModel::load_or_download() {
+        Ok(model) => {
+            let shared = Arc::new(model);
+            if let Ok(mut guard) = model_slot().write() {
+                *guard = ModelSlot::Loaded(Arc::clone(&shared));
+            }
+            Ok(shared)
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            if let Ok(mut guard) = model_slot().write() {
+                *guard = ModelSlot::Failed(msg.clone());
+            }
+            Err(msg)
+        }
+    }
+}
+
+pub fn swap_cached_model(new_model: Arc<EmbeddingModel>) {
+    if let Ok(mut guard) = model_slot().write() {
+        *guard = ModelSlot::Loaded(new_model);
+    }
+    clear_passage_cache();
+    super::code_model::clear_code_model_cache();
+}
+
+pub fn reload_cached_model() -> Result<Arc<EmbeddingModel>, String> {
+    let _init = MODEL_INIT_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let loaded = EmbeddingModel::load_or_download().map_err(|e| e.to_string())?;
+    let shared = Arc::new(loaded);
+    swap_cached_model(Arc::clone(&shared));
+    Ok(shared)
 }
 
 pub fn warmup_cache() {
     let candidates: Vec<SkillItem> = load_embedded_skills().to_vec();
+    let ml_cfg = crate::config::current_config().ml.clone();
+    let expect_default = super::model::is_default_embedding_config(&ml_cfg)
+        && try_cached_model()
+            .is_none_or(|m| m.model_id() == super::model::DEFAULT_EMBEDDING_MODEL_ID);
 
-    let custom_onnx_env = std::env::var("AGENT_GUIDANCE_ONNX_PATH")
-        .ok()
-        .is_some_and(|v| !v.trim().is_empty());
-    let uses_default_model = if custom_onnx_env {
-        cached_model()
-            .map(|m| m.model_id() == super::model::DEFAULT_EMBEDDING_MODEL_ID)
-            .unwrap_or(true)
-    } else {
-        try_cached_model()
-            .map(|m| m.model_id() == super::model::DEFAULT_EMBEDDING_MODEL_ID)
-            .unwrap_or(true)
-    };
+    // Fast path: load embedded 768-dim precomputed cache before waiting on model load.
+    if expect_default
+        && let Some(cached) =
+            load_precomputed_cache_for_model(&candidates, super::model::DEFAULT_EMBEDDING_MODEL_ID)
+    {
+        store_passage_cache(cached, &candidates);
+        mark_warmup_complete();
+        info!(
+            "Loaded precomputed passage cache ({} skills).",
+            candidates.len()
+        );
+        eager_load_embedding_model();
+        let actual_id = try_cached_model()
+            .map(|m| m.model_id().to_string())
+            .unwrap_or_else(|| super::model::DEFAULT_EMBEDDING_MODEL_ID.to_string());
+        if actual_id == super::model::DEFAULT_EMBEDDING_MODEL_ID {
+            return;
+        }
+        info!(
+            "Active embedding model fell back to '{}'; rebuilding passage cache.",
+            actual_id
+        );
+        clear_passage_cache();
+    }
 
-    // 1. Precomputed cache (embedded in binary) — instant, no model needed
+    let active_model_id = cached_model()
+        .map(|m| m.model_id().to_string())
+        .unwrap_or_else(|_| super::model::DEFAULT_EMBEDDING_MODEL_ID.to_string());
+    let uses_default_model = active_model_id == super::model::DEFAULT_EMBEDDING_MODEL_ID;
+
+    // 1. Precomputed cache (embedded in binary) — instant when default model is active
     if uses_default_model
-        && let Some(cached) = load_precomputed_cache(&candidates)
+        && let Some(cached) = load_precomputed_cache_for_model(&candidates, &active_model_id)
     {
         store_passage_cache(cached, &candidates);
         mark_warmup_complete();
@@ -244,7 +325,7 @@ pub fn warmup_cache() {
         candidates.len()
     );
     let precomputed_map = if uses_default_model {
-        load_precomputed_map().map(|(_, m)| m)
+        load_precomputed_map_for_model(&active_model_id).map(|(_, m)| m)
     } else {
         None
     };
@@ -376,7 +457,7 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
 
     let uses_default_model = model_id == super::model::DEFAULT_EMBEDDING_MODEL_ID;
     if uses_default_model {
-        if let Some(cached) = load_precomputed_cache(candidates) {
+        if let Some(cached) = load_precomputed_cache_for_model(candidates, model_id) {
             return store_passage_cache_into(cache, gpu_slot, model_id, cached, candidates, true);
         }
 
@@ -387,7 +468,7 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
 
     // Reuse precomputed vectors only for unmodified embedded skills under the default model
     let precomputed_map = if uses_default_model {
-        load_precomputed_map().map(|(_, m)| m)
+        load_precomputed_map_for_model(model_id).map(|(_, m)| m)
     } else {
         None
     };
@@ -417,7 +498,7 @@ pub fn embed_skills_cache(candidates: &[SkillItem], model: &EmbeddingModel) -> A
                         let bg_uses_default =
                             bg_model_id == super::model::DEFAULT_EMBEDDING_MODEL_ID;
                         let pre_map = if bg_uses_default {
-                            load_precomputed_map().map(|(_, m)| m)
+                            load_precomputed_map_for_model(&bg_model_id).map(|(_, m)| m)
                         } else {
                             None
                         };

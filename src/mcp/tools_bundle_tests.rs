@@ -163,4 +163,22 @@ fn test_subgraph_bundle_lists_omitted_callers_without_snippets() {
     let out = handle_subgraph_bundle(&json!({}), &guard.dir, "process_data", &mut state);
     assert!(out.contains("Showing 5 of 7 total calls"), "got: {out}");
     assert!(out.contains("Additional callers (no snippet)"), "got: {out}");
+
+    // dynamic_dispatch edge is included with explicit edge_type
+    db.conn.execute(
+        "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES ('fn_dyn', 'dyn_caller', 'function', 'src/controller.rs', 3, 6, 'fn()')",
+        [],
+    ).unwrap();
+    db.conn.execute(
+        "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, call_line) VALUES ('fn_dyn', 'fn_srv', 'dynamic_dispatch', 1.0, 5)",
+        [],
+    ).unwrap();
+    let dyn_bundle = build_subgraph_bundle(&guard.dir, "process_data", None, 250).unwrap().unwrap();
+    assert!(
+        dyn_bundle.callers.iter().any(|c| c.symbol_name == "dyn_caller" && c.edge_type == "dynamic_dispatch")
+            || dyn_bundle.omitted_callers.iter().any(|c| c.symbol_name == "dyn_caller"),
+        "expected dynamic_dispatch caller in bundle"
+    );
+    let dyn_out = handle_subgraph_bundle(&json!({}), &guard.dir, "process_data", &mut state);
+    assert!(dyn_out.contains("dyn_caller") && (dyn_out.contains("dynamic_dispatch") || dyn_out.contains("Additional callers")), "expected dynamic_dispatch caller in: {dyn_out}");
 }

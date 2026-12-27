@@ -224,5 +224,6 @@ fn build_sym(
         parent_symbol: parent,
         package: None,
         language: lang.as_str().to_string(),
+        doc_comment: None,
     }
 }

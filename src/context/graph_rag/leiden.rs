@@ -159,7 +159,7 @@ pub fn build_community_hierarchy(
     hierarchy
 }
 
-fn extract_macro_subsystem(file_path: &str) -> String {
+pub(super) fn extract_macro_subsystem(file_path: &str) -> String {
     let clean = file_path.replace('\\', "/");
     let trimmed = clean
         .strip_prefix("app/src/main/java/")

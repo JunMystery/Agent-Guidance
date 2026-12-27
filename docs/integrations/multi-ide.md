@@ -39,9 +39,9 @@ IDE 3 → agent-guidance (PROXY) ── stdin/stdout ──┘
 
 | Component | Shared? | Notes |
 |---|---|---|
-| Embedding model | Shared (`OnceLock`) | `Snowflake/snowflake-arctic-embed-s` Int8 ONNX (~34 MB, 384-dim; Candle FP32 fallback), loaded in background |
-| Cross-encoder | Shared (`OnceLock`) | `cross-encoder/ms-marco-MiniLM-L-6-v2` Int8 ONNX (~23 MB, 512-token truncation, pair encoding) |
-| Passage embeddings (623 embedded skills) | Shared (`OnceLock<RwLock<...>>`) | Instant ~0.1ms load from precomputed binary; local warmup persisted to `~/.agent-guidance/passage_vectors.bin` |
+| Embedding model | Shared (`RwLock<Arc<...>>`, hot-swappable) | `jinaai/jina-embeddings-v2-base-code` Int8 ONNX (~154 MB, 768-dim default); presets & custom models configurable in Dashboard `#settings` (legacy Arctic fallback if offline) |
+| Cross-encoder | Shared (`RwLock<Arc<...>>`, hot-swappable) | `Xenova/bge-reranker-base` Int8 ONNX (~266 MB default); configurable up to `bge-reranker-large` FP32 in `#settings` |
+| Passage embeddings (623 embedded skills) | Shared (`OnceLock<RwLock<...>>`) | Instant ~0.1ms load from embedded 768-dim precomputed binary (`1.91 MB`); local warmup persisted to `~/.agent-guidance/passage_vectors.bin` |
 | ServerState (workflow stage, plan) | Per connection | Each IDE session has isolated state |
 | Usage telemetry | Centralized | `~/.agent-guidance/usage.db` (SQLite WAL + `busy_timeout`) |
 
@@ -65,7 +65,7 @@ MCP `initialize` returns immediately (< 2ms) while models warm up on a backgroun
 
 ## Benefits
 
-- **Single model in RAM**: ~200 MB total regardless of IDE count (or ~15 MB per client when pointing to a Remote ML Worker)
+- **Single model in RAM**: ~450 MB-1.1 GB total for default 2-model Int8 depending on workload and preset (or ~15 MB per client when pointing to a Remote ML Worker)
 - **Instant reconnect**: Subsequent IDEs connect in ~0.1ms with zero cold start
 - **Zero fate-sharing**: Closing one IDE never tears down the shared daemon for other open IDEs
 - **IDE-aware idle cleanup**: 60s idle cooldown (only after all 26 monitored IDE binaries exit) prevents premature model eviction and zombie processes

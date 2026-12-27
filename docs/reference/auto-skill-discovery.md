@@ -9,9 +9,9 @@ This document describes the hybrid **local ML + AI agent evaluation** pipeline u
 ```mermaid
 flowchart TD
     A["Natural-Language Prompt (e.g., 'Add JWT auth in Rust API')"] --> B["Intent & Mention Parser (guidance_intent.rs)"]
-    B -->|"Bypass pure Q&A / strip IDE slash commands"| C["Stage 1: Hybrid Vector + Lexical Recall (Snowflake Arctic Int8 ONNX)"]
+    B -->|"Bypass pure Q&A / strip IDE slash commands"| C["Stage 1: Hybrid Vector + Lexical Recall (Jina Code Int8 ONNX default)"]
     C --> D["Stage 1.5: GraphRAG Code-Vector Context Gating (skill_graphrag_gate.rs)"]
-    D --> E["Stage 2: Project Compatibility Filter + MiniLM Cross-Encoder Rerank (llm_selector.rs, top-20, >= 0.65)"]
+    D --> E["Stage 2: Project Compatibility Filter + BGE Cross-Encoder Rerank (llm_selector.rs, top-20, >= 0.65)"]
     E --> F["Usage Analytics Boost & Tiering (Mentioned -> Domain -> Tooling)"]
     F --> G{"Auto Skill Selection ON? (auto_select_skills)"}
     G -->|"Default: ON (SKILL_AUTO_SELECT)"| H["AI Agent Evaluates Shortlist & Calls select_skills"]
@@ -35,7 +35,7 @@ flowchart TD
 
 ### 2. Stage 1: Hybrid Vector + Lexical Recall
 * **Files**: `src/ml/embeddings/search.rs` (`hybrid_vector_search_with_context`) & `src/catalog/store.rs`
-* **Action**: Loads all **623 embedded skills** plus local workspace/staged skills, embeds the natural-language prompt via **`Snowflake/snowflake-arctic-embed-s`** (Int8 ONNX, ~34 MB; Candle FP32 fallback), and scores cached passage vectors using cosine similarity plus exact-name and semantic-doc keyword boosts (top-30 candidates).
+* **Action**: Loads all **623 embedded skills** plus local workspace/staged skills, embeds the natural-language prompt via **`jinaai/jina-embeddings-v2-base-code`** (768-dim Int8 ONNX default, ~154 MB; selectable presets from 22 MB MiniLM to FP32 in Dashboard `#settings`, with legacy Arctic offline fallback), and scores cached passage vectors using cosine similarity plus exact-name and semantic-doc keyword boosts (top-30 candidates).
 
 ### 3. Stage 1.5: GraphRAG Code-Vector Context Gating
 * **File**: `src/ml/skill_graphrag_gate.rs` (`apply_graphrag_context_gating_with_vectors`)
@@ -46,7 +46,7 @@ flowchart TD
 
 ### 4. Stage 2: Project Compatibility Filter, Cross-Encoder Rerank & Tech Expansion
 * **Files**: `src/mcp/tools/guidance_search_stages.rs`, `src/ml/llm_selector_filter.rs`, & `src/ml/llm_selector.rs` (`LLMSelector::rerank`)
-* **Action**: Filters candidates against detected project language, single-ecosystem framework, and specialized domain affinity (direct prompt mentions bypass filtering), then reranks the top-20 candidates in batches of 8 with **`cross-encoder/ms-marco-MiniLM-L-6-v2`** (Int8 ONNX, ~23 MB; sentence-pair `(query, passage)` logits mapped to probability with `>= 0.65` relevance cutoff):
+* **Action**: Filters candidates against detected project language, single-ecosystem framework, and specialized domain affinity (direct prompt mentions bypass filtering), then reranks the top-20 candidates in batches of 8 with **`Xenova/bge-reranker-base`** (Int8 ONNX default, ~266 MB; selectable presets from 22 MB MiniLM to 2.14 GB `bge-reranker-large` FP32 in Dashboard `#settings`; sentence-pair `(query, passage)` logits mapped to probability with `>= 0.65` relevance cutoff):
   * **Tech-Stack Expansion**: Only runs a secondary expanded search with primary repo languages if Stage 1 yields exactly `1` high-confidence (`>= 0.70`) skill, preventing unrelated repo-language noise on casual prompts.
   * **Graceful Fallback**: Falls back to strict keyword relevance scoring when the cross-encoder is unavailable or when an English-only cross-encoder receives a non-ASCII query.
 

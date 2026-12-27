@@ -197,13 +197,13 @@ fn test_v214_callers_contains_filter_tree_scope_and_references_precision() {
     state.set_stage("Build").unwrap();
     let p = temp_dir.to_str().unwrap();
 
-    // callers excludes `contains` edge and reports truncation header
+    // callers excludes `contains` edge, labels coverage, and reports truncation header
     let c_text = handle_tool_call("project_context", json!({ "operation": "callers", "query": "Wrap", "project_path": p, "limit": 1 }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(c_text.contains("Showing 1 of 2 local edges") && !c_text.contains("[contains]"), "got: {c_text}");
+    assert!(c_text.contains("Showing 1 of 2 local edges") && !c_text.contains("[contains]") && c_text.contains("`ast_only`"), "got: {c_text}");
 
-    // blast_radius reports unique symbols and typed non-contains edges (schema enforces UNIQUE(source_id, target_id, edge_type))
+    // blast_radius reports unique symbols, coverage, and typed non-contains edges (schema enforces UNIQUE(source_id, target_id, edge_type))
     let b_text = handle_tool_call("project_context", json!({ "operation": "blast_radius", "query": "Wrap", "project_path": p }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(b_text.contains("2 unique symbol(s) | 2 typed edge(s)"), "got: {b_text}");
+    assert!(b_text.contains("2 unique symbol(s) | 2 typed edge(s)") && b_text.contains("`ast_only`"), "got: {b_text}");
 
     // tree honors relative_path and blocks traversal
     let t_text = handle_tool_call("project_context", json!({ "operation": "tree", "project_path": p, "relative_path": "pkg/sub" }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
@@ -211,9 +211,9 @@ fn test_v214_callers_contains_filter_tree_scope_and_references_precision() {
     let t_sec = handle_tool_call("project_context", json!({ "operation": "tree", "project_path": p, "relative_path": "../../etc" }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(t_sec.contains("Security Error"), "got: {t_sec}");
 
-    // references scans all lines in chunk, enforces word boundaries & exact case, filters CSS wrap noise
+    // references scans all lines in chunk, labels coverage, enforces word boundaries & exact case, filters CSS wrap noise
     let r_text = handle_tool_call("project_context", json!({ "operation": "references", "project_path": p, "query": "Wrap" }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(r_text.contains("pkg/sub/a.go:L2") && r_text.contains("pkg/sub/a.go:L3"), "missing lines: {r_text}");
+    assert!(r_text.contains("pkg/sub/a.go:L2") && r_text.contains("pkg/sub/a.go:L3") && r_text.contains("`fts_scan`"), "missing lines/coverage: {r_text}");
     assert!(!r_text.contains("flex-wrap") && !r_text.contains("wrapHtml"), "noise leaked: {r_text}");
 
     let _ = std::fs::remove_dir_all(&temp_dir);

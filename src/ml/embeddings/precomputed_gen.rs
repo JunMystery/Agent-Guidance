@@ -39,6 +39,13 @@ pub fn generate_precomputed_cache() -> Result<()> {
     );
 
     let model = EmbeddingModel::load_or_download()?;
+    if model.model_id() != super::model::DEFAULT_EMBEDDING_MODEL_ID {
+        anyhow::bail!(
+            "Active embedding model is '{}' (expected '{}'). Run 'agent-guidance --setup-runtime' and 'agent-guidance --download-models' before '--reindex-skills' so precomputed_vectors.bin is not overwritten with fallback vectors.",
+            model.model_id(),
+            super::model::DEFAULT_EMBEDDING_MODEL_ID
+        );
+    }
     let texts: Vec<String> = candidates
         .iter()
         .map(|c| c.to_search_passage())
@@ -97,11 +104,16 @@ pub fn generate_precomputed_cache() -> Result<()> {
         })
         .collect();
 
+    let manifest_model = if model.model_id() == super::model::DEFAULT_EMBEDDING_MODEL_ID {
+        super::model::DEFAULT_EMBEDDING_HF_REPO
+    } else {
+        model.model_id()
+    };
     let manifest = serde_json::json!({
         "catalog_fingerprint": fp,
         "count": candidates.len(),
         "dimension": dim,
-        "model": super::model::DEFAULT_EMBEDDING_HF_REPO,
+        "model": manifest_model,
         "created_at": SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -165,7 +177,7 @@ pub fn generate_manifest_only() -> Result<()> {
     let manifest = serde_json::json!({
         "catalog_fingerprint": fp,
         "count": candidates.len(),
-        "dimension": 384,
+        "dimension": super::model::DEFAULT_EMBEDDING_DIM,
         "model": super::model::DEFAULT_EMBEDDING_HF_REPO,
         "created_at": SystemTime::now()
             .duration_since(UNIX_EPOCH)

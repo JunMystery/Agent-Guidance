@@ -8,10 +8,30 @@ export function timeAgo(ts) {
   return t('time.d_ago', { day: Math.floor(sec / 86400) });
 }
 
+const TOKEN_UNITS = [
+  { divisor: 1e12, suffix: 'T' },
+  { divisor: 1e9, suffix: 'B' },
+  { divisor: 1e6, suffix: 'M' },
+  { divisor: 1e3, suffix: 'K' },
+];
+
 export function fmtTokens(n) {
-  if (!n) return '0';
-  if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
-  return String(n);
+  const num = Number(n);
+  if (!num || !Number.isFinite(num)) return '0';
+  const sign = num < 0 ? '-' : '';
+  const abs = Math.abs(num);
+  if (abs < 1000) return sign + String(Math.round(abs));
+  for (let i = 0; i < TOKEN_UNITS.length; i++) {
+    const { divisor, suffix } = TOKEN_UNITS[i];
+    if (abs >= divisor) {
+      const scaled = abs / divisor;
+      if (scaled >= 999.95 && i > 0) {
+        return sign + (abs / TOKEN_UNITS[i - 1].divisor).toFixed(1) + TOKEN_UNITS[i - 1].suffix;
+      }
+      return sign + scaled.toFixed(1) + suffix;
+    }
+  }
+  return sign + String(Math.round(abs));
 }
 
 export function fmtPct(n) {

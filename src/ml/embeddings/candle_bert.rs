@@ -37,8 +37,9 @@ fn load_bert_model_on_device(
 impl CandleBertInner {
     pub fn load_or_download() -> Result<Self> {
         let (mut device, mut dev_name) = resolve_optimal_device();
+        // Candle BERT only supports legacy Arctic BERT safetensors, never JinaBERT/ALiBi.
         let paths = resolve_repo_paths(
-            super::model::DEFAULT_EMBEDDING_HF_REPO,
+            super::model::LEGACY_ARCTIC_HF_REPO,
             &["config.json", "tokenizer.json", "model.safetensors"],
         )?;
         let config_filename = &paths[0];
@@ -92,7 +93,7 @@ impl CandleBertInner {
     }
 
     pub fn model_id(&self) -> &'static str {
-        super::model::DEFAULT_EMBEDDING_MODEL_ID
+        super::model::LEGACY_ARCTIC_MODEL_ID
     }
 
     #[cfg(test)]

@@ -14,6 +14,7 @@ pub(crate) mod graph_file_query;
 pub(crate) mod graph_function_query;
 pub(crate) mod graph_query;
 pub mod logs_api;
+pub mod ml_api;
 pub mod projects;
 pub(crate) mod projects_container;
 pub(crate) mod projects_path;

@@ -16,14 +16,17 @@ pub fn get_phase_rules(phase: &str) -> &'static str {
         "plan" | "architecture" | "design" | "init" => {
             "## Planning Mandates\n\
             - Critical Challenge: test premises, risks, and scope; push back with trade-offs or simpler options.\n\
+            - Anti-Over-Engineering (YAGNI): smallest complete change; reuse existing abstractions first and avoid speculative wrappers, traits, or config knobs for a single caller.\n\
+            - Function Edge Cases: reason through 5 core groups (empty/null/bounds, error/partial-failure/rollback, idempotency/concurrency/ordering, state/caller contracts, encoding/path/platform) and list applicable cases under `Edge Cases & Failure Modes` for code plans.\n\
             - Cross-Feature Impact: trace shared state, callers/callees, and overlaps (`references`/`blast_radius`).\n\
-            - Persistence: include `Critical Challenge / Trade-offs`, `Cross-Feature Impact`, and `- [ ]` checklist in `implementation_plan.md` (`PLAN_CRITIQUE_REQUIRED`, `PLAN_INCOMPLETE`).\n\
+            - Persistence: include `Critical Challenge / Trade-offs`, `Cross-Feature Impact`, `Edge Cases & Failure Modes` (for code plans), and `- [ ]` checklist in `implementation_plan.md` (`PLAN_CRITIQUE_REQUIRED`, `PLAN_INCOMPLETE`).\n\
             - Reusability-First: inspect base classes, interfaces, traits/protocols, tokens/configs (`reusable`) first (`REUSE_ABSTRACTION_REMINDER`).\n\
             - `/grill-me` before plan; `/generative_ui`: emit HTML + `<agent-embed>` (no `ask_question`)."
         }
         "build" | "skills" | "implement" | "code" => {
             "## Code Construction Mandates\n\
             - Batch `workflow_gate(action=\"authorize_edit\", relative_paths=[...])`; follow repo sibling conventions & adaptive cohesion limits.\n\
+            - Smallest Complete Change: avoid speculative wrappers, traits, or config knobs for a single caller; implement planned edge-case handling upfront.\n\
             - Cross-Feature Impact & Persistence: keep related dependents/co-change files in sync, complete ALL approved plan checklist items end-to-end, and self-repair failing related files before reporting done (no premature stop).\n\
             - Reusability-First: inspect and extend/implement/compose existing base classes, abstract classes, interfaces, traits/protocols, shared modules, UI components, design tokens/assets, parameterized helpers, and data-driven configs/constants before creating new standalone files/classes (`REUSE_ABSTRACTION_REMINDER`).\n\
             - Add/update focused tests for new logic or public APIs (skip new tests for docs/configs/already-covered refactors).\n\
@@ -32,7 +35,7 @@ pub fn get_phase_rules(phase: &str) -> &'static str {
         "fix" | "debug" | "bugfix" => {
             "## Defect Remediation Mandates\n\
             - Isolate root cause; touch only broken code (extract helpers when functions exceed complexity/size targets).\n\
-            - Check related features, shared state, and sibling callers for overlapping regressions or shared root cause; self-repair all affected files and finish verification before reporting done.\n\
+            - Check related features, shared state, sibling boundary/edge cases, and sibling callers for overlapping regressions or shared root cause; self-repair all affected files and finish verification before reporting done.\n\
             - Add a regression test reproducing the bug when feasible; verify via `guidance(operation=\"verify\")` + linter in isolated temp/in-memory sandbox."
         }
         "test" | "verify" | "test_recheck" => {
@@ -45,6 +48,7 @@ pub fn get_phase_rules(phase: &str) -> &'static str {
             "## Code Review & Refactoring Mandates\n\
             - Keep cohesive files intact; split only mixed domains or complex functions matching repo topology.\n\
             - Critically challenge brittle assumptions, incomplete requirement coverage, and unintended cross-feature side effects.\n\
+            - Flag speculative wrappers/abstractions and over-engineering (single-caller indirection, unused config knobs) alongside duplicated logic.\n\
             - Flag hardcoded UI values/assets, magic literals, standalone classes ignoring sibling base classes/interfaces/traits/protocols, or duplicated logic across languages that belong in shared abstractions, reusable components, design tokens, parameterized functions, or configs.\n\
             - Group related domain files together; verify with static linters."
         }
@@ -89,6 +93,8 @@ mod tests {
         assert!(get_phase_rules("context").contains("overlapping side effects"));
         let plan = get_phase_rules("plan");
         assert!(plan.contains("Critical Challenge"));
+        assert!(plan.contains("Anti-Over-Engineering"));
+        assert!(plan.contains("Edge Cases & Failure Modes"));
         assert!(plan.contains("Cross-Feature Impact"));
         assert!(plan.contains("PLAN_CRITIQUE_REQUIRED"));
         assert!(plan.contains("PLAN_INCOMPLETE"));
@@ -96,9 +102,13 @@ mod tests {
         let build = get_phase_rules("build");
         assert!(build.contains("self-repair"));
         assert!(build.contains("checklist items"));
+        assert!(build.contains("Smallest Complete Change"));
 
         assert!(get_phase_rules("fix").contains("overlapping regressions"));
+        assert!(get_phase_rules("fix").contains("boundary/edge cases"));
         assert!(get_phase_rules("test").contains("never claim done early"));
-        assert!(get_phase_rules("review").contains("cross-feature side effects"));
+        let review = get_phase_rules("review");
+        assert!(review.contains("cross-feature side effects"));
+        assert!(review.contains("over-engineering"));
     }
 }

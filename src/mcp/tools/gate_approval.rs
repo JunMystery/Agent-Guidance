@@ -49,11 +49,13 @@ fn lock_approved_plan(
     if let Some((analysis, plan_path)) = plan_analysis {
         state.plan_artifact_path = Some(plan_path.to_string_lossy().to_string());
         state.plan_checklist = analysis.checklist_items.clone();
+        state.followup_checklist = analysis.followup_items.clone();
         state.plan_checklist_hash = (!analysis.checklist_hash.is_empty())
             .then(|| analysis.checklist_hash.clone());
     } else {
         state.plan_artifact_path = None;
         state.plan_checklist.clear();
+        state.followup_checklist.clear();
         state.plan_checklist_hash = None;
     }
 }
@@ -96,6 +98,9 @@ pub(crate) fn validate_plan_for_approval(
         }
         if !analysis.has_impact_section {
             missing.push("Cross-Feature Impact Analysis (e.g. `## Cross-Feature Impact Analysis` naming affected modules/callers)");
+        }
+        if analysis.touches_source_code && !analysis.has_edge_cases_section {
+            missing.push("Edge Cases & Failure Modes (e.g. `## Edge Cases & Failure Modes` covering boundary/error/state cases for touched functions)");
         }
     }
     if !missing.is_empty() {

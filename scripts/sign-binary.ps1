@@ -14,7 +14,9 @@ param (
     [string]$CertificateBase64 = "",
     [string]$CertificatePassword = "",
     [string]$TimestampServer = "http://timestamp.digicert.com",
-    [switch]$EnrollRoot = $false
+    [switch]$EnrollRoot = $false,
+    [switch]$SelfSign = $false,
+    [switch]$RequireSigned = $false
 )
 
 $ErrorActionPreference = "Stop"
@@ -66,8 +68,8 @@ if ($b64) {
     }
     Write-Host "Loading certificate from file: $CertificatePath"
     $cert = Load-PfxCertificate -FilePath $CertificatePath -Password $pass
-} else {
-    # Check CurrentUser\My store for Jun Mystery Code Signing certificate
+} elseif ($SelfSign) {
+    # Opt-in local dev self-signing only (never auto-create or enroll certs on CI).
     $certs = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object { $_.Subject -like "*CN=Jun Mystery*" })
     if ($certs.Count -gt 0) {
         $cert = $certs[0]
@@ -109,6 +111,20 @@ if ($b64) {
             Write-Warning "Could not enroll into Root store: $_"
         }
     }
+} elseif ($RequireSigned) {
+    Write-Error "No signing certificate provided (WINDOWS_CERT_BASE64 / -CertificatePath) and -RequireSigned is set."
+    exit 1
+} else {
+    Write-Warning "No signing certificate provided (WINDOWS_CERT_BASE64 / -CertificatePath). Skipping Authenticode signing; pass -SelfSign for local dev self-signing."
+    $hashSha256 = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash
+    $hashSha512 = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA512).Hash
+    Write-Host "`n[VERIFICATION REPORT]" -ForegroundColor Green
+    Write-Host "Publisher:    Jun Mystery <darkzeuslk@gmail.com>"
+    Write-Host "Signature:    Skipped (unsigned)" -ForegroundColor Yellow
+    Write-Host "SHA-256 Hash: $hashSha256"
+    Write-Host "SHA-512 Hash: $hashSha512"
+    Write-Host "=== Hash report complete ===" -ForegroundColor Cyan
+    exit 0
 }
 
 Write-Host "Signing executable with SHA-256 and timestamping..."

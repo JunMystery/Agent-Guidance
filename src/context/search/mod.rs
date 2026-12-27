@@ -317,7 +317,7 @@ where
                     snippet: None,
                 },
                 idx,
-                effective_boost,
+                effective_boost * 1.3,
                 true,
                 false,
                 true,
@@ -384,7 +384,7 @@ where
                             snippet: Some(snip),
                         },
                         idx,
-                        content_boost,
+                        content_boost * 0.9,
                         true,
                         false,
                         false,
@@ -433,7 +433,7 @@ where
                             snippet,
                         },
                         idx,
-                        1.0,
+                        1.2,
                         false,
                         true,
                         true,
@@ -442,8 +442,13 @@ where
             }
         }
 
+        let chunk_threshold = if query.split_whitespace().count() > 8 {
+            0.55
+        } else {
+            0.42
+        };
         if (!is_code_query || (total_lexical_hits + sym_vec_count) < limit)
-            && let Ok(chunks) = db.vector_search_chunks_for_model(&qv, limit * 2, 0.42, model_version)
+            && let Ok(chunks) = db.vector_search_chunks_for_model(&qv, limit * 2, chunk_threshold, model_version)
             && !chunks.is_empty()
         {
             if direct_hits.is_empty() && fused.is_empty() {
@@ -471,7 +476,7 @@ where
                         },
                     },
                     idx,
-                    1.0,
+                    0.65,
                     false,
                     true,
                     false,
@@ -501,7 +506,51 @@ where
         primary_source = "hybrid_rrf";
     }
 
-    let sorted = sort_and_dedup_results(candidate_hits, limit);
+    let mut sorted = sort_and_dedup_results(candidate_hits, limit.max(20));
+
+    if !is_code_query
+        && primary_source != "file_match"
+        && primary_source != "alias_cache"
+        && sorted.len() >= 2
+        && let Some(ce) = crate::ml::cross_encoder::try_cached_cross_encoder()
+    {
+        let top_n = sorted.len().min(20);
+        let texts: Vec<String> = sorted[..top_n]
+            .iter()
+            .map(|r| {
+                let raw = format!(
+                    "{} {} {}",
+                    r.path,
+                    r.name,
+                    r.snippet.as_deref().unwrap_or("")
+                );
+                raw.chars().take(512).collect()
+            })
+            .collect();
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let logits_res = {
+            let _permit = crate::ml::ml_queue().acquire();
+            ce.score_batch(query, &refs)
+        };
+        if let Ok(logits) = logits_res
+            && logits.len() == top_n
+        {
+            let max_rrf = sorted[..top_n]
+                .iter()
+                .map(|r| r.score)
+                .fold(0.0_f64, f64::max)
+                .max(1e-6);
+            for (r, logit) in sorted[..top_n].iter_mut().zip(logits) {
+                if logit.is_finite() {
+                    let ce_prob = 1.0_f64 / (1.0_f64 + (-(logit as f64)).exp());
+                    let norm_rrf = (r.score / max_rrf).clamp(0.0, 1.0);
+                    r.score = (0.65 * ce_prob + 0.35 * norm_rrf) * max_rrf;
+                }
+            }
+            sorted[..top_n].sort_by(|a, b| b.score.total_cmp(&a.score));
+        }
+    }
+    sorted.truncate(limit);
 
     SearchExecutionResult {
         results: sorted,
@@ -514,3 +563,5 @@ where
 #[cfg(test)]
 #[path = "search_tests.rs"]
 mod tests;
+#[cfg(test)]
+mod golden_eval_tests;

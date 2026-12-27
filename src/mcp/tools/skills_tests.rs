@@ -431,3 +431,34 @@ fn test_skill_proposal_precision_and_recall_end_to_end() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_select_skills_enforces_total_2400_token_budget() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_skill_budget_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let body = format!(
+        "---\nname: s\ndescription: Skill rules\n---\n# Rules\n## Core\n{}\n",
+        "Always validate auth inputs and enforce error boundaries cleanly. ".repeat(55)
+    );
+    for name in ["big-a", "big-b", "big-c", "big-d"] {
+        let dir = temp_dir.join(".agents").join("skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), body.replace("name: s", &format!("name: {name}"))).unwrap();
+    }
+    let mut state = ServerState::new();
+    let res = handle_tool_call(
+        "select_skills",
+        json!({
+            "skills": ["big-a", "big-b", "big-c", "big-d"],
+            "task": "validate auth inputs",
+            "project_path": temp_dir.to_str().unwrap(),
+            "user_confirmed": true
+        }),
+        &mut state,
+    ).unwrap();
+    let text = res["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Skills skipped (exceeded 2400 total token budget"), "got:\n{text}");
+    assert!(text.contains("big-d"), "expected big-d listed as skipped:\n{text}");
+    assert!(text.contains("guidance(operation=\"get\""), "missing full-read hint:\n{text}");
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

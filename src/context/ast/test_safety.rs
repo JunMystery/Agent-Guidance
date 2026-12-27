@@ -129,7 +129,7 @@ fn strip_shell_comments(cmd: &str) -> String {
     out
 }
 
-fn has_valid_allow_token(uncommented_lower: &str) -> bool {
+fn has_exact_allow_tag(uncommented_lower: &str, allowed_tags: &[&str]) -> bool {
     let needle = "test-safety-allow:";
     let mut start = 0;
     while let Some(pos) = uncommented_lower[start..].find(needle) {
@@ -138,7 +138,7 @@ fn has_valid_allow_token(uncommented_lower: &str) -> bool {
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .collect();
-        if !tag.is_empty() {
+        if allowed_tags.contains(&tag.as_str()) {
             return true;
         }
         start += pos + needle.len();
@@ -168,7 +168,7 @@ pub fn analyze_verification_command(cmd: &str) -> SafetyReport {
     let uncommented = strip_shell_comments(cmd);
     let lower = uncommented.to_lowercase();
 
-    if has_valid_allow_token(&lower) {
+    if has_exact_allow_tag(&lower, &["verify-command-prod-target", "verify_command_prod_target"]) {
         return SafetyReport::default();
     }
 

@@ -113,18 +113,59 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn current_ml_status() -> (bool, &'static str, &'static str) {
+struct MlRuntimeStatus {
+    model_loaded: bool,
+    engine: String,
+    backend: &'static str,
+    embedding_model: Option<String>,
+    embedding_precision: Option<String>,
+    reranker_model: Option<String>,
+    reranker_precision: Option<String>,
+}
+
+fn current_ml_status() -> MlRuntimeStatus {
     if crate::config::current_config().server.is_remote() {
-        return (false, "remote-worker", "remote");
+        return MlRuntimeStatus {
+            model_loaded: false,
+            engine: "remote-worker".to_string(),
+            backend: "remote",
+            embedding_model: None,
+            embedding_precision: None,
+            reranker_model: None,
+            reranker_precision: None,
+        };
     }
+    let ce = crate::ml::cross_encoder::try_cached_cross_encoder();
+    let reranker_model = ce.as_ref().map(|c| c.model_id().to_string());
+    let reranker_precision = ce.as_ref().map(|c| c.precision().to_string());
     if let Some(model) = crate::ml::embeddings::try_cached_model() {
         let engine = match model.backend {
-            crate::ml::embeddings::backend::EmbeddingBackend::OnnxInt8(_) => "ort-int8",
-            crate::ml::embeddings::backend::EmbeddingBackend::CandleBert(_) => "candle-bert",
+            crate::ml::embeddings::backend::EmbeddingBackend::OnnxInt8(_) => {
+                format!("ort-{}", model.precision())
+            }
+            crate::ml::embeddings::backend::EmbeddingBackend::CandleBert(_) => {
+                "candle-bert".to_string()
+            }
         };
-        return (true, engine, model.backend.device_name());
+        return MlRuntimeStatus {
+            model_loaded: true,
+            engine,
+            backend: model.backend.device_name(),
+            embedding_model: Some(model.model_id().to_string()),
+            embedding_precision: Some(model.precision().to_string()),
+            reranker_model,
+            reranker_precision,
+        };
     }
-    (false, "keyword-fallback", "none")
+    MlRuntimeStatus {
+        model_loaded: false,
+        engine: "keyword-fallback".to_string(),
+        backend: "none",
+        embedding_model: None,
+        embedding_precision: None,
+        reranker_model,
+        reranker_precision,
+    }
 }
 
 fn check_dashboard_access(request: &tiny_http::Request, path: &str) -> Option<(u16, &'static str)> {
@@ -249,19 +290,26 @@ pub(crate) fn handle_dashboard_request(
         "/api/skills/revert" => super::skills_editor_api::handle_api_skills_revert(request),
         "/api/config/server" => super::config_api::handle_api_server_config(request),
         "/api/config/test" => super::config_api::handle_api_test_connection(request),
+        "/api/ml/models" => super::ml_api::handle_api_ml_models(request),
+        "/api/ml/apply" => super::ml_api::handle_api_ml_apply(request),
+        "/api/ml/quick-score" => super::ml_api::handle_api_ml_quick_score(request),
         "/api/tool-rules" => super::rules_api::handle_api_tool_rules(request),
         "/api/tool-rules/revert" => super::rules_api::handle_api_tool_rules_revert(request),
         "/api/logs" | "/api/logs/clear" => logs_api::handle_api_logs(request),
         "/health" => {
             let db_bytes = crate::mcp::db::get_db_size_bytes();
-            let (model_loaded, engine, backend) = current_ml_status();
+            let ml = current_ml_status();
             let json_data = json!({
                 "status": "ok",
                 "server": "agent-guidance-dashboard",
                 "version": env!("CARGO_PKG_VERSION"),
-                "model_loaded": model_loaded,
-                "engine": engine,
-                "backend": backend,
+                "model_loaded": ml.model_loaded,
+                "engine": ml.engine,
+                "backend": ml.backend,
+                "embedding_model": ml.embedding_model,
+                "embedding_precision": ml.embedding_precision,
+                "reranker_model": ml.reranker_model,
+                "reranker_precision": ml.reranker_precision,
                 "db_size_bytes": db_bytes,
                 "clients": crate::daemon::active_clients_count()
             });
@@ -411,6 +459,8 @@ fn handle_api_engine_refresh(request: tiny_http::Request, cache: &Arc<Mutex<Stat
         && std::thread::Builder::new()
             .name("ag-dash-refresh".to_string())
             .spawn(|| {
+                let _ = crate::ml::embeddings::cache::reload_cached_model();
+                let _ = crate::ml::cross_encoder::reload_cached_cross_encoder();
                 crate::ml::embeddings::cache::warmup_cache();
                 ENGINE_REFRESH_IN_FLIGHT.store(false, Ordering::SeqCst);
             })
@@ -419,17 +469,21 @@ fn handle_api_engine_refresh(request: tiny_http::Request, cache: &Arc<Mutex<Stat
             ENGINE_REFRESH_IN_FLIGHT.store(false, Ordering::SeqCst);
         }
     let db_bytes = crate::mcp::db::get_db_size_bytes();
-    let (model_loaded, engine, backend) = current_ml_status();
+    let ml = current_ml_status();
     json_response(
         request,
         200,
         &json!({
             "success": true,
-            "message": "Neural vector embeddings cache refresh scheduled in background",
+            "message": "Neural model reload and vector cache refresh scheduled in background",
             "status": "ok",
-            "engine": engine,
-            "backend": backend,
-            "model_loaded": model_loaded,
+            "engine": ml.engine,
+            "backend": ml.backend,
+            "embedding_model": ml.embedding_model,
+            "embedding_precision": ml.embedding_precision,
+            "reranker_model": ml.reranker_model,
+            "reranker_precision": ml.reranker_precision,
+            "model_loaded": ml.model_loaded,
             "db_size_bytes": db_bytes,
             "clients": crate::daemon::active_clients_count()
         }),
