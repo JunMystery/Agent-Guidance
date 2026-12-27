@@ -73,7 +73,7 @@ impl Tray for LinuxTray {
         vec![
             StandardItem {
                 label: "Open Web Dashboard".into(),
-                activate: Box::new(move |_| {
+                activate: Box::new(move |_, _| {
                     open_browser(&url_clone);
                 }),
                 ..Default::default()
@@ -81,7 +81,7 @@ impl Tray for LinuxTray {
             .into(),
             StandardItem {
                 label: "Open Data Folder".into(),
-                activate: Box::new(|_| {
+                activate: Box::new(|_, _| {
                     if let Ok(home) = std::env::var("HOME") {
                         open_folder(
                             std::path::Path::new(&home)
@@ -95,7 +95,7 @@ impl Tray for LinuxTray {
             .into(),
             StandardItem {
                 label: "About Agent Guidance".into(),
-                activate: Box::new(|_| {
+                activate: Box::new(|_, _| {
                     show_about_dialog(0, env!("CARGO_PKG_VERSION"));
                 }),
                 ..Default::default()
@@ -104,7 +104,7 @@ impl Tray for LinuxTray {
             MenuItem::Separator,
             StandardItem {
                 label: "Exit MCP Daemon".into(),
-                activate: Box::new(|_| {
+                activate: Box::new(|_, _| {
                     std::process::exit(0);
                 }),
                 ..Default::default()
@@ -113,7 +113,7 @@ impl Tray for LinuxTray {
         ]
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         let url = format!("http://127.0.0.1:{}/", self.port);
         open_browser(&url);
     }
@@ -140,7 +140,7 @@ pub fn run_linux_tray(port: u16) {
 
             match tray.spawn().await {
                 Ok(handle) => {
-                    while !handle.is_closed() {
+                    while !handle.is_stopped() {
                         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     }
                     tracing::warn!(
