@@ -10,18 +10,18 @@ All diagrams in the repository README and core documentation use a unified, ligh
 
 | File | Used In | Role | Aspect Ratio |
 | :--- | :--- | :--- | :--- |
-| `docs/images/hero-sketch.png` | `README.md` | Hero banner highlighting the 4 `v2.2.0` pillars around the Rust MCP Conductor | `16:9` |
-| `docs/images/anti-hallucination-lifecycle.png` | `README.md` | Drift & blind retry loops vs. `v2.2.0` enforced 5-step pipeline, SHA-256 lock & follow-ups | `16:9` |
-| `docs/images/ml-graphrag-read-shield.png` | `README.md` | 2-Model Int8 ONNX (`jina-code 768d` + `bge-reranker-base`) + `doc_comment` FTS5 + bounded reads | `16:9` |
+| `docs/images/hero-sketch.png` | `README.md` | Hero banner highlighting the 4 `v2.2.1` pillars around the Rust MCP Conductor | `16:9` |
+| `docs/images/anti-hallucination-lifecycle.png` | `README.md` | Drift & blind retry loops vs. `v2.2.1` 5-step pipeline, auto-advance, SHA-256 lock & isolated multi-agent sessions | `16:9` |
+| `docs/images/ml-graphrag-read-shield.png` | `README.md` | 2-Model Int8 ONNX (`jina-code 768d` + `bge-reranker-base`) + `doc_comment` FTS5 + Hybrid Rule 2 + `12/16 KB` spill guard | `16:9` |
 | `docs/images/html-dashboard-3-graphs.png` | `README.md`, `docs/dashboard.md` | Embedded `:11997` Command Deck wireframe (3 graphs, 4-bucket telemetry, ML Selector, Quick Test, `623` skills) | `16:9` |
 | `docs/images/dual-role-ml-topology.png` | `README.md` | Singleton local Rust MCP daemon (`~15 MB`), optional LAN ML worker (`:11998`), and FTS5 fallback | `16:9` |
-| `docs/images/bench-v220-small-vs-large.png` | `docs/benchmarks-v2.2.0.md` | Code-rendered 2x PNG crossover chart: Small (`S1`-`S2`) vs. Large (`T1`-`T6`) vs. Edits/Goal (`E1`-`E3`, `L1`) | `16:9` |
-| `docs/images/bench-v220-read-discovery.png` | `docs/benchmarks-v2.2.0.md` | Code-rendered 2x PNG bar chart: `T1`-`T6` prompt tokens (`Native` vs. `v2.2.0`) | `16:9` |
-| `docs/images/bench-v220-edits-and-goal.png` | `docs/benchmarks-v2.2.0.md` | Code-rendered 2x PNG chart: `E1`-`E3` + `L1` Native vs. Sequential vs. Concurrent contention | `16:9` |
-| `docs/images/bench-v220-safety-gates.png` | `docs/benchmarks-v2.2.0.md` | Code-rendered 2x PNG scorecard: `12/12` adversarial safety gates enforced live vs. `0/12` Native | `16:9` |
+| `docs/images/bench-v221-small-vs-large.png` | `docs/benchmarks-v2.2.1.md` | Code-rendered 2x PNG crossover chart: Native vs. `v2.2.0` vs. `v2.2.1` (`S1`-`S2`, `T1`-`T6`, `E1`-`E3`, `L1`) | `16:9` |
+| `docs/images/bench-v221-read-discovery.png` | `docs/benchmarks-v2.2.1.md` | Code-rendered 2x PNG bar chart: `T1`-`T6` prompt tokens & spill drop (`16 -> 1`) under `12/16 KB` caps | `16:9` |
+| `docs/images/bench-v221-edits-goal-parallel.png` | `docs/benchmarks-v2.2.1.md` | Code-rendered 2x PNG chart: sequential `E1`-`E3` + `L1` wall time & parallel Suite C (`0` contention vs. `109`) | `16:9` |
+| `docs/images/bench-v221-safety-gates.png` | `docs/benchmarks-v2.2.1.md` | Code-rendered 2x PNG scorecard: `14/14` adversarial safety gates enforced live vs. `0/14` Native | `16:9` |
 | `docs/images/logo.png`, `docs/images/logo.ico` | `README.md`, binary / tray / favicon | Matching doodle-sketch compass & code-graph emblem (preserved across releases) | Square |
 
-*Note: All four `bench-v220-*.png` charts are rendered deterministically via code (SVG + headless Edge/Chromium at 2x DPR from anonymized `transcript.jsonl` telemetry), NOT AI image generation, to guarantee exact numbers and zero hallucinated text.*
+*Note: All four `bench-v221-*.png` charts are rendered deterministically via code (SVG + headless Edge/Chromium at 2x DPR from anonymized `transcript.jsonl` telemetry), NOT AI image generation, to guarantee exact numbers and zero hallucinated text.*
 
 ---
 
@@ -43,14 +43,14 @@ Minimalist hand-drawn editorial technical sketch illustration on warm off-white 
 [Shared Style Specification]
 
 Composition:
-- Top centered clean hand-lettered title: "Agent Guidance MCP"
-- Subtitle directly underneath: "Long-Session Context & Guardrails for AI Coding Agents"
+- Top centered clean hand-lettered title: "Agent Guidance v2.2.1"
+- Subtitle directly underneath: "Grounded Context & Runtime Guardrails for Multi-Agent AI Sessions"
 - Center: a clean hand-sketched circular/rounded notebook hub with a simple Rust gear and conductor compass doodle labeled "Rust MCP Conductor"
 - 4 airy hand-drawn rounded cards placed symmetrically around the center hub, connected by crisp curved ink arrows:
-  - Top-left card (soft teal watercolor wash): heading "Code Graph + Vector DB", tiny node-graph doodle, caption "No Hallucination"
-  - Top-right card (soft amber watercolor wash): heading "Critique & Plan Gates", tiny checklist with checkmarks doodle, caption "Strict Task Adherence"
-  - Bottom-left card (soft amber/teal wash): heading "Loop-Free Self-Repair", tiny shield and 3-step circuit breaker doodle, caption "Snapshots + Max 3 Retries"
-  - Bottom-right card (soft slate/teal wash): heading "HTML Deck + 3 Graphs", tiny wireframe graph doodle, caption "Zero External Runtime"
+  - Top-left card (soft teal watercolor wash): heading "Code Graph + 2-Model ML", tiny node-graph doodle, caption "Jina Code 768d + Reranker"
+  - Top-right card (soft amber watercolor wash): heading "Plan, Critique & Edge Cases", tiny checklist with checkmarks doodle, caption "Strict Task Adherence"
+  - Bottom-left card (soft amber/teal wash): heading "Multi-Agent Isolation & Rollback", tiny shield and dual-session lock doodle, caption "Per-Session Leases + Max 3 Retries"
+  - Bottom-right card (soft slate/teal wash): heading "Command Deck + 3 Graphs", tiny wireframe graph doodle, caption "ML Selector + Quick Test"
 
 Ensure every single word is spelled accurately and sharply legible.
 ```
@@ -63,15 +63,16 @@ Ensure every single word is spelled accurately and sharply legible.
 Composition:
 - Top centered title: "Why Agents Drift vs. How Agent Guidance Stays On Track"
 - Clean two-panel side-by-side layout separated by a thin vertical dashed ink divider:
-  - Left panel (~35% width, soft muted coral tint header labeled "Without Guardrails"): a tangled chaotic coral-red scribble loop connecting 4 crooked sketchy labels in a circular knot: "Full-File Dumps" -> "Context Drift" -> "Hallucinated Edits" -> "Endless Fix Loops" with dizzy looping arrows.
-  - Right panel (~65% width, calm teal header labeled "With Agent Guidance"): clean left-to-right hand-drawn linear pipeline of 5 crisp rounded boxes connected by neat horizontal arrows:
+  - Left panel (~35% width, soft muted coral tint header labeled "Without Guardrails"): a tangled chaotic coral-red scribble loop connecting 4 crooked sketchy labels in a circular knot: "Full-File Dumps" -> "Context Drift" -> "Missed Edge Cases" -> "Blind Retry Loops" with dizzy looping arrows.
+  - Right panel (~65% width, calm teal header labeled "With Agent Guidance v2.2.1"): clean left-to-right hand-drawn linear pipeline of 5 crisp rounded boxes connected by neat horizontal arrows:
     1. "1. Task Pipeline"
-    2. "2. Plan + Critique"
-    3. "3. ML + Graph Search"
-    4. "4. Snapshot & Build"
-    5. "5. Verify & Check Off"
+    2. "2. Plan + Edge Cases"
+    3. "3. Hybrid ML Search"
+    4. "4. Snapshot & Edit"
+    5. "5. Verify & Auto-Advance"
+  - Underneath box 2: "SHA-256 Lock + Follow-ups"
   - Underneath box 5 on the right panel, a small warm-amber safety branch arrow pointing to a rounded box: "Fail -> Self-Repair (Max 3)" -> "Circuit Breaker + Rollback"
-  - Spanning cleanly along the bottom of the right panel, a calm light-slate foundation bar labeled: "Multi-Week Session Memory & Pinned Learnings"
+  - Spanning cleanly along the bottom of the right panel, a calm light-slate foundation bar labeled: "Isolated Multi-Agent Sessions & Cross-IDE Handoff"
 
 Ensure every single word is spelled accurately and sharply legible.
 ```
@@ -93,10 +94,10 @@ Composition:
       - "Skill Context Gate"
       - "Clone Detection"
   - Center arrow from Left to Right labeled: "Pinpoint Exact Symbol"
-  - Right side (heading "Step 2: AST Sliced Reads", calm teal wash): a sketch of a tall source-code page entering a clean hand-drawn funnel labeled "AST Slicer" with short labels "Target Symbol", "Skeleton", "Zoom Read", "1-Hop < 250 LOC". Exiting the funnel is a compact crisp code card with a highlighted teal banner labeled:
-    - "Code-Read Payload Shield"
-    - "57.7% - 85.9% Smaller Reads"
-    - Small neat footnote underneath: "Code-read payloads only"
+  - Right side (heading "Step 2: Bounded Read Shield", calm teal wash): a sketch of a tall source-code page entering a clean hand-drawn funnel labeled "AST Slicer" with short labels "Target Symbol", "Skeleton", "Top-20 Fan-In", "12 KB / 16 KB Caps". Exiting the funnel is a compact crisp code card with a highlighted teal banner labeled:
+    - "Hybrid Native + MCP Rule 2"
+    - "12 KB / 16 KB Spill Guard"
+    - Small neat footnote underneath: "Zero spill clutter; full code integrity"
 
 Ensure every single word and percentage ("57.7% - 85.9% Smaller Reads") is spelled accurately and sharply legible. Do NOT imply total LLM token savings.
 ```

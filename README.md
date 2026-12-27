@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B.svg?style=flat-square" alt="License MIT" /></a>
 </p>
 
-![Agent Guidance v2.2.0 Hero](docs/images/hero-sketch.png)
+![Agent Guidance v2.2.1 Hero](docs/images/hero-sketch.png)
 
 > Native IDE tools are unbeatable for quick one-shot greps. On large repositories and multi-week sessions, agents drift: dumping whole files, skipping edge cases, stopping halfway through checklists, and burning turns in blind retry loops.
 >
@@ -25,12 +25,12 @@
 
 ## Should You Use It? (Quick Trade-Off Summary)
 
-- **Tiny 1-file lookups & quick patches**: Native IDE tools are faster and cheaper — skip MCP ceremony when you already know the line.
-- **Large polyglot discovery (~227k LOC)**: `v2.2.0` beat Native on total prompt tokens (**`-7.4%`** across `T1`-`T6`, including **`-33.3%`** on async queue discovery and **`-20.7%`** on cross-repo reuse audits) with explicit `ast_only` / `fts_scan` coverage labels.
-- **Risky edits & multi-step goals**: You trade modest sequential workflow overhead for **12/12 runtime-enforced safety gates** (vs. `0/12` Native): missing critiques/edge cases, unverified hub edits, tampered plans, incomplete follow-ups, destructive commands, wildcard bypass tags, missing `exit_code`, newly added `.skip` tests, zero-test outputs, and line-shifted retry loops.
+- **Tiny 1-file lookups & quick patches**: Native IDE tools are slightly faster on trivial edits; under `v2.2.1`'s Rule 2 Hybrid boundary and compact `7.1 KB` schema, single-constant lookups (`S1`) hit near parity (`+2.9%` tokens, `+1s`).
+- **Large polyglot discovery (~227k LOC)**: `v2.2.1` beat Native on **4/6 tasks (`-12.5%` total prompt tokens, `-32.2%` retrieved bytes)** with **`1` IDE spill** (down from `16` in `v2.2.0`), explicit `ast_only` / `fts_scan` coverage labels, and top-20 fan-in summaries.
+- **Parallel multi-agent work & safety gates**: Per-`conversation_id` `SessionRegistry` isolation eliminated concurrent daemon collisions (**`0` contention errors** across 4-way parallel edits and 2-way safety runs vs. `109` writer errors in `v2.2.0`). You trade modest sequential workflow overhead on edits/goals for **`14/14` live-enforced safety gates** (vs. `0/14` Native), including `PARENT_PLAN_NOT_APPROVED` and `CONCURRENT_EDIT_CONFLICT`.
 - **Multi-week endurance**: Production telemetry across 10 repos recorded **`57.7% - 85.9%` smaller code-read MCP payloads** vs. full-file dumps (`22,188+` calls, `99.64% - 99.67%` clean execution).
 
-> Full methodology, per-task tables (`S1`-`S2`, `T1`-`T6`, `E1`-`E3`, `L1`, `G1`-`G2`), concurrent contention findings, and charts: **[v2.2.0 Live Benchmark Report](docs/benchmarks-v2.2.0.md)** · **[Multi-Week Case Studies](docs/case-studies.md)**.
+> Full methodology, per-task tables (`S1`-`S2`, `T1`-`T6`, `E1`-`E3`, `L1`, `C1`-`C2`, `G1`-`G2`), `v2.2.0 -> v2.2.1` deltas, and charts: **[v2.2.1 Live Benchmark Report](docs/benchmarks-v2.2.1.md)** · **[Multi-Week Case Studies](docs/case-studies.md)**.
 
 ---
 
@@ -153,7 +153,7 @@ When the remote worker is unreachable, clients enter a `15s` outage cooldown and
 
 - **Go structural interfaces**: Explicit assertions (`var _ I = (*T)(nil)`) and `>= 2`-method arity-matched implicit interfaces (excluding generic pairs such as `Open`/`Close`, `Read`/`Write`, `Get`/`Set`, `Start`/`Stop`) are tracked; single-method implicit interfaces still require a full Go type-checker.
 - **Host `/swarm` sandboxes**: Antigravity `/swarm` blocks MCP servers; use standard MCP-enabled subagents (`invoke_subagent`) with `conversation_id` (and optional `parent_conversation_id`).
-- **Benchmark baseline**: Live `v2.2.1` multi-agent benchmark report will follow reload of the `v2.2.1` daemon; current linked numbers are measured on `v2.2.0` ([v2.2.0 Benchmark Report](docs/benchmarks-v2.2.0.md)).
+- **Benchmark report**: Latest live numbers and deterministic `2x` DPR charts are measured on **`v2.2.1`** ([v2.2.1 Benchmark Report](docs/benchmarks-v2.2.1.md)); historical `v2.2.0` tables remain in [v2.2.0 Benchmark Report](docs/benchmarks-v2.2.0.md). Remote GPU LAN timings are not reported until a live LAN server is benchmarked (verified via unit/mock tests).
 
 ---
 
@@ -161,7 +161,7 @@ When the remote worker is unreachable, clients enter a `15s` outage cooldown and
 
 | Topic | Link |
 | :--- | :--- |
-| **Benchmarks & Case Studies** | [v2.2.0 Live Benchmark Report](docs/benchmarks-v2.2.0.md) · [Multi-Week Case Studies](docs/case-studies.md) |
+| **Benchmarks & Case Studies** | [v2.2.1 Live Benchmark Report](docs/benchmarks-v2.2.1.md) · [Multi-Week Case Studies](docs/case-studies.md) |
 | **Setup & Onboarding** | [Installation](docs/installation.md) · [Getting Started](docs/getting-started.md) · [Multi-IDE Support](docs/integrations/multi-ide.md) |
 | **Usage & Dashboard** | [Usage Guide](docs/usage.md) · [Dashboard & 3 Code Graphs](docs/dashboard.md) |
 | **Architecture & Reference** | [Architecture](docs/ARCHITECTURE.md) · [MCP Surface](docs/reference/mcp-surface.md) · [Project Context Tools](docs/reference/project-context-tools.md) |

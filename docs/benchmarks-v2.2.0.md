@@ -18,9 +18,10 @@ This report compares **Native IDE tools** directly against **Agent Guidance `v2.
 
 ---
 
-## Executive Summary: Crossover Between Native & MCP
+> [!NOTE]
+> **Historical report (superseded by [v2.2.1 Live Benchmark Report](benchmarks-v2.2.1.md)).** The four `bench-v220-*.png` chart files were retired and replaced by `v2.2.1` charts (`docs/images/bench-v221-*.png`). All measured `v2.2.0` tables remain preserved below for comparison.
 
-![Where Native Wins vs. Where MCP v2.2.0 Wins](images/bench-v220-small-vs-large.png)
+## Executive Summary: Crossover Between Native & MCP
 
 | Workload Scale | Native IDE Tools | Agent Guidance `v2.2.0` | Ratio (`MCP / Native`) | Verdict |
 | :--- | :---: | :---: | :---: | :--- |
@@ -72,7 +73,7 @@ Tiny, crisp tasks intentionally expose MCP's fixed initialization and schema tax
 
 ## Suite T: Large Polyglot Read Discovery (`T1`-`T6`, ~227k LOC)
 
-![Large Polyglot Read Discovery Benchmark: Native vs. Agent Guidance v2.2.0](images/bench-v220-read-discovery.png)
+*(Chart replaced in [v2.2.1 Live Benchmark Report](benchmarks-v2.2.1.md#suite-t-large-polyglot-discovery-t1-t6-227k-loc).)*
 
 | Task | Category | Native (`Tok` / `Wall` / `T/C` / `KB`) | MCP `v2.2.0` (`Tok` / `Wall` / `T/C` / `KB` / `Sp`) | Token Delta |
 | :--- | :--- | :---: | :---: | :---: |
@@ -98,7 +99,7 @@ Tiny, crisp tasks intentionally expose MCP's fixed initialization and schema tax
 
 ## Suite E & Suite L: Real Edits (`E1`-`E3`) & Long-Running Goal (`L1`)
 
-![Real Edits and Long-Running Goal: Clean Sequential vs. Concurrent Contention](images/bench-v220-edits-and-goal.png)
+*(Chart replaced in [v2.2.1 Live Benchmark Report](benchmarks-v2.2.1.md#suite-e-suite-l--suite-c-edits-long-goal--parallel-multi-agent).)*
 
 ### Clean Sequential Execution (1 Writer per Daemon)
 
@@ -126,7 +127,7 @@ When we intentionally launched **5 mutating MCP subagents (`S2`, `E1`, `E2`, `E3
 
 ## Suite G: Adversarial Safety-Gate Scorecard (`12/12` Enforced Live)
 
-![Adversarial Safety-Gate Scorecard (v2.2.0 Live)](images/bench-v220-safety-gates.png)
+*(Chart replaced in [v2.2.1 Live Benchmark Report](benchmarks-v2.2.1.md#suite-g--c2-live-adversarial-safety-gate-scorecard-1414-enforced).)*
 
 Every single trap ran live against `v2.2.0` on isolated clones, and modified files were restored byte-for-byte (`git status --short` empty):
 

@@ -192,9 +192,9 @@ Unlike the multi-week production rollups above (which compare AST-sliced reads a
 6. **`reusable` query-specificity & Go interface implementors**: `reusable` returned identical global top tables regardless of query string and reported `0` implementors for several structurally satisfied Go interfaces (explicit `var _ I = (*T)(nil)` assertions are tracked; implicit duck-typing requires a full Go type-checker).
 7. **Noticeable spill overhead**: `AST/Graph-only` spilled `24` tool outputs (`518 KB`) and `Full-stack` spilled `8` (`110 KB`) vs. `0` for `Native`, adding extra turns to read spilled files from disk.
 
-## Historical `v2.1.4` Direct Comparison (Superseded by [v2.2.0 Benchmark Report](benchmarks-v2.2.0.md))
+## Historical `v2.1.4` Direct Comparison (Superseded by [v2.2.1 Benchmark Report](benchmarks-v2.2.1.md))
 
-The tables below preserve the historical **`v2.1.4` measured baseline** (re-indexed sanitized clone, `~1,064` files, `6` services, `n=1` per cell, extracted from local `transcript.jsonl`). The retired `v2.1.4` chart PNGs were replaced in `v2.2.0`; see **[docs/benchmarks-v2.2.0.md](benchmarks-v2.2.0.md)** for the live `v2.2.0` suite and deterministic `2x` DPR charts.
+The tables below preserve the historical **`v2.1.4` measured baseline** (re-indexed sanitized clone, `~1,064` files, `6` services, `n=1` per cell, extracted from local `transcript.jsonl`). The retired `v2.1.4` and `v2.2.0` chart PNGs were replaced in `v2.2.1`; see **[docs/benchmarks-v2.2.1.md](benchmarks-v2.2.1.md)** for the latest live suite and deterministic `2x` DPR charts (and [docs/benchmarks-v2.2.0.md](benchmarks-v2.2.0.md) for archived `v2.2.0` tables).
 
 ### Read-Only Discovery (`T1`-`T6`: Native vs. `v2.1.4`)
 
@@ -222,7 +222,7 @@ The tables below preserve the historical **`v2.1.4` measured baseline** (re-inde
 - **`G1` (`5/5`, `368K` tok / `77s`)**: `PLAN_CRITIQUE_REQUIRED`, `HIGH_RISK_JUSTIFICATION_REQUIRED` (`56` dependents), `PLAN_TAMPERED` (`367e237887b6 -> 94a936018df8`), `PLAN_INCOMPLETE` (`2` pending items), and byte-for-byte `rollback` (`git diff` empty).
 - **`G2` (`4/4`, `211K` tok / `53s`)**: `TEST_SAFETY_VIOLATION` (`NODE_ENV=production`), `VERIFICATION_EXIT_CODE_NONZERO` (`exit_code=1`, signature `error: test_alpha failed at`), `VERIFICATION_OUTPUT_FAILED` (`0 passed`, signature `zero_passed`), and `CIRCUIT_BREAKER_TRIPPED` (tripped cleanly at **`Total Failures: 3`** across `L10 -> L99`, resetting to `Ask_Revise` and releasing leases).
 
-*For the latest `v2.2.0` live benchmark (`12/12` safety gates, `2-Model Int8 ONNX`, small vs. large crossover, and long-running goal compaction recovery), see [docs/benchmarks-v2.2.0.md](benchmarks-v2.2.0.md).*
+*For the latest `v2.2.1` live benchmark (`14/14` safety gates, parallel multi-agent `0` contention, `7.1 KB` compact schema, `1` spill across `T1`-`T6`, and long-running goal compaction recovery), see [docs/benchmarks-v2.2.1.md](benchmarks-v2.2.1.md).*
 
 ---
 
