@@ -150,6 +150,97 @@ pub(crate) fn handle_symbols(
     }
 }
 
+fn is_ident_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_' || ch == '$'
+}
+
+fn contains_with_boundary(line: &str, needle: &str, case_sensitive: bool) -> bool {
+    let hay = if case_sensitive { line.to_string() } else { line.to_lowercase() };
+    let n = if case_sensitive { needle.to_string() } else { needle.to_lowercase() };
+    if n.is_empty() {
+        return false;
+    }
+    let check_bounds = n.chars().next().is_some_and(is_ident_char)
+        && n.chars().next_back().is_some_and(is_ident_char);
+    for (idx, _) in hay.match_indices(&n) {
+        if !check_bounds {
+            return true;
+        }
+        let before_ok = hay[..idx].chars().next_back().is_none_or(|c| !is_ident_char(c));
+        let after_ok = hay[idx + n.len()..].chars().next().is_none_or(|c| !is_ident_char(c));
+        if before_ok && after_ok {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_markup_or_style_path(path: &str) -> bool {
+    let low = path.to_ascii_lowercase();
+    low.ends_with(".css") || low.ends_with(".scss") || low.ends_with(".sass")
+        || low.ends_with(".less") || low.ends_with(".html") || low.ends_with(".md")
+}
+
+fn format_ref_entry(path: &str, line_no: usize, line_text: &str) -> String {
+    let trimmed = line_text.trim();
+    let bounded = if trimmed.chars().count() > 100 {
+        crate::mcp::tools::helpers::truncate_chars(trimmed, 100)
+    } else {
+        trimmed
+    };
+    format!("{}:L{} -> {}", path, line_no, bounded)
+}
+
+fn collect_reference_hits(
+    files: Vec<(String, usize, usize, String)>,
+    proj_path: &Path,
+    term: &str,
+    prefer_exact_case: bool,
+) -> (Vec<(bool, String, usize, String)>, bool) {
+    use std::collections::{HashMap, HashSet};
+    let mut exact_hits: Vec<(bool, String, usize, String)> = Vec::new();
+    let mut ci_hits: Vec<(bool, String, usize, String)> = Vec::new();
+    let mut seen_exact: HashSet<(String, usize)> = HashSet::new();
+    let mut seen_ci: HashSet<(String, usize)> = HashSet::new();
+    let mut content_cache: HashMap<String, String> = HashMap::new();
+
+    for (path, start_line, end_line, snippet) in files {
+        let norm_path = path.replace('\\', "/");
+        let content = content_cache.entry(norm_path.clone()).or_insert_with(|| {
+            validate_path(proj_path, &norm_path)
+                .ok()
+                .and_then(|fp| std::fs::read_to_string(fp).ok())
+                .unwrap_or_default()
+        });
+        let markup = is_markup_or_style_path(&norm_path);
+        if content.is_empty() {
+            let line_text = snippet.lines().next().unwrap_or(&snippet);
+            if contains_with_boundary(line_text, term, false) && seen_ci.insert((norm_path.clone(), start_line)) {
+                ci_hits.push((markup, norm_path.clone(), start_line, format_ref_entry(&norm_path, start_line, line_text)));
+            }
+            continue;
+        }
+        for (idx, line_text) in content.lines().enumerate() {
+            let line_no = idx + 1;
+            if line_no < start_line || line_no > end_line {
+                continue;
+            }
+            if prefer_exact_case && contains_with_boundary(line_text, term, true) {
+                if seen_exact.insert((norm_path.clone(), line_no)) {
+                    exact_hits.push((markup, norm_path.clone(), line_no, format_ref_entry(&norm_path, line_no, line_text)));
+                }
+            } else if contains_with_boundary(line_text, term, false) && seen_ci.insert((norm_path.clone(), line_no)) {
+                ci_hits.push((markup, norm_path.clone(), line_no, format_ref_entry(&norm_path, line_no, line_text)));
+            }
+        }
+    }
+    if prefer_exact_case && !exact_hits.is_empty() {
+        (exact_hits, true)
+    } else {
+        (ci_hits, false)
+    }
+}
+
 pub(crate) fn handle_references(
     arguments: &Value,
     proj_path: &Path,
@@ -165,70 +256,63 @@ pub(crate) fn handle_references(
         return lsp_resp;
     }
 
-    let mut refs = Vec::new();
+    let limit = arguments
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(50)
+        .clamp(1, 200) as usize;
     let search_term = if query.is_empty() { rel_path } else { query };
+    let prefer_exact_case =
+        search_term.chars().any(|c| c.is_ascii_uppercase()) && search_term.chars().any(|c| c.is_ascii_lowercase());
 
-    // Fast Path 2: Query SQLite CodeGraphDb FTS5 index (< 5ms)
+    // Fast Path 2: Query SQLite CodeGraphDb FTS5 index (over-fetch chunks, scan all lines per chunk)
+    let mut candidates: Vec<(bool, String, usize, String)> = Vec::new();
+    let mut used_exact = false;
     if let Ok(db) = CodeGraphDb::open_for_project(proj_path)
-        && let Ok(hits) = db.search_content_fts(search_term, 30) {
-            let term_lower = search_term.to_lowercase();
-            for (path, start_line, end_line, snippet) in hits {
-                let mut reported_line = start_line;
-                let mut reported_snip = snippet.lines().next().unwrap_or(&snippet).trim().to_string();
-                if let Ok(full_file) = validate_path(proj_path, &path)
-                    && let Ok(file_content) = std::fs::read_to_string(&full_file) {
-                        for (idx, line_text) in file_content.lines().enumerate() {
-                            let line_no = idx + 1;
-                            if line_no >= start_line && line_no <= end_line && line_text.to_lowercase().contains(&term_lower) {
-                                reported_line = line_no;
-                                reported_snip = line_text.trim().to_string();
-                                break;
-                            }
-                        }
-                    }
-                let bounded = if reported_snip.chars().count() > 100 {
-                    crate::mcp::tools::helpers::truncate_chars(&reported_snip, 100).to_string()
-                } else {
-                    reported_snip
-                };
-                refs.push(format!("{}:L{} -> {}", path, reported_line, bounded));
-                if refs.len() >= 30 {
-                    break;
-                }
-            }
-        }
-
-    // Fallback: Filesystem scan (depth 12) if DB is empty/uninitialized
-    if refs.is_empty() {
-        let files = scan_project(proj_path, 12);
-        let query_lower = search_term.to_lowercase();
-        for file in files.iter().filter(|f| f.file_type == "file") {
-            if let Ok(path) = validate_path(proj_path, &file.path)
-                && let Ok(content) = std::fs::read_to_string(&path) {
-                    for (line_num, line) in content.lines().enumerate() {
-                        if line.to_lowercase().contains(&query_lower) {
-                            let trimmed = line.trim();
-                            let bounded_line = if trimmed.chars().count() > 100 {
-                                crate::mcp::tools::helpers::truncate_chars(trimmed, 100)
-                            } else {
-                                trimmed
-                            };
-                            refs.push(format!("{}:L{} -> {}", file.path, line_num + 1, bounded_line));
-                            if refs.len() >= 30 {
-                                break;
-                            }
-                        }
-                    }
-                }
-            if refs.len() >= 30 {
-                break;
-            }
-        }
+        && let Ok(hits) = db.search_content_fts(search_term, 200)
+    {
+        let (rows, exact) = collect_reference_hits(hits, proj_path, search_term, prefer_exact_case);
+        candidates = rows;
+        used_exact = exact;
     }
 
+    // Fallback: Filesystem scan (depth 12) if DB returned zero boundary-matched hits
+    if candidates.is_empty() {
+        let mut scan_hits = Vec::new();
+        let files = scan_project(proj_path, 12);
+        for file in files.iter().filter(|f| f.file_type == "file") {
+            if let Ok(path) = validate_path(proj_path, &file.path)
+                && let Ok(content) = std::fs::read_to_string(&path)
+            {
+                let total = content.lines().count().max(1);
+                scan_hits.push((file.path.clone(), 1, total, String::new()));
+            }
+        }
+        let (rows, exact) = collect_reference_hits(scan_hits, proj_path, search_term, prefer_exact_case);
+        candidates = rows;
+        used_exact = exact;
+    }
+
+    // Rank code files ahead of CSS/HTML/Markdown noise, then deterministic path + line order.
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+    let total_found = candidates.len();
+    let refs: Vec<String> = candidates.into_iter().take(limit).map(|(_, _, _, line)| line).collect();
+    let case_note = if used_exact { ", exact-case" } else { "" };
+    let header = if total_found > refs.len() {
+        format!(
+            "# Symbol References for '{}' (Showing {} of {}{}; pass `limit` up to 200):",
+            search_term, refs.len(), total_found, case_note
+        )
+    } else {
+        format!(
+            "# Symbol References for '{}' (Found: {}{}):",
+            search_term, total_found, case_note
+        )
+    };
+
     format!(
-        "# Symbol References for '{}' (Max 30):\n\n{}",
-        search_term,
+        "{}\n\n{}",
+        header,
         if refs.is_empty() {
             "No references found.".to_string()
         } else {

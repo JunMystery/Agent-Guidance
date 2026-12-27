@@ -75,23 +75,26 @@ pub(crate) fn enforce_edit_boundaries(
             }
         }
         let mut code_count = 0;
+        let mut test_count = 0;
         let mut doc_count = 0;
         for f in &projected {
             if is_exempt_from_loc_limit(f) {
                 doc_count += 1;
+            } else if crate::context::ast::metrics::is_test_file_path(f) {
+                test_count += 1;
             } else {
                 code_count += 1;
             }
         }
-        if code_count > 1 || doc_count > 3 {
+        if code_count > 1 || test_count > 1 || doc_count > 3 {
             state.revoke_fast_path();
             let _ = state.auto_checkpoint(proj_path);
             return Some(format!(
                 "# Edit Approval Gate: BLOCKED (FAST_PATH_BOUNDARY_EXCEEDED)\n\n\
                 - Status: BLOCKED\n\
-                - Reason: Fast-Path Exemption is strictly limited to at most 1 code file and up to 3 doc/config files (attempted {} code file(s), {} doc file(s)).\n\n\
+                - Reason: Fast-Path Exemption is strictly limited to at most 1 code file, 1 paired test file, and up to 3 doc/config files (attempted {} code file(s), {} test file(s), {} doc file(s)).\n\n\
                 **Action Required**: Fast-Path has been revoked and workflow reset to `Plan`. You must formulate a complete `implementation_plan.md` (`RequestFeedback: true`) and obtain explicit user approval before proceeding with multi-file modifications.",
-                code_count, doc_count
+                code_count, test_count, doc_count
             ));
         }
     }

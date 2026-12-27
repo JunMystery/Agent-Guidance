@@ -41,7 +41,8 @@ fn test_guidance_get_workflow_topic_and_unknown_op() {
         .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(list_text.contains("Registered Skills Catalog") && list_text.lines().filter(|l| l.starts_with("- ")).count() <= 2);
 
-    assert_eq!(crate::mcp::tools::pipeline_fast_path::infer_or_normalize_phase(Some("plan"), "Fix the explanation bug"), "fix");
+    assert_eq!(crate::mcp::tools::pipeline_fast_path::infer_or_normalize_phase(Some("plan"), "Fix the explanation bug"), "plan");
+    assert_eq!(crate::mcp::tools::pipeline_fast_path::infer_or_normalize_phase(None, "Fix the explanation bug"), "fix");
     let items = vec![
         (0.95f32, crate::catalog::store::SkillItem { name: "alpha-skill".to_string(), relative_path: "alpha-skill/SKILL.md".to_string(), source: crate::catalog::store::SkillSource::Embedded, content: "# Alpha".to_string() }),
         (0.95f32, crate::catalog::store::SkillItem { name: "beta-skill".to_string(), relative_path: "beta-skill/SKILL.md".to_string(), source: crate::catalog::store::SkillSource::Embedded, content: "# Beta".to_string() }),

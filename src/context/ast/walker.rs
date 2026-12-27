@@ -35,6 +35,28 @@ fn node_text<'a>(node: &Node, source: &'a [u8]) -> &'a str {
     std::str::from_utf8(&source[node.start_byte()..node.end_byte()]).unwrap_or("")
 }
 
+fn extract_go_receiver_type(node: Node, source: &[u8]) -> Option<String> {
+    let rec = node.child_by_field_name("receiver")?;
+    let mut cursor = rec.walk();
+    for child in rec.children(&mut cursor) {
+        if child.kind() == "parameter_declaration"
+            && let Some(ty) = child.child_by_field_name("type")
+        {
+            let raw = node_text(&ty, source)
+                .trim()
+                .trim_start_matches('*')
+                .split('[')
+                .next()
+                .unwrap_or("");
+            let leaf = raw.rsplit('.').next().unwrap_or(raw).trim();
+            if !leaf.is_empty() {
+                return Some(leaf.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn collect_symbols(
     node: Node,
     source: &[u8],
@@ -53,6 +75,11 @@ fn collect_symbols(
             .unwrap_or("")
             .trim()
             .to_string();
+        let effective_parent = if lang == AstLanguage::Go && node.kind() == "method_declaration" {
+            extract_go_receiver_type(node, source).or_else(|| parent_sym.map(|s| s.to_string()))
+        } else {
+            parent_sym.map(|s| s.to_string())
+        };
 
         let sym = AstSymbol {
             name: name.clone(),
@@ -64,7 +91,7 @@ fn collect_symbols(
             signature: sig,
             body_start_line: body_node.map(|b| b.start_position().row + 1),
             body_end_line: body_node.map(|b| b.end_position().row + 1),
-            parent_symbol: parent_sym.map(|s| s.to_string()),
+            parent_symbol: effective_parent,
             package: package.map(|p| p.to_string()),
             language: lang.as_str().to_string(),
         };

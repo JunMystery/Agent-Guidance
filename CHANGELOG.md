@@ -2,6 +2,39 @@
 
 All notable changes to Agent Guidance Rust MCP Server will be documented in this file.
 
+## [2.1.4] - 2026-12-27
+
+### Benchmark-Driven Graph, Recall & Signal Accuracy Fixes (`src/context/`, `src/mcp/`)
+- **Cross-Language & Builtin Edge Hygiene (`cross_edges.rs`, `cross_edges_dataflow.rs`)**: Added `language_family`/`families_compatible` checks (grouping JS/TS and C/C++ families) and Go/Python builtin guards in `resolve_call_target`, stopping builtins such as Go `append` from linking into unrelated JS/TS test files; replaced `.or_else(|| targets.first())` in `cross_edges_dataflow.rs` with strict `matches_callee_id` segment matching so multi-call lines never attribute arguments to sibling callees. *(Run `project_context(operation="reindex")` on existing repos to clear stale edges.)*
+- **Exact-First Data-Flow & Scoped Filtering (`context_dataflow.rs`, `context.rs`)**: Prioritized exact symbol/variable/parameter matching before substring `LIKE` fallback (labeled explicitly when triggered) and added optional `relative_path` scoping.
+- **Callers / Callees / Blast Radius Honesty (`context_graph.rs`)**: Excluded file-level `edge_type = 'contains'` edges across `callers`, `callees`, and `blast_radius`, reported both **unique caller/callee symbols** and **typed non-contains edges** (reflecting `symbol_edges` `UNIQUE(source_id, target_id, edge_type)` deduplication; risk scoring stays on unique symbols), added configurable `limit` (default `50`, max `200`), and printed `(Showing X of Y)` headers when truncated.
+- **References Recall, Dedup & Word Boundaries (`context_symbols.rs`)**: Over-fetched FTS chunks (`150`), scanned every matching line per chunk instead of breaking on the first match, skipped synthetic continuation lines, enforced identifier word boundaries and exact-case preference for mixed-case symbols, deduplicated `(path, line)`, ranked code files above CSS/HTML/Markdown noise, and added configurable `limit` (default `50`, max `200`) with `(Showing X of Y)` headers.
+- **Subgraph Bundle Omitted-Edge Summary (`subgraph_bundle.rs`, `context_bundle.rs`)**: Kept lean snippet budgets (`5` callers / `8` callees) while adding compact name/file/line summaries for up to `20` extra 1-hop callers and dependencies without snippets.
+- **Query-Scoped `reusable` & Scoped `tree` (`reusability.rs`, `graph_rag/mod.rs`, `context.rs`)**: Added `analyze_project_reusability_for_query` (preserving `analyze_project_reusability` as the global wrapper) to filter/rank tables by query tokens with an explicit global fallback notice on zero matches; honored `relative_path` in `project_context(operation="tree")` inside workspace boundaries.
+- **Phase Fidelity, Read-Only Skill Noise & Cluster Line Numbers (`pipeline_fast_path.rs`, `pipeline.rs`, `context_read_cluster.rs`)**: Honored explicit `phase="plan"` strictly (keeping keyword inference for omitted `phase`), added conservative `is_read_only_inspection_task` suppression for noisy `SKILL_AUTO_SELECT` hints on pure read-only queries with no mentioned skills or action/security verbs, and defaulted `cluster_read` `line_numbers` to `true` (opt-out via `false`).
+
+### Edit Flow, Safety Gates, Watcher Lifecycle & Final Read/Graph Precision (`src/mcp/`, `src/context/`)
+- **Fast-Path `1 code + 1 paired test` (`gate_edit.rs`, `pipeline_fast_path.rs`)**: Separated prod code from test files using `is_test_file_path` so Fast-Path allows up to `1` code file, `1` paired test file, and `3` doc/config files while keeping High-Risk Hub blocking, snapshots, `TEST_SAFETY_VIOLATION`, and `pass_verification` enforced.
+- **Circuit Breaker Ceiling & Diagnostics (`gate_failure.rs`, `gate_verification.rs`)**: Lowered the total consecutive verification failure ceiling from `max_attempts * 2` (`6`) to `max_attempts` (`3`), extended diagnostic/failing-test parsing (`Error:`, `ERR_ASSERTION`, `not ok `, `✖ `, `panic:`, `fatal error:`, `failed:`), and prevented `exit_code=0` keyword misses from recording `exit_code:0`.
+- **Plan Auto-Discovery (`gate_plan_parser.rs`)**: Added extra target headings (`affected files`, `files to update`, `files to edit`, `planned changes`, `file changes`, `edit plan`), added `mjs`/`cjs`/`mts`/`cts` to `KNOWN_EXTS`, and stripped `:L10-L40` / `:10:5` / `(lines ...)` suffixes inside backticks.
+- **Windows Watcher Idle Handle Release (`watcher.rs`)**: Added `last_touched_secs` and `WATCHER_IDLE_TTL` (`120s`, configurable via `AGENT_GUIDANCE_WATCHER_IDLE_SECS`) so idle file watchers exit and release directory handles on Windows.
+- **Clone Filters & Post-Edit `model_version` Isolation (`reusability.rs`, `reuse_guard_post.rs`)**: Shared OS build-tag sibling (`*_unix`/`*_windows`, `//go:build`) and handler-vs-header-helper filters, raised cosine threshold to `0.92` for broad queries (`>= 2` tokens) and concrete types, displayed `Showing 10 of N clone pair(s)`, replaced `shared/<HandleName>` recommendations, and filtered `reuse_guard_post.rs` vector scans by `sv.model_version`.
+- **Receiver Call Edges, Recall & Fallback Polish (`cross_edges.rs`, `context_symbols.rs`, `context_lsp.rs`, `dataflow_walker.rs`, `query.rs`, `context_graph.rs`, `pipeline_fast_path.rs`)**: Added lightweight per-file receiver/field/constructor type hints for Tier-4 chained calls (`m.field.Method(...)`), removed the continuation-chunk skip in `references` (over-fetch `200`), prioritized exact-case `definition` matches, preserved full `field_access` selectors (`<= 64` chars) in `data_flow`, added `search_symbols_relaxed` + FTS chunk fallback in `graph_rag(local)`, added symbol hints when `blast_radius` omits `query`, and broadened `is_read_only_inspection_task` for pure discovery questions (still blocking action/security/audit/test verbs).
+
+### Final Polish, Doodle Logo & README Rewrite (`src/mcp/`, `src/context/`, `docs/`)
+- **Uppercase `ERROR:` Fingerprinting (`gate_failure.rs`)**: Switched `starts_with("Error:") || starts_with("error:")` to `lower.starts_with("error:")` so all-caps stderr errors retain normalized diagnostic text (verified live as `error: test_alpha failed at`).
+- **Read-Only Missing-File Clarity (`context_read_cluster.rs`)**: Hoisted `authorize_requested`/`is_auth_op` before the read loop so non-existent paths in read-only `cluster_read` return `[NOT FOUND]` instead of `[NEW FILE - Pending Creation]`.
+- **Go Method Receiver Ownership (`ast/walker.rs`)**: Extracted receiver type names (stripping pointers, generics, and package prefixes) for Go `method_declaration` into `AstSymbol.parent_symbol`, enabling Tier-4 receiver call resolution (`TestJWTMiddleware -> Wrap`).
+- **Post-Edit Concrete-Class Noise Guard (`reuse_guard_post.rs`)**: Required explicit abstraction markers (`trait`/`interface`/`abstract`/`Base*`) or `>= 2` implementors in `build_dir_bases`, eliminating false-positive sibling warnings from concrete UI components extended once.
+- **Turn-1 Auto Fast-Path Guard (`pipeline_fast_path.rs`)**: Added `bug`, `bugs`, `commit`, `push`, `tag`, `release`, `benchmark`, `ci`, and `cd` to `major_verbs` so tasks pairing `"update docs"` with engineering work do not auto-activate Fast-Path (while keeping `"Fix typo in README.md"` working).
+- **Doodle Sketch Branding, Anonymized History & Native-vs-`v2.1.4` Docs (`docs/images/`, `README.md`, `docs/case-studies.md`, `CHANGELOG.md`)**: Replaced `docs/images/logo.png` and multi-size `docs/images/logo.ico` (`16`/`32`/`48`/`64`/`256`) with a matching doodle-sketch compass/graph emblem, removed 10 legacy `bench-*.png` files, generated 3 clean `2x` DPR comparison charts (`bench-read-comparison.png`, `bench-edit-comparison.png`, `bench-safety-gates.png`), rewrote `README.md` around explicit **What You Trade vs. What You Gain** positioning, and anonymized a legacy service name in historical `CHANGELOG.md` notes.
+
+### Known Limits (Out of Scope)
+- Go structural interface satisfaction still reports `0` implementors without full type checking.
+- Host IDE `/swarm` worker sandboxes block MCP servers; use standard MCP-enabled subagents for supervised runs.
+- Parallel agents editing the same directory share per-project `workflow_gate` session state; use separate clones or sequential turns.
+- Broad natural-language `search` queries can rank chunk vectors noisily compared to exact symbol lookups or `graph_rag`.
+
 ## [2.1.3] - 2026-12-27
 
 ### ML Pipeline Audit Fixes, Strict Cross-Encoder & Catalog Cleanup (`src/ml/`, `src/catalog/`, `src/context/`, `skills/`)
@@ -280,7 +313,7 @@ All notable changes to Agent Guidance Rust MCP Server will be documented in this
 - **Strict Boundary Termination in `find_project_root`**:
   - Priority 1 (`.agent-context`) and Priority 2 (manifests/`.git`) search loops terminate immediately upon hitting a generic container directory or filesystem root.
   - Prohibits ascending outside the enclosing repository or adopting a parent container's misplaced `.agent-context`.
-  - Fixes cross-repository context leakage where inspecting an uninitialized directory inside `~/Git` (e.g. `virdi-gateway`) caused the agent to crawl all sibling repositories (3,700+ files).
+  - Fixes cross-repository context leakage where inspecting an uninitialized subdirectory inside `~/Git` caused the agent to crawl all sibling repositories (3,700+ files).
 - **Session Path Detection Guard**:
   - Updated all 7 detection priorities in `helpers_path.rs` to route through `resolve_safe_root`, preserving explicitly passed empty directories and preventing redirects to container parents.
 - **Regression Test Suite**:

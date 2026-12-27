@@ -469,13 +469,13 @@ fn test_failure_fingerprint_circuit_breaker_shifts_and_ping_pong() {
         .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(r3.contains("CIRCUIT_BREAKER_TRIPPED") && s.workflow_stage == "Ask_Revise" && !s.plan_approved);
 
-    // 2. Ping-pong oscillation (A -> B -> A -> B -> A) trips on 3rd occurrence of A
+    // 2. Ping-pong oscillation (A -> B -> A) trips on 3rd consecutive failure (`max_attempts`)
     let mut sp = ServerState::new();
     sp.plan_approved = true;
     sp.set_stage("Build").unwrap();
     let test_a = "test suite::test_alpha ... FAILED\ntest result: FAILED.";
     let test_b = "test suite::test_beta ... FAILED\ntest result: FAILED.";
-    for out in [test_a, test_b, test_a, test_b] {
+    for out in [test_a, test_b] {
         let resp = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": out, "project_path": proj }), &mut sp)
             .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
         assert!(!resp.contains("CIRCUIT_BREAKER_TRIPPED"));
@@ -484,9 +484,24 @@ fn test_failure_fingerprint_circuit_breaker_shifts_and_ping_pong() {
         .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(
         tripped.contains("CIRCUIT_BREAKER_TRIPPED")
+            && tripped.contains("Total Failures: 3")
             && tripped.contains("No tracked code edits recorded between attempts.")
             && sp.workflow_stage == "Ask_Revise"
     );
+
+    // 2b. 3 distinct consecutive failures (A -> B -> C) also trip at `max_attempts` (3)
+    let mut sd = ServerState::new();
+    sd.plan_approved = true;
+    sd.set_stage("Build").unwrap();
+    let test_c = "test suite::test_gamma ... FAILED\ntest result: FAILED.";
+    for out in [test_a, test_b] {
+        let resp = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": out, "project_path": proj }), &mut sd)
+            .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(!resp.contains("CIRCUIT_BREAKER_TRIPPED"));
+    }
+    let tripped_distinct = handle_tool_call("workflow_gate", json!({ "action": "pass_verification", "verification_output": test_c, "project_path": proj }), &mut sd)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(tripped_distinct.contains("CIRCUIT_BREAKER_TRIPPED") && tripped_distinct.contains("Total Failures: 3"));
 
     // 3. Passing verification clears failure tracking
     let mut sc = ServerState::new();
@@ -1236,7 +1251,7 @@ fn test_pass3_skill_pending_mixed_fast_path_approve_header_and_upgrade_guards() 
         assert!(sc.has_authorized_file("src/Leaf.rs"));
     }
 
-    // 6. Distinct Build failure + Fix failures must allow all 3 Fix entries before tripping
+    // 6. Distinct consecutive verification failures trip at `max_attempts` (3) without double-counting Build
     let mut sb_fix = ServerState::new();
     sb_fix.priority_gate_pass();
     sb_fix.approve_plan();
@@ -1255,15 +1270,15 @@ fn test_pass3_skill_pending_mixed_fast_path_approve_header_and_upgrade_guards() 
     ).unwrap();
     assert_eq!(sb_fix.fix_attempts, 1);
     assert_eq!(sb_fix.set_stage("Fix").unwrap(), "Fix");
-    let _ = handle_tool_call(
+    assert_eq!(sb_fix.fix_attempts, 2);
+    let r_trip = handle_tool_call(
         "workflow_gate",
         json!({ "action": "pass_verification", "exit_code": 1, "verification_output": "error[E0003]: fix err c", "project_path": proj }),
         &mut sb_fix,
-    ).unwrap();
-    assert_eq!(sb_fix.fix_attempts, 2);
-    assert_eq!(sb_fix.set_stage("Fix").unwrap(), "Fix");
-    assert_eq!(sb_fix.fix_attempts, 3);
-    assert!(sb_fix.set_stage("Fix").unwrap_err().contains("Circuit breaker"));
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(r_trip.contains("CIRCUIT_BREAKER_TRIPPED") && r_trip.contains("Total Failures: 3"), "got={r_trip}");
+    assert_eq!(sb_fix.workflow_stage, "Ask_Revise");
+    assert!(!sb_fix.plan_approved);
 
     // 7. Fast-Path batch hitting High-Risk hub mid-batch reports BLOCKED + Plan Approved: false
     let mut s_hub_batch = ServerState::new();
@@ -1428,7 +1443,26 @@ fn test_pass3_skill_pending_mixed_fast_path_approve_header_and_upgrade_guards() 
         json!({ "action": "authorize_edit", "project_path": proj, "relative_path": "d.md" }),
         &mut s_combo,
     ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
-    assert!(combo_blk.contains("FAST_PATH_BOUNDARY_EXCEEDED") && combo_blk.contains("1 code file and up to 3 doc/config files"), "got={combo_blk}");
+    assert!(combo_blk.contains("FAST_PATH_BOUNDARY_EXCEEDED") && combo_blk.contains("1 code file, 1 paired test file, and up to 3 doc/config files"), "got={combo_blk}");
+
+    // 17. Fast-Path allows 1 code file + 1 paired test file, blocks 2nd test file
+    let mut s_pair = ServerState::new();
+    s_pair.workspace_roots = vec![repo.to_string_lossy().to_string()];
+    std::fs::write(repo.join("src/solo_test.rs"), "#[test] fn t() {}\n").unwrap();
+    std::fs::write(repo.join("src/extra_test.rs"), "#[test] fn t2() {}\n").unwrap();
+    handle_tool_call("task_pipeline", json!({ "task": "Fix typo", "is_minor": true, "project_path": proj }), &mut s_pair).unwrap();
+    let pair_ok = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "authorize_edit", "project_path": proj, "relative_paths": ["src/solo.rs", "src/solo_test.rs"] }),
+        &mut s_pair,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(pair_ok.contains("Status: PASSED (2/2 authorized)") && s_pair.is_fast_path, "got={pair_ok}");
+    let pair_blk = handle_tool_call(
+        "workflow_gate",
+        json!({ "action": "authorize_edit", "project_path": proj, "relative_path": "src/extra_test.rs" }),
+        &mut s_pair,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(pair_blk.contains("FAST_PATH_BOUNDARY_EXCEEDED") && !s_pair.is_fast_path, "got={pair_blk}");
 
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -159,3 +159,62 @@ fn test_blast_radius_disambiguates_relative_path_and_reports_missing_symbol() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_v214_callers_contains_filter_tree_scope_and_references_precision() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_v214_graph_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("pkg/sub")).unwrap();
+    std::fs::write(temp_dir.join("pkg/sub/a.go"), "package sub\nfunc Wrap() {}\nfunc use1() { Wrap() }\nfunc use2() { Wrap() }\n").unwrap();
+    std::fs::write(temp_dir.join("pkg/sub/style.css"), ".x { flex-wrap: wrap; }\n").unwrap();
+    std::fs::write(temp_dir.join("pkg/other.go"), "package pkg\nfunc wrapHtml() {}\n").unwrap();
+
+    {
+        let db = CodeGraphDb::open_for_project(&temp_dir).unwrap();
+        db.conn.execute_batch(
+            "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES
+             ('pkg/sub/a.go', 'h1', 10, 1, 1),
+             ('pkg/sub/style.css', 'h2', 10, 1, 1),
+             ('pkg/other.go', 'h3', 10, 1, 1);
+             INSERT INTO symbols (id, name, kind, file_path, start_line, end_line) VALUES
+             ('pkg/sub/a.go::fn::Wrap', 'Wrap', 'function', 'pkg/sub/a.go', 2, 2),
+             ('pkg/sub/a.go::fn::use1', 'use1', 'function', 'pkg/sub/a.go', 3, 3),
+             ('pkg/sub/a.go::fn::use2', 'use2', 'function', 'pkg/sub/a.go', 4, 4),
+             ('pkg/sub/a.go::mod', 'a.go', 'module', 'pkg/sub/a.go', 1, 4);
+             INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, call_line) VALUES
+             ('pkg/sub/a.go::mod', 'pkg/sub/a.go::fn::Wrap', 'contains', 1.0, NULL),
+             ('pkg/sub/a.go::fn::use1', 'pkg/sub/a.go::fn::Wrap', 'calls', 1.0, 3),
+             ('pkg/sub/a.go::fn::use2', 'pkg/sub/a.go::fn::Wrap', 'calls', 1.0, 4);
+             INSERT INTO content_chunks (file_path, start_line, end_line, content_hash, chunk_text) VALUES
+             ('pkg/sub/a.go', 1, 3, 'h1', 'package sub func Wrap() {} func use1() { Wrap(); }'),
+             ('pkg/sub/style.css', 1, 1, 'h2', '.x { flex-wrap: wrap; }'),
+             ('pkg/other.go', 1, 2, 'h3', 'package pkg func wrapHtml() {}');"
+        ).unwrap();
+    }
+
+    let mut state = ServerState::new();
+    state.plan_approved = true;
+    state.set_stage("Build").unwrap();
+    let p = temp_dir.to_str().unwrap();
+
+    // callers excludes `contains` edge and reports truncation header
+    let c_text = handle_tool_call("project_context", json!({ "operation": "callers", "query": "Wrap", "project_path": p, "limit": 1 }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(c_text.contains("Showing 1 of 2 local edges") && !c_text.contains("[contains]"), "got: {c_text}");
+
+    // blast_radius reports unique symbols and typed non-contains edges (schema enforces UNIQUE(source_id, target_id, edge_type))
+    let b_text = handle_tool_call("project_context", json!({ "operation": "blast_radius", "query": "Wrap", "project_path": p }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(b_text.contains("2 unique symbol(s) | 2 typed edge(s)"), "got: {b_text}");
+
+    // tree honors relative_path and blocks traversal
+    let t_text = handle_tool_call("project_context", json!({ "operation": "tree", "project_path": p, "relative_path": "pkg/sub" }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(t_text.contains("pkg/sub/a.go") && !t_text.contains("pkg/other.go"), "got: {t_text}");
+    let t_sec = handle_tool_call("project_context", json!({ "operation": "tree", "project_path": p, "relative_path": "../../etc" }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(t_sec.contains("Security Error"), "got: {t_sec}");
+
+    // references scans all lines in chunk, enforces word boundaries & exact case, filters CSS wrap noise
+    let r_text = handle_tool_call("project_context", json!({ "operation": "references", "project_path": p, "query": "Wrap" }), &mut state).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(r_text.contains("pkg/sub/a.go:L2") && r_text.contains("pkg/sub/a.go:L3"), "missing lines: {r_text}");
+    assert!(!r_text.contains("flex-wrap") && !r_text.contains("wrapHtml"), "noise leaked: {r_text}");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

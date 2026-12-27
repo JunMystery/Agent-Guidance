@@ -21,6 +21,30 @@ static BG_REFRESH_IN_FLIGHT: OnceLock<Mutex<HashMap<PathBuf, BgRefreshState>>> =
 
 struct WatcherHandle {
     active: Arc<AtomicBool>,
+    last_touched_secs: Arc<std::sync::atomic::AtomicU64>,
+}
+
+const DEFAULT_WATCHER_IDLE_SECS: u64 = 120;
+
+fn now_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn watcher_idle_ttl() -> Duration {
+    let secs = std::env::var("AGENT_GUIDANCE_WATCHER_IDLE_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&s| s > 0)
+        .unwrap_or(DEFAULT_WATCHER_IDLE_SECS);
+    Duration::from_secs(secs)
+}
+
+fn is_watcher_idle(last_touched_secs: &std::sync::atomic::AtomicU64, ttl: Duration) -> bool {
+    let last = last_touched_secs.load(Ordering::Relaxed);
+    now_epoch_secs().saturating_sub(last) >= ttl.as_secs()
 }
 
 fn canonical_watch_root(project_path: &Path) -> PathBuf {
@@ -30,19 +54,23 @@ fn canonical_watch_root(project_path: &Path) -> PathBuf {
 }
 
 /// Start watching a project directory for changes in background.
-/// Idempotent: if already watching, returns immediately.
+/// Idempotent: if already watching, refreshes its idle TTL and returns immediately.
 pub fn start_watching(project_path: &Path) {
     let canonical = canonical_watch_root(project_path);
     let registry = WATCHERS.get_or_init(|| Mutex::new(HashMap::new()));
     let Ok(mut guard) = registry.lock() else {
         return;
     };
-    if guard.contains_key(&canonical) {
+    let now = now_epoch_secs();
+    if let Some(existing) = guard.get(&canonical) {
+        existing.last_touched_secs.store(now, Ordering::Relaxed);
         return;
     }
 
     let active = Arc::new(AtomicBool::new(true));
+    let last_touched_secs = Arc::new(std::sync::atomic::AtomicU64::new(now));
     let active_clone = active.clone();
+    let touch_clone = last_touched_secs.clone();
     let proj_for_thread = canonical.clone();
 
     if std::thread::Builder::new()
@@ -54,11 +82,17 @@ pub fn start_watching(project_path: &Path) {
                 .unwrap_or_else(|| "unknown".into())
         ))
         .spawn(move || {
-            watcher_loop(proj_for_thread, active_clone);
+            watcher_loop(proj_for_thread, active_clone, touch_clone);
         })
         .is_ok()
     {
-        guard.insert(canonical, WatcherHandle { active });
+        guard.insert(
+            canonical,
+            WatcherHandle {
+                active,
+                last_touched_secs,
+            },
+        );
     }
 }
 
@@ -74,7 +108,7 @@ fn unregister_if_same(project_path: &Path, active: &Arc<AtomicBool>) {
 }
 
 /// Stop watching a project directory and signal its background thread to exit.
-#[cfg(test)]
+#[allow(dead_code)]
 pub fn stop_watching(project_path: &Path) {
     let canonical = canonical_watch_root(project_path);
     let registry = WATCHERS.get_or_init(|| Mutex::new(HashMap::new()));
@@ -287,9 +321,18 @@ fn flush_debounced_batch(
     }
 }
 
-fn polling_fallback_loop(project_path: &Path, active: &Arc<AtomicBool>) {
+fn polling_fallback_loop(
+    project_path: &Path,
+    active: &Arc<AtomicBool>,
+    last_touched_secs: &Arc<std::sync::atomic::AtomicU64>,
+) {
     let mut last_snapshot_time = Instant::now();
+    let idle_ttl = watcher_idle_ttl();
     while active.load(Ordering::Relaxed) {
+        if is_watcher_idle(last_touched_secs, idle_ttl) {
+            tracing::info!("File watcher idle TTL reached for {:?}; releasing handle.", project_path);
+            break;
+        }
         std::thread::sleep(POLL_INTERVAL);
         if last_snapshot_time.elapsed() >= REINDEX_INTERVAL {
             if let Ok(mut indexer) = IncrementalIndexer::new(project_path)
@@ -306,7 +349,12 @@ fn polling_fallback_loop(project_path: &Path, active: &Arc<AtomicBool>) {
     }
 }
 
-fn watcher_loop(project_path: PathBuf, active: Arc<AtomicBool>) {
+fn watcher_loop(
+    project_path: PathBuf,
+    active: Arc<AtomicBool>,
+    last_touched_secs: Arc<std::sync::atomic::AtomicU64>,
+) {
+    let idle_ttl = watcher_idle_ttl();
     let (tx, rx) = std::sync::mpsc::channel();
     let mut watcher = match notify::recommended_watcher(move |res| {
         let _ = tx.send(res);
@@ -318,7 +366,7 @@ fn watcher_loop(project_path: PathBuf, active: Arc<AtomicBool>) {
                 project_path,
                 e
             );
-            polling_fallback_loop(&project_path, &active);
+            polling_fallback_loop(&project_path, &active, &last_touched_secs);
             unregister_if_same(&project_path, &active);
             return;
         }
@@ -330,7 +378,7 @@ fn watcher_loop(project_path: PathBuf, active: Arc<AtomicBool>) {
             project_path,
             e
         );
-        polling_fallback_loop(&project_path, &active);
+        polling_fallback_loop(&project_path, &active, &last_touched_secs);
         unregister_if_same(&project_path, &active);
         return;
     }
@@ -340,6 +388,10 @@ fn watcher_loop(project_path: PathBuf, active: Arc<AtomicBool>) {
     let mut last_event_at: Option<Instant> = None;
 
     while active.load(Ordering::Relaxed) {
+        if is_watcher_idle(&last_touched_secs, idle_ttl) {
+            tracing::info!("File watcher idle TTL reached for {:?}; dropping OS handle.", project_path);
+            break;
+        }
         match rx.recv_timeout(RECV_SLICE) {
             Ok(Ok(event)) => {
                 let is_mutation = matches!(
@@ -379,7 +431,7 @@ fn watcher_loop(project_path: PathBuf, active: Arc<AtomicBool>) {
                         "OS file watcher channel disconnected for {:?}; falling back to 60s polling",
                         project_path
                     );
-                    polling_fallback_loop(&project_path, &active);
+                    polling_fallback_loop(&project_path, &active, &last_touched_secs);
                 }
                 break;
             }
@@ -466,5 +518,37 @@ mod tests {
         wait_for_bg_refresh_idle(&temp_dir, Duration::from_secs(5));
         let _ = std::fs::remove_dir_all(&temp_dir);
         assert!(found, "OS watcher should reindex modified file within 4 seconds");
+    }
+
+    #[test]
+    fn test_watcher_idle_ttl_unregisters_and_releases() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "ag_watch_idle_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let canonical = canonical_watch_root(&temp_dir);
+
+        start_watching(&temp_dir);
+        assert!(is_watching(&temp_dir));
+        // Backdate last_touched_secs beyond default TTL so the watcher exits cleanly without slow sleep.
+        if let Some(reg) = WATCHERS.get()
+            && let Ok(guard) = reg.lock()
+            && let Some(handle) = guard.get(&canonical)
+        {
+            handle.last_touched_secs.store(0, Ordering::Relaxed);
+        }
+        let mut released = false;
+        for _ in 0..40 {
+            if !is_watching(&temp_dir) {
+                released = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert!(released, "Watcher must exit and unregister once idle TTL expires");
     }
 }

@@ -116,7 +116,13 @@ fn extract_failing_tests(output: &str) -> BTreeSet<String> {
             .strip_prefix("● ")
             .or_else(|| trimmed.strip_prefix("× "))
             .or_else(|| trimmed.strip_prefix("✕ "))
+            .or_else(|| trimmed.strip_prefix("✖ "))
         {
+            let norm = normalize_diagnostic_line(rest);
+            if !norm.is_empty() {
+                tests.insert(norm);
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("not ok ") {
             let norm = normalize_diagnostic_line(rest);
             if !norm.is_empty() {
                 tests.insert(norm);
@@ -130,6 +136,7 @@ fn is_diagnostic_line(trimmed: &str, lower: &str) -> bool {
     trimmed.contains("error[E")
         || trimmed.contains("error TS")
         || trimmed.contains("AssertionError")
+        || trimmed.contains("ERR_ASSERTION")
         || trimmed.contains("TypeError:")
         || trimmed.contains("ValueError:")
         || trimmed.contains("ImportError:")
@@ -139,11 +146,16 @@ fn is_diagnostic_line(trimmed: &str, lower: &str) -> bool {
         || trimmed.contains("ReferenceError:")
         || trimmed.contains("Exception:")
         || trimmed.contains("panicked at")
-        || trimmed.starts_with("error:")
+        || lower.starts_with("error:")
+        || trimmed.starts_with("panic:")
+        || trimmed.starts_with("fatal error:")
+        || trimmed.starts_with("failed:")
         || trimmed.starts_with("e: file://")
         || trimmed.starts_with("FAIL ")
         || trimmed.starts_with("FAIL\t")
         || trimmed.starts_with("FAILED ")
+        || trimmed.starts_with("not ok ")
+        || trimmed.starts_with("✖ ")
         || contains_zero_passed(lower)
 }
 
@@ -260,7 +272,7 @@ pub(crate) fn fingerprint_failure(
     }
 
     if tokens.is_empty() {
-        let fallback = if let Some(code) = exit_code {
+        let fallback = if let Some(code) = exit_code.filter(|&c| c != 0) {
             format!("exit_code:{}", code)
         } else {
             fallback_reason.trim().to_ascii_lowercase()
@@ -343,6 +355,35 @@ mod tests {
         let fp_t = fingerprint_failure(Some(py_type), Some(1), "f", &dir, &state);
         let fp_v = fingerprint_failure(Some(py_val), Some(1), "f", &dir, &state);
         assert_ne!(fp_t.signature_hash, fp_v.signature_hash);
+
+        // Distinct Node --test / generic stderr errors must NOT collapse into exit_code:1
+        let node_a = "not ok 1 - handles token\nError: expected 200 to equal 401\nERR_ASSERTION";
+        let node_b = "not ok 2 - handles cookie\nError: missing SameSite attribute";
+        let fp_na = fingerprint_failure(Some(node_a), Some(1), "f", &dir, &state);
+        let fp_nb = fingerprint_failure(Some(node_b), Some(1), "f", &dir, &state);
+        assert_ne!(fp_na.signature_hash, fp_nb.signature_hash);
+        assert!(!fp_na.summary.starts_with("exit_code:"), "got {}", fp_na.summary);
+        let panic_a = "panic: nil pointer dereference at pkg/a.go:10";
+        let panic_b = "panic: nil pointer dereference at pkg/a.go:99";
+        let fp_pa = fingerprint_failure(Some(panic_a), Some(1), "f", &dir, &state);
+        let fp_pb = fingerprint_failure(Some(panic_b), Some(1), "f", &dir, &state);
+        assert_eq!(fp_pa.signature_hash, fp_pb.signature_hash);
+        assert!(fp_pa.summary.contains("panic:"));
+
+        // exit_code=0 with missing keyword must record keyword_missing fallback instead of exit_code:0
+        let fp_kw = fingerprint_failure(Some("all green"), Some(0), "keyword_missing:pass 9", &dir, &state);
+        assert_eq!(fp_kw.summary, "keyword_missing:pass 9");
+
+        // All-caps ERROR: stderr line must extract real text instead of collapsing to exit_code:1
+        let err_a = "ERROR: test_alpha failed at line 10";
+        let err_b = "ERROR: test_alpha failed at line 99";
+        let err_c = "ERROR: test_beta failed at line 10";
+        let fp_ea = fingerprint_failure(Some(err_a), Some(1), "f", &dir, &state);
+        let fp_eb = fingerprint_failure(Some(err_b), Some(1), "f", &dir, &state);
+        let fp_ec = fingerprint_failure(Some(err_c), Some(1), "f", &dir, &state);
+        assert_eq!(fp_ea.signature_hash, fp_eb.signature_hash);
+        assert_ne!(fp_ea.signature_hash, fp_ec.signature_hash);
+        assert!(fp_ea.summary.starts_with("error:"), "got {}", fp_ea.summary);
 
         let _ = fs::remove_dir_all(&dir);
     }

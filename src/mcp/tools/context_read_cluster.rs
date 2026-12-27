@@ -25,7 +25,14 @@ pub(crate) fn handle_cluster_read(
     let show_line_numbers = arguments
         .get("line_numbers")
         .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let authorize_requested = arguments
+        .get("authorize")
+        .or_else(|| arguments.get("pre_authorize"))
+        .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let op = arguments.get("operation").and_then(|v| v.as_str()).unwrap_or("");
+    let is_auth_op = op == "read_and_authorize" || op == "read_auth";
     let allow_cross = arguments
         .get("allow_cross_workspace")
         .and_then(|v| v.as_bool())
@@ -93,13 +100,22 @@ pub(crate) fn handle_cluster_read(
         };
 
         if !full_path.exists() {
-            record_valid();
-            sections.push(format!(
-                "### [{}/{}] File: `{}` [NEW FILE - Pending Creation]\n\n> [!NOTE] **New File Target**: Target file does not exist on disk yet. Path verified within workspace boundary.",
-                idx + 1,
-                max_files,
-                display_name
-            ));
+            if authorize_requested || is_auth_op {
+                record_valid();
+                sections.push(format!(
+                    "### [{}/{}] File: `{}` [NEW FILE - Pending Creation]\n\n> [!NOTE] **New File Target**: Target file does not exist on disk yet. Path verified within workspace boundary.",
+                    idx + 1,
+                    max_files,
+                    display_name
+                ));
+            } else {
+                sections.push(format!(
+                    "### [{}/{}] File: `{}` [NOT FOUND]\n\nFile does not exist on disk.",
+                    idx + 1,
+                    max_files,
+                    display_name
+                ));
+            }
             continue;
         }
 
@@ -256,14 +272,6 @@ pub(crate) fn handle_cluster_read(
     }
 
     state.last_raw_baseline_tokens = Some(total_raw_tokens);
-
-    let authorize_requested = arguments
-        .get("authorize")
-        .or_else(|| arguments.get("pre_authorize"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let op = arguments.get("operation").and_then(|v| v.as_str()).unwrap_or("");
-    let is_auth_op = op == "read_and_authorize" || op == "read_auth";
 
     let mut auth_footers = Vec::new();
     if !valid_local_paths.is_empty() {

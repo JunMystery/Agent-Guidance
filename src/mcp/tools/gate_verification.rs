@@ -26,8 +26,8 @@ fn record_verification_failure(
     let max_attempts = state.effective_max_fix_attempts();
     let total_sig_failures: u32 = state.failure_signature_counts.values().sum();
     // Keep `fix_attempts` owned solely by `set_stage("Fix")`; `pass_verification` enforces
-    // its own repeat_count and total_sig_failures ceilings without double-counting Build failures.
-    if repeat_count >= max_attempts || total_sig_failures >= max_attempts.saturating_mul(2) {
+    // both repeated-signature and total consecutive failure ceilings at `max_attempts`.
+    if repeat_count >= max_attempts || total_sig_failures >= max_attempts {
         let file_note = if !has_tracked_files {
             "No tracked code edits recorded between attempts."
         } else if files_unchanged {

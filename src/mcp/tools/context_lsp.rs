@@ -92,11 +92,20 @@ pub(crate) fn handle_definition(
                     );
                 }
 
-    // 2. Fallback: SQLite symbol index
+    // 2. Fallback: SQLite symbol index (prefer exact-case matches for mixed-case queries)
     let search_term = if query.is_empty() { rel_path } else { query };
+    let is_mixed_case = search_term.chars().any(|c| c.is_ascii_uppercase())
+        && search_term.chars().any(|c| c.is_ascii_lowercase());
     if let Ok(db) = CodeGraphDb::open_for_project(proj_path)
-        && let Ok(syms) = db.search_symbols(search_term, 10)
+        && let Ok(mut syms) = db.search_symbols(search_term, 25)
             && !syms.is_empty() {
+                if is_mixed_case {
+                    let exact: Vec<_> = syms.iter().filter(|(_, n, _)| n == search_term).cloned().collect();
+                    if !exact.is_empty() {
+                        syms = exact;
+                    }
+                }
+                syms.truncate(10);
                 let lines: Vec<String> = syms
                     .into_iter()
                     .map(|(p, n, l)| format!("- {}:L{} → `{}` [symbol index]", p, l, n))

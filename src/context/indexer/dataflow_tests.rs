@@ -65,10 +65,32 @@ fn test_dataflow_param_alias_ts_arrow_nested_and_mcp_query() {
         ).unwrap();
     }
 
-    let fwd = crate::mcp::tools::context_dataflow::handle_data_flow(&dir, "raw_password");
+    let fwd = crate::mcp::tools::context_dataflow::handle_data_flow(&dir, "raw_password", None);
     assert!(fwd.contains("# Data Flow & Dispatch Analysis for 'raw_password'") && fwd.contains("Forward Data Flow (Sinks)") && fwd.contains("cred") && fwd.contains("dispatch"));
-    let bwd = crate::mcp::tools::context_dataflow::handle_data_flow(&dir, "cred");
+    let bwd = crate::mcp::tools::context_dataflow::handle_data_flow(&dir, "cred", None);
     assert!(bwd.contains("Backward Data Flow (Sources)") && bwd.contains("login") && bwd.contains("raw_password"));
+
+    // Exact match excludes substring noise like `wrapHtml` when querying `Wrap`
+    {
+        let db = crate::context::db::CodeGraphDb::open_for_project(&dir).unwrap();
+        insert_test_file(&db.conn, "src/mw.rs");
+        insert_test_file(&db.conn, "src/html.rs");
+        insert_test_symbol(&db.conn, "src/mw.rs::method::Wrap::L10", "Wrap", "method", "src/mw.rs", None, 10, 20);
+        insert_test_symbol(&db.conn, "src/mw.rs::function::next::L20", "next", "function", "src/mw.rs", None, 20, 25);
+        insert_test_symbol(&db.conn, "src/html.rs::function::wrapHtml::L5", "wrapHtml", "function", "src/html.rs", None, 5, 10);
+        insert_test_symbol(&db.conn, "src/html.rs::function::escape::L8", "escape", "function", "src/html.rs", None, 8, 12);
+        db.conn.execute(
+            "INSERT INTO data_flow_edges (caller_symbol_id, callee_symbol_id, source_variable, target_parameter, arg_index, call_line, flow_type, confidence)
+             VALUES ('src/mw.rs::method::Wrap::L10', 'src/mw.rs::function::next::L20', 'req', 'r', 0, 12, 'direct_param', 0.95),
+                    ('src/html.rs::function::wrapHtml::L5', 'src/html.rs::function::escape::L8', 'raw', 's', 0, 6, 'direct_param', 0.95)",
+            [],
+        ).unwrap();
+    }
+    let exact_wrap = crate::mcp::tools::context_dataflow::handle_data_flow(&dir, "Wrap", None);
+    assert!(exact_wrap.contains("src/mw.rs::function::next::L20") && exact_wrap.contains("`req`"), "got: {exact_wrap}");
+    assert!(!exact_wrap.contains("wrapHtml") && !exact_wrap.contains("Fallback substring match"), "substring noise leaked: {exact_wrap}");
+    let scoped_wrap = crate::mcp::tools::context_dataflow::handle_data_flow(&dir, "Wrap", Some("src/mw.rs"));
+    assert!(scoped_wrap.contains("in 'src/mw.rs'") && scoped_wrap.contains("src/mw.rs::function::next::L20"), "got: {scoped_wrap}");
 
     let _ = fs::remove_dir_all(&dir);
 }

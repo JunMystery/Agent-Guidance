@@ -96,12 +96,20 @@ pub(crate) fn handle_graph_rag(
     }
 }
 
-pub(crate) fn handle_reusable(proj_path: &Path) -> String {
+pub(crate) fn handle_reusable(proj_path: &Path, query: Option<&str>) -> String {
     let engine = GraphRagEngine::new(proj_path);
-    match engine.analyze_reusability() {
+    match engine.analyze_reusability_for_query(query) {
         Ok(report) => report,
         Err(e) => format!("Reusability analysis error: {}", e),
     }
+}
+
+fn parse_edge_limit(arguments: Option<&Value>) -> usize {
+    arguments
+        .and_then(|a| a.get("limit"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(50)
+        .clamp(1, 200) as usize
 }
 
 fn escape_like_literal(input: &str) -> String {
@@ -130,35 +138,49 @@ fn parse_symbol_and_path<'a>(query: &'a str, rel_path: Option<&'a str>) -> (&'a 
     (clean_sym, clean_file)
 }
 
-pub(crate) fn handle_callers(proj_path: &Path, query: &str, rel_path: Option<&str>) -> String {
+pub(crate) fn handle_callers(proj_path: &Path, query: &str, rel_path: Option<&str>, arguments: Option<&Value>) -> String {
     let (clean_sym, file_filter) = parse_symbol_and_path(query, rel_path);
     if clean_sym.is_empty() {
         return "Error: query symbol is required for callers operation.".to_string();
     }
+    let limit = parse_edge_limit(arguments);
     let db = match crate::context::db::CodeGraphDb::open_for_project(proj_path) {
         Ok(db) => db,
         Err(e) => return format!("Failed to open code graph: {}", e),
     };
 
     let escaped_filter = escape_like_literal(&file_filter);
+    let total_local: usize = db.conn.query_row(
+        "SELECT COUNT(*) FROM symbol_edges e
+         WHERE e.edge_type != 'contains'
+           AND e.target_id IN (
+               SELECT id FROM symbols
+               WHERE (name = ?1 OR id = ?1)
+                 AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
+           )",
+        rusqlite::params![clean_sym, file_filter, escaped_filter],
+        |row| row.get::<_, i64>(0),
+    ).unwrap_or(0).max(0) as usize;
+
     let mut stmt = match db.conn.prepare(
         "SELECT s.name, s.file_path, s.start_line, e.edge_type, e.weight
          FROM symbol_edges e
          JOIN symbols s ON e.source_id = s.id
-         WHERE e.target_id IN (
-             SELECT id FROM symbols
-             WHERE (name = ?1 OR id = ?1)
-               AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
-         )
+         WHERE e.edge_type != 'contains'
+           AND e.target_id IN (
+               SELECT id FROM symbols
+               WHERE (name = ?1 OR id = ?1)
+                 AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
+           )
          ORDER BY e.weight DESC
-         LIMIT 50"
+         LIMIT ?4"
     ) {
         Ok(s) => s,
         Err(e) => return format!("SQL error: {}", e),
     };
 
     let mut callers: Vec<String> = stmt
-        .query_map(rusqlite::params![clean_sym, file_filter, escaped_filter], |row| {
+        .query_map(rusqlite::params![clean_sym, file_filter, escaped_filter, limit as i64], |row| {
             let name: String = row.get(0)?;
             let file: String = row.get(1)?;
             let line = row.get::<_, i64>(2)? as usize;
@@ -168,6 +190,7 @@ pub(crate) fn handle_callers(proj_path: &Path, query: &str, rel_path: Option<&st
         })
         .map(|iter| iter.filter_map(|r| r.ok()).collect())
         .unwrap_or_default();
+    let local_shown = callers.len();
 
     // Milestone v1.9.0: Multi-Workspace Federated Callers
     if file_filter.is_empty() {
@@ -181,40 +204,59 @@ pub(crate) fn handle_callers(proj_path: &Path, query: &str, rel_path: Option<&st
 
     if callers.is_empty() {
         format!("# Callers of '{}'\n\nNo incoming callers found in symbol graph.", clean_sym)
+    } else if total_local > local_shown {
+        format!(
+            "# Callers of '{}' (Showing {} of {} local edges; pass `limit` up to 200)\n\n{}",
+            clean_sym, local_shown, total_local, callers.join("\n")
+        )
     } else {
         format!("# Callers of '{}' (Found: {})\n\n{}", clean_sym, callers.len(), callers.join("\n"))
     }
 }
 
-pub(crate) fn handle_callees(proj_path: &Path, query: &str, rel_path: Option<&str>) -> String {
+pub(crate) fn handle_callees(proj_path: &Path, query: &str, rel_path: Option<&str>, arguments: Option<&Value>) -> String {
     let (clean_sym, file_filter) = parse_symbol_and_path(query, rel_path);
     if clean_sym.is_empty() {
         return "Error: query symbol is required for callees operation.".to_string();
     }
+    let limit = parse_edge_limit(arguments);
     let db = match crate::context::db::CodeGraphDb::open_for_project(proj_path) {
         Ok(db) => db,
         Err(e) => return format!("Failed to open code graph: {}", e),
     };
 
     let escaped_filter = escape_like_literal(&file_filter);
+    let total_local: usize = db.conn.query_row(
+        "SELECT COUNT(*) FROM symbol_edges e
+         WHERE e.edge_type != 'contains'
+           AND e.source_id IN (
+               SELECT id FROM symbols
+               WHERE (name = ?1 OR id = ?1)
+                 AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
+           )",
+        rusqlite::params![clean_sym, file_filter, escaped_filter],
+        |row| row.get::<_, i64>(0),
+    ).unwrap_or(0).max(0) as usize;
+
     let mut stmt = match db.conn.prepare(
         "SELECT s.name, s.file_path, s.start_line, e.edge_type, e.weight
          FROM symbol_edges e
          JOIN symbols s ON e.target_id = s.id
-         WHERE e.source_id IN (
-             SELECT id FROM symbols
-             WHERE (name = ?1 OR id = ?1)
-               AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
-         )
+         WHERE e.edge_type != 'contains'
+           AND e.source_id IN (
+               SELECT id FROM symbols
+               WHERE (name = ?1 OR id = ?1)
+                 AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
+           )
          ORDER BY e.weight DESC
-         LIMIT 50"
+         LIMIT ?4"
     ) {
         Ok(s) => s,
         Err(e) => return format!("SQL error: {}", e),
     };
 
     let mut callees: Vec<String> = stmt
-        .query_map(rusqlite::params![clean_sym, file_filter, escaped_filter], |row| {
+        .query_map(rusqlite::params![clean_sym, file_filter, escaped_filter, limit as i64], |row| {
             let name: String = row.get(0)?;
             let file: String = row.get(1)?;
             let line = row.get::<_, i64>(2)? as usize;
@@ -224,6 +266,7 @@ pub(crate) fn handle_callees(proj_path: &Path, query: &str, rel_path: Option<&st
         })
         .map(|iter| iter.filter_map(|r| r.ok()).collect())
         .unwrap_or_default();
+    let local_shown = callees.len();
 
     // Milestone v1.9.0: Multi-Workspace Federated Callees
     if file_filter.is_empty() {
@@ -237,6 +280,11 @@ pub(crate) fn handle_callees(proj_path: &Path, query: &str, rel_path: Option<&st
 
     if callees.is_empty() {
         format!("# Callees of '{}'\n\nNo outgoing callees found in symbol graph.", clean_sym)
+    } else if total_local > local_shown {
+        format!(
+            "# Callees of '{}' (Showing {} of {} local edges; pass `limit` up to 200)\n\n{}",
+            clean_sym, local_shown, total_local, callees.join("\n")
+        )
     } else {
         format!("# Callees of '{}' (Found: {})\n\n{}", clean_sym, callees.len(), callees.join("\n"))
     }
@@ -245,6 +293,34 @@ pub(crate) fn handle_callees(proj_path: &Path, query: &str, rel_path: Option<&st
 pub(crate) fn handle_blast_radius(proj_path: &Path, query: &str, rel_path: Option<&str>) -> String {
     let (clean_sym, file_filter) = parse_symbol_and_path(query, rel_path);
     if clean_sym.is_empty() {
+        if !file_filter.is_empty()
+            && let Ok(db) = crate::context::db::CodeGraphDb::open_for_project(proj_path)
+            && let Ok(mut stmt) = db.conn.prepare(
+                "SELECT name, kind, start_line FROM symbols
+                 WHERE (REPLACE(file_path, '\\', '/') = ?1 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?2 ESCAPE '\\')
+                   AND kind IN ('function', 'method', 'class', 'struct', 'interface', 'trait', 'type')
+                 ORDER BY start_line ASC LIMIT 12",
+            )
+        {
+            let esc = escape_like_literal(&file_filter);
+            let syms: Vec<String> = stmt
+                .query_map(rusqlite::params![file_filter, esc], |r| {
+                    Ok(format!(
+                        "- `{}` ({}, L{})",
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?
+                    ))
+                })
+                .map(|it| it.filter_map(|r| r.ok()).collect())
+                .unwrap_or_default();
+            if !syms.is_empty() {
+                return format!(
+                    "# Blast Radius Hint for '{}'\n\nPass `query=\"<symbol>\"` alongside `relative_path=\"{}\"`. Top indexed symbols:\n{}",
+                    file_filter, file_filter, syms.join("\n")
+                );
+            }
+        }
         return "Error: query symbol is required for blast_radius operation.".to_string();
     }
 
@@ -274,37 +350,40 @@ pub(crate) fn handle_blast_radius(proj_path: &Path, query: &str, rel_path: Optio
         );
     }
 
-    let upstream_count: usize = db.conn.query_row(
-        "SELECT COUNT(DISTINCT e.source_id) FROM symbol_edges e
-         WHERE e.target_id IN (
-             SELECT id FROM symbols
-             WHERE (name = ?1 OR id = ?1)
-               AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
-         )",
+    let (upstream_count, upstream_call_sites): (usize, usize) = db.conn.query_row(
+        "SELECT COUNT(DISTINCT e.source_id), COUNT(*) FROM symbol_edges e
+         WHERE e.edge_type != 'contains'
+           AND e.target_id IN (
+               SELECT id FROM symbols
+               WHERE (name = ?1 OR id = ?1)
+                 AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
+           )",
         rusqlite::params![clean_sym, file_filter, escaped_filter],
-        |row| row.get::<_, i64>(0),
-    ).unwrap_or(0).max(0) as usize;
+        |row| Ok((row.get::<_, i64>(0)?.max(0) as usize, row.get::<_, i64>(1)?.max(0) as usize)),
+    ).unwrap_or((0, 0));
 
-    let downstream_count: usize = db.conn.query_row(
-        "SELECT COUNT(DISTINCT e.target_id) FROM symbol_edges e
-         WHERE e.source_id IN (
-             SELECT id FROM symbols
-             WHERE (name = ?1 OR id = ?1)
-               AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
-         )",
+    let (downstream_count, downstream_call_sites): (usize, usize) = db.conn.query_row(
+        "SELECT COUNT(DISTINCT e.target_id), COUNT(*) FROM symbol_edges e
+         WHERE e.edge_type != 'contains'
+           AND e.source_id IN (
+               SELECT id FROM symbols
+               WHERE (name = ?1 OR id = ?1)
+                 AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
+           )",
         rusqlite::params![clean_sym, file_filter, escaped_filter],
-        |row| row.get::<_, i64>(0),
-    ).unwrap_or(0).max(0) as usize;
+        |row| Ok((row.get::<_, i64>(0)?.max(0) as usize, row.get::<_, i64>(1)?.max(0) as usize)),
+    ).unwrap_or((0, 0));
 
     let mut caller_names = Vec::new();
     if let Ok(mut in_stmt) = db.conn.prepare(
         "SELECT DISTINCT s.name FROM symbol_edges e
          JOIN symbols s ON e.source_id = s.id
-         WHERE e.target_id IN (
-             SELECT id FROM symbols
-             WHERE (name = ?1 OR id = ?1)
-               AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
-         )
+         WHERE e.edge_type != 'contains'
+           AND e.target_id IN (
+               SELECT id FROM symbols
+               WHERE (name = ?1 OR id = ?1)
+                 AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
+           )
          LIMIT 10"
     )
         && let Ok(rows) = in_stmt.query_map(rusqlite::params![clean_sym, file_filter, escaped_filter], |r| r.get::<_, String>(0)) {
@@ -315,11 +394,12 @@ pub(crate) fn handle_blast_radius(proj_path: &Path, query: &str, rel_path: Optio
     if let Ok(mut out_stmt) = db.conn.prepare(
         "SELECT DISTINCT s.name FROM symbol_edges e
          JOIN symbols s ON e.target_id = s.id
-         WHERE e.source_id IN (
-             SELECT id FROM symbols
-             WHERE (name = ?1 OR id = ?1)
-               AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
-         )
+         WHERE e.edge_type != 'contains'
+           AND e.source_id IN (
+               SELECT id FROM symbols
+               WHERE (name = ?1 OR id = ?1)
+                 AND (?2 = '' OR REPLACE(file_path, '\\', '/') = ?2 OR REPLACE(file_path, '\\', '/') LIKE '%' || ?3 ESCAPE '\\')
+           )
          LIMIT 10"
     )
         && let Ok(rows) = out_stmt.query_map(rusqlite::params![clean_sym, file_filter, escaped_filter], |r| r.get::<_, String>(0)) {
@@ -335,12 +415,14 @@ pub(crate) fn handle_blast_radius(proj_path: &Path, query: &str, rel_path: Optio
         crate::context::graph_rag::subgraph_bundle::compute_blast_radius(upstream_count, downstream_count);
 
     format!(
-        "# Blast Radius Impact Analysis for '{}'\n\n- **Risk Level**: {} (Score: {:.1}/10)\n- **Direct Callers (Upstream Impact)**: {}\n- **Dependencies (Downstream Impact)**: {}\n\n### Dependency DAG (Mermaid):\n```mermaid\n{}\n```",
+        "# Blast Radius Impact Analysis for '{}'\n\n- **Risk Level**: {} (Score: {:.1}/10)\n- **Direct Callers (Upstream Impact)**: {} unique symbol(s) | {} typed edge(s)\n- **Dependencies (Downstream Impact)**: {} unique symbol(s) | {} typed edge(s)\n\n### Dependency DAG (Mermaid):\n```mermaid\n{}\n```",
         clean_sym,
         risk_level,
         risk_score,
         upstream_count,
+        upstream_call_sites,
         downstream_count,
+        downstream_call_sites,
         if dag.trim().is_empty() { "graph TD\n    None" } else { dag.trim() }
     )
 }

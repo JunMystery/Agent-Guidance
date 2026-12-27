@@ -15,7 +15,12 @@ All diagrams in the repository README and core documentation use a unified, ligh
 | `docs/images/ml-graphrag-read-shield.png` | `README.md` | Per-project Vector DB + ML discovery feeding AST sliced reads (`57.7% - 85.9%` smaller read payloads) | `16:9` |
 | `docs/images/html-dashboard-3-graphs.png` | `README.md`, `docs/dashboard.md` | Hand-drawn wireframe schematic of the embedded HTML Command Deck (`:11997`) and its 3 interactive code graphs | `16:9` |
 | `docs/images/dual-role-ml-topology.png` | `README.md` | Thin local Rust MCP daemon (`~15 MB`) and optional shared LAN ML worker (`:11998`) with SQLite FTS5 offline fallback | `16:9` |
-| `docs/images/logo.png`, `docs/images/logo.ico` | Binary / tray / favicon | Embedded application icons (do NOT replace or delete) | Square |
+| `docs/images/bench-read-comparison.png` | `README.md`, `docs/case-studies.md` | Code-rendered 2x PNG chart: `T1`-`T6` read-only benchmark (`Native` vs `v2.1.4`) | `16:10` |
+| `docs/images/bench-edit-comparison.png` | `README.md`, `docs/case-studies.md` | Code-rendered 2x PNG chart: `E1`-`E3` real JS code-edit benchmark (`Native` vs `v2.1.4`, `92/92` tests) | `16:9` |
+| `docs/images/bench-safety-gates.png` | `README.md`, `docs/case-studies.md` | Code-rendered 2x PNG scorecard: `9/9` adversarial safety gates enforced live (`Native` vs `v2.1.4`) | `16:10` |
+| `docs/images/logo.png`, `docs/images/logo.ico` | `README.md`, binary / tray / favicon | Matching doodle-sketch compass & code-graph emblem (`16`/`32`/`48`/`64`/`256` PNG-in-ICO) | Square |
+
+*Note: All three `bench-*.png` charts are rendered deterministically via code (SVG + headless Chromium at 2x DPR from anonymized `transcript.jsonl` telemetry), NOT AI image generation, to guarantee exact numbers and zero hallucinated text.*
 
 ---
 

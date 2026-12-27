@@ -109,6 +109,16 @@ pub(crate) fn handle_subgraph_bundle(
                 out.push("*(Call-site snippet omitted to conserve LOC budget)*".to_string());
             }
         }
+        if !bundle.omitted_callers.is_empty() {
+            let names: Vec<String> = bundle
+                .omitted_callers
+                .iter()
+                .map(|o| format!("`{}` ({}:L{})", o.symbol_name, o.file_path.replace('\\', "/"), o.line))
+                .collect();
+            let rem = bundle.total_callers_count.saturating_sub(bundle.callers.len() + bundle.omitted_callers.len());
+            let tail = if rem > 0 { format!(" (+{} more)", rem) } else { String::new() };
+            out.push(format!("- *Additional callers (no snippet)*: {}{}", names.join(", "), tail));
+        }
     }
 
     // 3. Immediate Outbound Dependencies
@@ -137,6 +147,16 @@ pub(crate) fn handle_subgraph_bundle(
             } else {
                 out.push("*(Callee definition snippet omitted to conserve LOC budget)*".to_string());
             }
+        }
+        if !bundle.omitted_callees.is_empty() {
+            let names: Vec<String> = bundle
+                .omitted_callees
+                .iter()
+                .map(|o| format!("`{}` ({}:L{})", o.symbol_name, o.file_path.replace('\\', "/"), o.line))
+                .collect();
+            let rem = bundle.total_callees_count.saturating_sub(bundle.callees.len() + bundle.omitted_callees.len());
+            let tail = if rem > 0 { format!(" (+{} more)", rem) } else { String::new() };
+            out.push(format!("- *Additional dependencies (no snippet)*: {}{}", names.join(", "), tail));
         }
     }
 

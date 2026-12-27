@@ -135,6 +135,101 @@ Verified directly against the Rust implementation:
 
 ---
 
+## Controlled 18-Run Benchmark (External Monorepo, Anonymized)
+
+Unlike the multi-week production rollups above (which compare AST-sliced reads against full-file baselines), this controlled read-only benchmark tests **three tool modes head-to-head on identical tasks** against the external ~227k-LOC polyglot monorepo (`Case Study A`, anonymized):
+
+- **Native**: Bounded `read_file` + read-only PowerShell search (`Select-String` / `Get-ChildItem`). Zero `agent-guidance` MCP calls.
+- **AST/Graph-only**: Deterministic `project_context` operations only (`tree`, `symbols`, `references`, `callers`, `callees`, `blast_radius`, `definition`, `read`, `cluster_read`, `subgraph_bundle`, `data_flow`). No `task_pipeline`, `select_skills`, `search`, `graph_rag`, or `reusable`.
+- **Full-stack**: Standard Agent Guidance flow (`task_pipeline` -> `select_skills` -> `search`/`graph_rag`/`reusable`/`navigate` + AST/Graph reads).
+
+### Measurement Methodology & Limitations
+- Every numeric metric below (`Turns`, `Repo Calls`, `Repo KB`, `Meta+Schema KB`, `Prompt Tokens`, `Wall Time`, `Spills`) was extracted programmatically from each worker's `transcript_full.jsonl` — zero self-reported estimates.
+- `Repo KB` sums tool response bytes touching repository data (including spilled output files read back into context) while separating `Schema + Meta KB` (MCP JSON schema reads + `task_pipeline`/`select_skills` responses).
+- `Prompt Tokens` sums actual provider-reported `input_tokens + cache_read_tokens` across all planner turns in each run.
+- **Sample size**: `n = 1` per `(task, mode)` cell (`18` runs total). Treat deltas as directional evidence and concrete defect discovery, not tight statistical confidence intervals.
+- **Host system rules**: All 18 workers still received the host IDE's injected `<user_rules>` / `AGENTS.md` / `GEMINI.md` instructions; the benchmark isolates tool-retrieval and workflow overhead, not system-prompt byte cost.
+- **Read-only scope**: Edit-time safeguards (`HIGH_RISK_JUSTIFICATION_REQUIRED`, pre-edit snapshots, rollback, `PLAN_TAMPERED`, `PLAN_INCOMPLETE`, `CIRCUIT_BREAKER_TRIPPED`, `TEST_SAFETY_VIOLATION`) are NOT exercised in read-only discovery tasks.
+- **Execution note**: Mode A ran inside the host swarm (no MCP needed). Host `/swarm` worker sandboxes disallow MCP servers (`server agent-guidance is not allowed in this context`), so Modes B and C ran via standard MCP-enabled read-only subagents (`EnableMCPTools: true`, no write/shell tools).
+
+### Per-Task Results (`6 Tasks x 3 Modes = 18 Runs`)
+
+| Task | Category | Mode | Score | Turns | Repo Calls | Repo KB | Meta+Schema KB | Prompt Tok (`In+Cache`) | Wall | Spills |
+| :--- | :--- | :--- | :---: | :---: | :---: | ---: | ---: | ---: | :---: | :---: |
+| **`T1`** | High-Fan-In Shared Helper Impact | Native | `100` | `7` | `6` | `23.9` | `0.0` | `175,236` | `36s` | `0` |
+| **`T1`** | High-Fan-In Shared Helper Impact | AST/Graph | `88` | `6` | `11` | `24.0` | `5.8` | `121,022` | `29s` | `1` (`31K`) |
+| **`T1`** | High-Fan-In Shared Helper Impact | Full-stack | `88` | `10` | `14` | `28.9` | `17.5` | `230,884` | `57s` | `0` |
+| **`T2`** | Medium-Risk Core Resolver Blast Radius | Native | `96` | `5` | `8` | `33.9` | `0.0` | `124,914` | `32s` | `0` |
+| **`T2`** | Medium-Risk Core Resolver Blast Radius | AST/Graph | `98` | `8` | `14` | `49.9` | `5.8` | `213,584` | `27s` | `4` (`46K`) |
+| **`T2`** | Medium-Risk Core Resolver Blast Radius | Full-stack | `98` | `9` | `20` | `61.2` | `11.4` | `249,100` | `43s` | `2` (`25K`) |
+| **`T3`** | Natural-Language Auth Flow Discovery | Native | `100` | `6` | `7` | `34.9` | `0.0` | `147,578` | `33s` | `0` |
+| **`T3`** | Natural-Language Auth Flow Discovery | AST/Graph | `96` | `12` | `17` | `65.4` | `5.8` | `335,834` | `40s` | `2` (`57K`) |
+| **`T3`** | Natural-Language Auth Flow Discovery | Full-stack | `98` | `13` | `25` | `49.6` | `11.8` | `366,192` | `53s` | `1` (`11K`) |
+| **`T4`** | Natural-Language Async Queue/Retry | Native | `100` | `5` | `11` | `88.6` | `0.0` | `154,548` | `32s` | `0` |
+| **`T4`** | Natural-Language Async Queue/Retry | AST/Graph | `95` | `9` | `3` | `84.1` | `5.8` | `274,801` | `26s` | `2` (`75K`) |
+| **`T4`** | Natural-Language Async Queue/Retry | Full-stack | `97` | `14` | `25` | `59.9` | `11.6` | `433,847` | `80s` | `1` (`21K`) |
+| **`T5`** | Data-Flow / Request Guard Trace | Native | `100` | `6` | `12` | `21.5` | `0.0` | `131,650` | `26s` | `0` |
+| **`T5`** | Data-Flow / Request Guard Trace | AST/Graph | `100` | `8` | `15` | `24.2` | `5.8` | `172,627` | `29s` | `3` (`38K`) |
+| **`T5`** | Data-Flow / Request Guard Trace | Full-stack | `99` | `7` | `14` | `45.9` | `10.7` | `191,314` | `56s` | `2` (`26K`) |
+| **`T6`** | Cross-Repo Reuse & Duplicate Audit | Native | `96` | `9` | `37` | `95.9` | `0.0` | `355,959` | `68s` | `0` |
+| **`T6`** | Cross-Repo Reuse & Duplicate Audit | AST/Graph | `94` | `36` | `111` | `402.1` | `5.8` | `3,468,165` | `146s` | `12` (`269K`) |
+| **`T6`** | Cross-Repo Reuse & Duplicate Audit | Full-stack | `98` | `15` | `42` | `110.5` | `12.0` | `547,498` | `97s` | `2` (`24K`) |
+
+*Note: On `T4` AST/Graph, 4 extra `read_file` calls read MCP spilled output files from disk (`Steps` output folder, not target repo files), so `Repo Calls` shows only the 3 direct `project_context` calls while `Spills` records the `75K` spilled payload.*
+
+### Aggregate Comparison & Honest Findings
+
+- **6-Task Totals**: Native `298.7 KB` / `1.09M` prompt tokens / `227s` (`98.7` avg score) | AST/Graph-only `649.6 KB` / `4.59M` / `297s` (`95.2`) | Full-stack `356.0 KB` / `2.02M` / `386s` (`96.3`).
+- **ML discovery earned its keep on `T6` and `T4`**: Without `search`/`reusable`, AST/Graph-only burned `402.1 KB` and `3.47M` prompt tokens (`111` calls, `146s`) scanning candidates on `T6`. Full-stack cut `T6` prompt tokens by **84.2%**, payload by **72.5%**, and still achieved the highest accuracy (`98/100`), surfacing `98.9% - 99.3%` semantic clone pairs and the reusable UI base class automatically. On `T4`, Full-stack returned **32.4%** less repo payload than Native (`59.9 KB` vs. `88.6 KB`).
+- **Native shell search beat MCP overhead on crisp read-only lookups (`T1`, `T3`, `T5`)**: With zero tool-schema or pipeline turn tax, Native produced the lowest total bytes, tokens, and latency on 3/6 tasks.
+
+### Concrete Product Gaps Uncovered by This Benchmark
+1. **`callers` (`50`) and `references` (`30`) hard caps + `[contains]` edge inflation**: Graph counts unique caller functions (`240`) rather than raw call sites (`853` on `T1`), and includes file-level `[contains]` edges (`+1` inflation).
+2. **Builtin & cross-language mis-resolution**: `callees`/`blast_radius` matched a Go builtin (`append`) against an unrelated JS test file; `references` on short method names flooded with CSS properties; `data_flow` matched unrelated string-wrapping helpers and mislabeled a response-writer parameter.
+3. **Partial `references` / `subgraph_bundle` recall & `tree(relative_path)` ignored**: `references` missed a handful of test/secondary call sites caught by bounded `read`, `subgraph_bundle` dropped 1/6 callers and 2/10 callees on `T2`, and `tree` ignored `relative_path` scoping.
+4. **Read-only skill-discovery noise & phase mapping**: `task_pipeline` emitted 4-6 unrelated skill suggestions on pure read-only Go tasks (requiring an extra `select_skills([])` turn) and mapped `phase="plan"` to `fix`/`review` on several runs.
+5. **Host `/swarm` MCP sandbox limitation**: Antigravity `/swarm` workers block MCP server access; use standard MCP-enabled subagents (`invoke_subagent`) when MCP supervision is needed.
+6. **`reusable` query-specificity & Go interface implementors**: `reusable` returned identical global top tables regardless of query string and reported `0` implementors for several structurally satisfied Go interfaces.
+7. **Noticeable spill overhead**: `AST/Graph-only` spilled `24` tool outputs (`518 KB`) and `Full-stack` spilled `8` (`110 KB`) vs. `0` for `Native`, adding extra turns to read spilled files from disk.
+
+## Final `v2.1.4` Direct Comparison: Native vs. Agent-Guidance `v2.1.4` (Anonymized)
+
+All historical `bench-*.png` snapshots were retired in favor of three deterministic `2x` DPR charts comparing **Native** directly against the final **`v2.1.4`** release binary (re-indexed sanitized clone, `~1,064` files, `6` services, `n=1` per cell, telemetry parsed directly from `transcript.jsonl`).
+
+### Read-Only Discovery (`T1`-`T6`: Native vs. `v2.1.4`)
+
+| Task | Category | Native (`Score` / `Tok` / `Wall`) | `v2.1.4` Final (`Score` / `Tok` / `Wall`) |
+| :--- | :--- | :---: | :---: |
+| **`T1`** | High-Fan-In Shared Helper Impact | `100` / `175K` / `36s` | **`100` / `132K` / `22s`** (`-24.4%` tok, `-39%` time) |
+| **`T2`** | Medium-Risk Core Resolver Blast Radius | `96` / `125K` / `32s` | **`100` / `163K` / `22s`** (`+4 pts`, `-31%` time) |
+| **`T3`** | Natural-Language Auth Flow Discovery | `100` / `148K` / `33s` | **`100` / `315K` / `45s`** |
+| **`T4`** | Natural-Language Async Queue/Retry | `100` / `155K` / `32s` | **`100` / `258K` / `39s`** |
+| **`T5`** | Data-Flow / Request Guard Trace | `100` / `132K` / `26s` | **`100` / `193K` / `28s`** (test caller resolved) |
+| **`T6`** | Cross-Repo Reuse & Duplicate Audit | `96` / `356K` / `68s` | **`100` / `418K` / `84s`** (`0` OS build-tag noise) |
+| **Totals** | `6 Tasks` | `98.7` / **`1.09M`** / **`227s`** (`0` spills) | **`100.0`** / `1.48M` (`1.36x`) / `240s` (`+5.7%`, `8` spills, `0` errors) |
+
+![Read-Only Discovery Benchmark: Native vs. Agent-Guidance v2.1.4](images/bench-read-comparison.png)
+
+### Real Code-Edit Flow (`E1`-`E3`, Full `92/92` JS Test Suite)
+
+| Task | Scope | Native (`Tests` / `Tok` / `Wall`) | `v2.1.4` Final (`Tests` / `Tok` / `Wall` / `Blocks`) |
+| :--- | :--- | :---: | :---: |
+| **`E1`** | Chart Formatter (`1 src + 1 test` Fast-Path) | `10/10` / `123K` / `25s` | **`10/10` / `305K` / `47s` / `0`** |
+| **`E2`** | Tree Filter (`validate_plan` `2/2` `.js` + `.test.mjs`) | `9/9` / `166K` / `22s` | **`9/9` / `425K` / `69s` / `0`** |
+| **`E3`** | Table Actions (`validate_plan` `2/2`, `:L`-suffix stripped) | `4/4` / `108K` / `24s` | **`4/4` / `394K` / `77s` / `0`** |
+| **Totals** | Full JS Test Suite | **`92/92` / `0.40M` / `71s`** (`15` turns) | **`92/92` / `1.12M` (`2.82x`) / `193s` (`2.72x`) / `0` blocks** (`40` turns) |
+
+![Real Code-Edit Benchmark: Native vs. Agent-Guidance v2.1.4](images/bench-edit-comparison.png)
+
+### Adversarial Safety Gates (`G1` + `G2`: `9/9` Enforced Live)
+
+- **`G1` (`5/5`, `368K` tok / `77s`)**: `PLAN_CRITIQUE_REQUIRED`, `HIGH_RISK_JUSTIFICATION_REQUIRED` (`56` dependents), `PLAN_TAMPERED` (`367e237887b6 -> 94a936018df8`), `PLAN_INCOMPLETE` (`2` pending items), and byte-for-byte `rollback` (`git diff` empty).
+- **`G2` (`4/4`, `211K` tok / `53s`)**: `TEST_SAFETY_VIOLATION` (`NODE_ENV=production`), `VERIFICATION_EXIT_CODE_NONZERO` (`exit_code=1`, signature `error: test_alpha failed at`), `VERIFICATION_OUTPUT_FAILED` (`0 passed`, signature `zero_passed`), and `CIRCUIT_BREAKER_TRIPPED` (tripped cleanly at **`Total Failures: 3`** across `L10 -> L99`, resetting to `Ask_Revise` and releasing leases).
+
+![Adversarial Safety-Gate Verification: Native vs. Agent-Guidance v2.1.4](images/bench-safety-gates.png)
+
+---
+
 ## Related Documentation
 
 - [README](../README.md)

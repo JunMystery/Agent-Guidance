@@ -143,3 +143,24 @@ fn test_bundle_snippet_extractor_safety_and_formatting() {
     assert_eq!(long_snip.lines.len(), 1);
     assert!(long_snip.lines[0].len() <= 300 && long_snip.lines[0].ends_with("..."));
 }
+
+#[test]
+fn test_subgraph_bundle_lists_omitted_callers_without_snippets() {
+    let (guard, db) = create_mock_project();
+    for i in 1..=6 {
+        let id = format!("fn_extra_{i}");
+        let name = format!("extra_caller_{i}");
+        db.conn.execute(
+            "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES (?1, ?2, 'function', 'src/controller.rs', 3, 6, 'fn()')",
+            rusqlite::params![id, name],
+        ).unwrap();
+        db.conn.execute(
+            "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, call_line) VALUES (?1, 'fn_srv', 'calls', 0.5, 4)",
+            rusqlite::params![id],
+        ).unwrap();
+    }
+    let mut state = ServerState::new();
+    let out = handle_subgraph_bundle(&json!({}), &guard.dir, "process_data", &mut state);
+    assert!(out.contains("Showing 5 of 7 total calls"), "got: {out}");
+    assert!(out.contains("Additional callers (no snippet)"), "got: {out}");
+}

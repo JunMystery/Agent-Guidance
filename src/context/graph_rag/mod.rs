@@ -126,9 +126,9 @@ impl GraphRagEngine {
         }
     }
 
-    /// Analyzes codebase for reusable shared functions and ML semantic clones.
-    pub fn analyze_reusability(&self) -> Result<String> {
-        reusability::analyze_project_reusability(&self.project_path)
+    /// Analyzes codebase reusability optionally filtered and ranked by query tokens.
+    pub fn analyze_reusability_for_query(&self, query: Option<&str>) -> Result<String> {
+        reusability::analyze_project_reusability_for_query(&self.project_path, query)
     }
 
     /// Generates Mermaid architecture DAG for this project

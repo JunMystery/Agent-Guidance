@@ -7,7 +7,7 @@ use crate::mcp::state::workspace::strip_verbatim_prefix;
 pub(crate) use super::gate_plan_checklist::*;
 
 const KNOWN_EXTS: &[&str] = &[
-    "rs", "js", "ts", "tsx", "jsx", "vue", "svelte", "py", "json", "toml", "md", "html", "css",
+    "rs", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx", "vue", "svelte", "py", "json", "toml", "md", "html", "css",
     "scss", "xml", "proto", "go", "java", "kt", "swift", "cs", "rb", "php", "dart", "c", "cc",
     "cpp", "h", "hpp", "sql", "yaml", "yml", "sh", "ps1",
 ];
@@ -160,6 +160,12 @@ fn is_target_heading(lower: &str) -> bool {
         || lower.contains("files to modify")
         || lower.contains("files to change")
         || lower.contains("files to create")
+        || lower.contains("files to update")
+        || lower.contains("files to edit")
+        || lower.contains("affected files")
+        || lower.contains("planned changes")
+        || lower.contains("file changes")
+        || lower.contains("edit plan")
         || lower.contains("user review required")
         || lower.contains("architecture design")
         || lower.contains("implementation plan")
@@ -268,6 +274,35 @@ fn sanitize_and_push(raw: &str, proj_path: &Path, results: &mut Vec<String>) {
 
     if let Some(pos) = cleaned.find(['#', '?']) {
         cleaned.truncate(pos);
+    }
+    if let Some(pos) = cleaned.find(" (") {
+        cleaned.truncate(pos);
+    }
+    cleaned = cleaned.trim().to_string();
+    // Strip trailing `:12`, `:12-30`, `:L12`, `:L12-L30`, or `:12:5` line suffixes (preserve Windows drive `C:`).
+    if let Some(colon) = cleaned.rfind(':')
+        && colon > 1
+    {
+        let suffix = cleaned[colon + 1..].trim();
+        let is_line_spec = !suffix.is_empty()
+            && suffix
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'L' | b'l' | b'-' | b':'))
+            && suffix.bytes().any(|b| b.is_ascii_digit());
+        if is_line_spec {
+            let prefix = &cleaned[..colon];
+            let cut = prefix
+                .rfind(':')
+                .filter(|&p2| {
+                    p2 > 1
+                        && prefix[p2 + 1..]
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || matches!(b, b'L' | b'l'))
+                        && prefix[p2 + 1..].bytes().any(|b| b.is_ascii_digit())
+                })
+                .unwrap_or(colon);
+            cleaned.truncate(cut);
+        }
     }
 
     if cleaned
@@ -541,5 +576,24 @@ mod tests {
         verify_and_sync_plan_from_disk(&mut s, &proj).unwrap();
         assert!(s.plan_checklist[0].done);
         let _ = fs::remove_dir_all(&proj);
+    }
+
+    #[test]
+    fn test_extract_paths_supports_extra_headings_and_line_suffixes() {
+        let proj = Path::new(".");
+        let md = "\
+# Plan
+## Affected Files
+- `src/app.js:12-30`
+- `src/util.js:L45`
+- `src/mod.rs:10:5`
+- `src/other.ts (lines 1-20)`
+- `tests/app.test.mjs`
+";
+        let paths = extract_paths_from_plan_content(md, proj);
+        assert_eq!(
+            paths,
+            vec!["src/app.js", "src/util.js", "src/mod.rs", "src/other.ts", "tests/app.test.mjs"]
+        );
     }
 }

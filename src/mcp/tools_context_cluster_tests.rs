@@ -9,7 +9,15 @@ fn test_context_cluster_read_alias_traversal_empty_and_limits() {
         &mut state,
     ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(text.contains("# Multi-File Clustered Context (2 file(s)") && text.contains("File: `Cargo.toml`") && text.contains("File: `src/main.rs`") && text.contains("[package]"));
+    assert!(text.contains("L1: "), "cluster_read should default line_numbers=true: {text}");
     assert!(text.contains("One-Turn Edit Authorization") && text.contains("workflow_gate(action=\"authorize_edit\""));
+
+    let no_nums = handle_tool_call(
+        "project_context",
+        json!({ "operation": "read", "project_path": ".", "relative_paths": ["Cargo.toml"], "line_numbers": false }),
+        &mut state,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(!no_nums.contains("L1: "), "explicit line_numbers=false must opt out: {no_nums}");
 
     let alias_text = handle_tool_call(
         "project_context",

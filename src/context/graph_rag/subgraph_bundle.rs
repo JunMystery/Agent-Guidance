@@ -34,11 +34,20 @@ pub struct SubgraphCallee {
     pub snippet: Option<CodeSnippet>,
 }
 
+#[derive(Debug, Clone)]
+pub struct OmittedEdgeSummary {
+    pub symbol_name: String,
+    pub file_path: String,
+    pub line: usize,
+}
+
 pub struct SubgraphBundle {
     pub target: SubgraphTarget,
     pub target_snippet: Option<CodeSnippet>,
     pub callers: Vec<SubgraphCaller>,
     pub callees: Vec<SubgraphCallee>,
+    pub omitted_callers: Vec<OmittedEdgeSummary>,
+    pub omitted_callees: Vec<OmittedEdgeSummary>,
     pub total_callers_count: usize,
     pub total_callees_count: usize,
     pub blast_radius_score: f64,
@@ -134,14 +143,27 @@ pub fn build_subgraph_bundle(
          JOIN symbols s ON e.source_id = s.id
          WHERE (e.target_id = ?1 OR e.target_id = ?2) AND e.edge_type = 'calls' AND s.id != ?1 AND s.id != ?2
          ORDER BY (e.call_line IS NOT NULL) DESC, e.weight DESC, e.call_line ASC
-         LIMIT 5",
+         LIMIT 25",
     )?;
 
-    let raw_callers: Vec<(String, String, usize, String, f64)> = callers_stmt
+    let all_raw_callers: Vec<(String, String, usize, String, f64)> = callers_stmt
         .query_map(rusqlite::params![target.id, target.name], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as usize, row.get(3)?, row.get(4)?))
         })?
         .filter_map(|r| r.ok())
+        .collect();
+    let (raw_callers, omitted_callers_raw) = if all_raw_callers.len() > 5 {
+        (all_raw_callers[..5].to_vec(), &all_raw_callers[5..])
+    } else {
+        (all_raw_callers.clone(), &[][..])
+    };
+    let omitted_callers: Vec<OmittedEdgeSummary> = omitted_callers_raw
+        .iter()
+        .map(|(n, f, l, _, _)| OmittedEdgeSummary {
+            symbol_name: n.clone(),
+            file_path: f.clone(),
+            line: *l,
+        })
         .collect();
 
     // 3. Count total callees & fetch top callees (1-hop outbound calls only, excluding self-recursion)
@@ -160,14 +182,27 @@ pub fn build_subgraph_bundle(
          JOIN symbols s ON e.target_id = s.id
          WHERE (e.source_id = ?1 OR e.source_id = ?2) AND e.edge_type = 'calls' AND s.id != ?1 AND s.id != ?2
          ORDER BY e.weight DESC, s.start_line ASC
-         LIMIT 8",
+         LIMIT 28",
     )?;
 
-    let raw_callees: Vec<(String, String, usize, usize, String, f64)> = callees_stmt
+    let all_raw_callees: Vec<(String, String, usize, usize, String, f64)> = callees_stmt
         .query_map(rusqlite::params![target.id, target.name], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as usize, row.get::<_, i64>(3)? as usize, row.get(4)?, row.get(5)?))
         })?
         .filter_map(|r| r.ok())
+        .collect();
+    let (raw_callees, omitted_callees_raw) = if all_raw_callees.len() > 8 {
+        (all_raw_callees[..8].to_vec(), &all_raw_callees[8..])
+    } else {
+        (all_raw_callees.clone(), &[][..])
+    };
+    let omitted_callees: Vec<OmittedEdgeSummary> = omitted_callees_raw
+        .iter()
+        .map(|(n, f, l, _, _, _)| OmittedEdgeSummary {
+            symbol_name: n.clone(),
+            file_path: f.clone(),
+            line: *l,
+        })
         .collect();
 
     // 4. Calculate blast radius accurately from full counts
@@ -242,6 +277,8 @@ pub fn build_subgraph_bundle(
         target_snippet,
         callers,
         callees,
+        omitted_callers,
+        omitted_callees,
         total_callers_count,
         total_callees_count,
         blast_radius_score,

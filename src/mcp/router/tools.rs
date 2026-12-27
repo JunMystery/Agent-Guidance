@@ -142,6 +142,7 @@ fn tool_project_context() -> Value {
                         "relative_paths": { "type": "array", "items": { "type": "string" }, "description": "Batch clustered read: array of relative file paths to inspect together in a single turn" },
                         "target_symbol": { "type": "string", "description": "Specific function/class/struct/enum symbol to extract precisely" },
                         "loc_budget": { "type": "integer", "description": "Maximum LOC budget for subgraph_bundle (default: 250, clamped 50..1200)" },
+                        "limit": { "type": "integer", "description": "Maximum entries for 'callers', 'callees', or 'references' (default: 50, clamped 1..200)" },
                         "max_depth": { "type": "integer", "description": "Maximum directory depth to scan for 'tree' operation (default: 3, max: 5)" },
                         "start_line": { "type": "integer", "description": "Start line number for 'read' operation (1-indexed)" },
                         "end_line": { "type": "integer", "description": "End line number for 'read' operation (1-indexed)" },
@@ -181,7 +182,7 @@ fn tool_project_context() -> Value {
                         "scope": { "type": "string", "enum": ["all", "files", "symbols", "edges", "content", "linked"], "description": "Scope filter for navigate operation: 'all' (default), 'files', 'symbols', 'edges', 'content', or 'linked'" },
                         "view_mode": { "type": "string", "enum": ["auto", "full", "skeleton", "zoom", "slice"], "description": "View mode for 'read' operation: 'auto' (default: skeleton above read cap, full within cap), 'full' (bounded by read cap, expands for single-symbol reads), 'skeleton' (AST structural outline), 'zoom'/'slice' (focused implementation with folded siblings)" },
                         "authorize": { "type": "boolean", "description": "Also request or queue edit authorization for the read target file(s)" },
-                        "line_numbers": { "type": "boolean", "description": "Include L-prefixed line numbers in read output" },
+                        "line_numbers": { "type": "boolean", "description": "Include L-prefixed line numbers in read output (default: true for cluster_read)" },
                         "justification": { "type": "string", "description": "Reason and test mitigation plan when authorize=true" },
                         "architecture_pattern": { "type": "string", "enum": ["Auto", "Clean_Architecture", "Layered_Architecture", "Package_By_Feature", "Orchestrator", "CLI_Pipeline", "Flat_Library"], "description": "Architecture pattern used when authorize=true" },
                         "allow_cross_workspace": { "type": "boolean", "description": "Explicitly allow read-authorization across external workspace boundaries" }

@@ -147,11 +147,12 @@ pub fn execute_local_search(
         block.push_str(&format!("\n#### Subgraph Neighborhood DAG:\n```mermaid\n{}\n```", n.mermaid_dag));
         sections.push(block);
     } else {
-        // Fallback: search symbols matching query
-        let symbols = db.search_symbols(query, 3).unwrap_or_default();
+        // Fallback: strict symbol FTS -> relaxed OR symbol FTS -> content chunks
+        let mut symbols = db.search_symbols(query, 3).unwrap_or_default();
         if symbols.is_empty() {
-            sections.push(format!("No matching entity symbols or code chunks found for query '{}'.", query));
-        } else {
+            symbols = db.search_symbols_relaxed(query, 5).unwrap_or_default();
+        }
+        if !symbols.is_empty() {
             for (file_path, sym_name, line) in symbols {
                 if let Ok(Some(sub_n)) = super::neighborhood::fetch_symbol_neighborhood(db, hierarchy, &sym_name) {
                     sections.push(format!(
@@ -160,6 +161,19 @@ pub fn execute_local_search(
                         sub_n.community_title.as_deref().unwrap_or("Core")
                     ));
                 }
+            }
+        } else {
+            let chunks = db.search_content_fts(query, 5).unwrap_or_default();
+            if chunks.is_empty() {
+                sections.push(format!("No matching entity symbols or code chunks found for query '{}'.", query));
+            } else {
+                let mut block = String::from("### Relevant Code Chunks (Fallback)\n");
+                for (fp, s, e, snippet) in chunks {
+                    let preview = snippet.lines().next().unwrap_or("").trim();
+                    let short: String = preview.chars().take(100).collect();
+                    block.push_str(&format!("- `{}:L{}-L{}` — `{}`\n", fp, s, e, short));
+                }
+                sections.push(block);
             }
         }
     }

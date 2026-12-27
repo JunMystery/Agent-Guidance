@@ -17,11 +17,18 @@ fn escape_like_literal(input: &str) -> String {
     escaped
 }
 
-pub fn handle_data_flow(project_path: &Path, query: &str) -> String {
+pub fn handle_data_flow(project_path: &Path, query: &str, rel_path: Option<&str>) -> String {
     let query = query.trim();
     if query.is_empty() {
         return "Error: 'query' parameter is required for data_flow operation (pass a function, parameter, or variable name)".to_string();
     }
+    let file_filter = rel_path
+        .unwrap_or("")
+        .trim()
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .to_string();
 
     let db_path = project_path.join(".agent-context").join("code_graph.db");
     if !db_path.exists() {
@@ -38,13 +45,26 @@ pub fn handle_data_flow(project_path: &Path, query: &str) -> String {
     let conn = &db.conn;
 
     let mut output = Vec::new();
-    output.push(format!("# Data Flow & Dispatch Analysis for '{}'", query));
+    let scope_note = if file_filter.is_empty() {
+        String::new()
+    } else {
+        format!(" in '{}'", file_filter)
+    };
+    output.push(format!("# Data Flow & Dispatch Analysis for '{}'{}", query, scope_note));
 
-    let pattern = format!("%{}%", escape_like_literal(query));
+    let escaped = escape_like_literal(query);
+    let exact_id_pat = format!("%::{}::%", escaped);
+    let exact_id_tail = format!("%::{}", escaped);
+    let sub_pattern = format!("%{}%", escaped);
+    let file_pat = format!("%{}%", escape_like_literal(&file_filter));
 
-    // 1. Forward Data Flow (Sinks: where does this variable/function output flow into?)
-    let forward_flows = query_forward_flows(conn, &pattern, query);
-    output.push(format!("\n## Forward Data Flow (Sinks) [{}]", forward_flows.len()));
+    // Prefer exact symbol/variable/parameter matches before falling back to substring LIKE.
+    let (forward_flows, fwd_fallback) = query_flows(conn, true, query, &exact_id_pat, &exact_id_tail, &sub_pattern, &file_filter, &file_pat);
+    output.push(format!(
+        "\n## Forward Data Flow (Sinks) [{}]{}",
+        forward_flows.len(),
+        if fwd_fallback && !forward_flows.is_empty() { " *(Fallback substring match)*" } else { "" }
+    ));
     if forward_flows.is_empty() {
         output.push("- No outgoing data flow links recorded for this symbol or variable.".to_string());
     } else {
@@ -56,9 +76,12 @@ pub fn handle_data_flow(project_path: &Path, query: &str) -> String {
         }
     }
 
-    // 2. Backward Data Flow (Sources: what values flow into this function/parameter?)
-    let backward_flows = query_backward_flows(conn, &pattern, query);
-    output.push(format!("\n## Backward Data Flow (Sources) [{}]", backward_flows.len()));
+    let (backward_flows, bwd_fallback) = query_flows(conn, false, query, &exact_id_pat, &exact_id_tail, &sub_pattern, &file_filter, &file_pat);
+    output.push(format!(
+        "\n## Backward Data Flow (Sources) [{}]{}",
+        backward_flows.len(),
+        if bwd_fallback && !backward_flows.is_empty() { " *(Fallback substring match)*" } else { "" }
+    ));
     if backward_flows.is_empty() {
         output.push("- No incoming data flow links recorded for this target parameter.".to_string());
     } else {
@@ -70,9 +93,12 @@ pub fn handle_data_flow(project_path: &Path, query: &str) -> String {
         }
     }
 
-    // 3. Dynamic Dispatch & Trait Implementation Links
-    let dispatch_links = query_dispatch_links(conn, &pattern);
-    output.push(format!("\n## Dynamic Dispatch & Trait Contracts [{}]", dispatch_links.len()));
+    let (dispatch_links, disp_fallback) = query_dispatch_links(conn, query, &exact_id_pat, &exact_id_tail, &sub_pattern, &file_filter, &file_pat);
+    output.push(format!(
+        "\n## Dynamic Dispatch & Trait Contracts [{}]{}",
+        dispatch_links.len(),
+        if disp_fallback && !dispatch_links.is_empty() { " *(Fallback substring match)*" } else { "" }
+    ));
     if dispatch_links.is_empty() {
         output.push("- No dynamic dispatch or trait implementation edges registered.".to_string());
     } else {
@@ -98,40 +124,47 @@ struct FlowItem {
     confidence: f64,
 }
 
-fn query_forward_flows(conn: &Connection, pattern: &str, exact_var: &str) -> Vec<FlowItem> {
-    let mut items = Vec::new();
-    let sql = "SELECT caller_symbol_id, callee_symbol_id, source_variable, target_parameter, arg_index, call_line, flow_type, confidence
-               FROM data_flow_edges
-               WHERE caller_symbol_id LIKE ?1 ESCAPE '\\' OR source_variable = ?2 OR source_variable LIKE ?1 ESCAPE '\\'
-               ORDER BY call_line ASC LIMIT 40";
-    if let Ok(mut stmt) = conn.prepare(sql)
-        && let Ok(rows) = stmt.query_map(rusqlite::params![pattern, exact_var], |row| {
-            Ok(FlowItem {
-                caller_id: row.get(0)?,
-                callee_id: row.get(1)?,
-                source_variable: row.get(2)?,
-                target_parameter: row.get(3)?,
-                arg_index: row.get::<_, i64>(4)? as usize,
-                call_line: row.get::<_, i64>(5)? as usize,
-                flow_type: row.get(6)?,
-                confidence: row.get(7)?,
-            })
-        }) {
-            for r in rows.flatten() {
-                items.push(r);
-            }
-        }
-    items
+#[allow(clippy::too_many_arguments)]
+fn query_flows(
+    conn: &Connection,
+    forward: bool,
+    exact: &str,
+    exact_id_pat: &str,
+    exact_id_tail: &str,
+    sub_pattern: &str,
+    file_filter: &str,
+    file_pat: &str,
+) -> (Vec<FlowItem>, bool) {
+    let (id_col, var_col) = if forward {
+        ("caller_symbol_id", "source_variable")
+    } else {
+        ("callee_symbol_id", "target_parameter")
+    };
+    let exact_sql = format!(
+        "SELECT caller_symbol_id, callee_symbol_id, source_variable, target_parameter, arg_index, call_line, flow_type, confidence
+         FROM data_flow_edges
+         WHERE ({id_col} = ?1 OR {id_col} LIKE ?2 ESCAPE '\\' OR {id_col} LIKE ?3 ESCAPE '\\' OR {var_col} = ?1)
+           AND (?4 = '' OR REPLACE({id_col}, '\\', '/') LIKE ?5 ESCAPE '\\')
+         ORDER BY call_line ASC LIMIT 40"
+    );
+    let exact_rows = run_flow_query(conn, &exact_sql, rusqlite::params![exact, exact_id_pat, exact_id_tail, file_filter, file_pat]);
+    if !exact_rows.is_empty() {
+        return (exact_rows, false);
+    }
+    let sub_sql = format!(
+        "SELECT caller_symbol_id, callee_symbol_id, source_variable, target_parameter, arg_index, call_line, flow_type, confidence
+         FROM data_flow_edges
+         WHERE ({id_col} LIKE ?1 ESCAPE '\\' OR {var_col} LIKE ?1 ESCAPE '\\')
+           AND (?2 = '' OR REPLACE({id_col}, '\\', '/') LIKE ?3 ESCAPE '\\')
+         ORDER BY call_line ASC LIMIT 40"
+    );
+    (run_flow_query(conn, &sub_sql, rusqlite::params![sub_pattern, file_filter, file_pat]), true)
 }
 
-fn query_backward_flows(conn: &Connection, pattern: &str, exact_param: &str) -> Vec<FlowItem> {
+fn run_flow_query(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> Vec<FlowItem> {
     let mut items = Vec::new();
-    let sql = "SELECT caller_symbol_id, callee_symbol_id, source_variable, target_parameter, arg_index, call_line, flow_type, confidence
-               FROM data_flow_edges
-               WHERE callee_symbol_id LIKE ?1 ESCAPE '\\' OR target_parameter = ?2 OR target_parameter LIKE ?1 ESCAPE '\\'
-               ORDER BY call_line ASC LIMIT 40";
     if let Ok(mut stmt) = conn.prepare(sql)
-        && let Ok(rows) = stmt.query_map(rusqlite::params![pattern, exact_param], |row| {
+        && let Ok(rows) = stmt.query_map(params, |row| {
             Ok(FlowItem {
                 caller_id: row.get(0)?,
                 callee_id: row.get(1)?,
@@ -142,11 +175,12 @@ fn query_backward_flows(conn: &Connection, pattern: &str, exact_param: &str) -> 
                 flow_type: row.get(6)?,
                 confidence: row.get(7)?,
             })
-        }) {
-            for r in rows.flatten() {
-                items.push(r);
-            }
+        })
+    {
+        for r in rows.flatten() {
+            items.push(r);
         }
+    }
     items
 }
 
@@ -157,25 +191,51 @@ struct DispatchItem {
     confidence: f64,
 }
 
-fn query_dispatch_links(conn: &Connection, pattern: &str) -> Vec<DispatchItem> {
-    let mut items = Vec::new();
-    let sql = "SELECT source_id, target_id, edge_type, confidence
+fn query_dispatch_links(
+    conn: &Connection,
+    exact: &str,
+    exact_id_pat: &str,
+    exact_id_tail: &str,
+    sub_pattern: &str,
+    file_filter: &str,
+    file_pat: &str,
+) -> (Vec<DispatchItem>, bool) {
+    let exact_sql = "SELECT source_id, target_id, edge_type, confidence
                FROM symbol_edges
-               WHERE (source_id LIKE ?1 ESCAPE '\\' OR target_id LIKE ?1 ESCAPE '\\')
+               WHERE (source_id = ?1 OR target_id = ?1
+                      OR source_id LIKE ?2 ESCAPE '\\' OR target_id LIKE ?2 ESCAPE '\\'
+                      OR source_id LIKE ?3 ESCAPE '\\' OR target_id LIKE ?3 ESCAPE '\\')
+                 AND (?4 = '' OR REPLACE(source_id, '\\', '/') LIKE ?5 ESCAPE '\\' OR REPLACE(target_id, '\\', '/') LIKE ?5 ESCAPE '\\')
                  AND edge_type IN ('implements_trait', 'implements_method', 'dynamic_dispatch')
                ORDER BY weight DESC LIMIT 30";
+    let exact_rows = run_dispatch_query(conn, exact_sql, rusqlite::params![exact, exact_id_pat, exact_id_tail, file_filter, file_pat]);
+    if !exact_rows.is_empty() {
+        return (exact_rows, false);
+    }
+    let sub_sql = "SELECT source_id, target_id, edge_type, confidence
+               FROM symbol_edges
+               WHERE (source_id LIKE ?1 ESCAPE '\\' OR target_id LIKE ?1 ESCAPE '\\')
+                 AND (?2 = '' OR REPLACE(source_id, '\\', '/') LIKE ?3 ESCAPE '\\' OR REPLACE(target_id, '\\', '/') LIKE ?3 ESCAPE '\\')
+                 AND edge_type IN ('implements_trait', 'implements_method', 'dynamic_dispatch')
+               ORDER BY weight DESC LIMIT 30";
+    (run_dispatch_query(conn, sub_sql, rusqlite::params![sub_pattern, file_filter, file_pat]), true)
+}
+
+fn run_dispatch_query(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> Vec<DispatchItem> {
+    let mut items = Vec::new();
     if let Ok(mut stmt) = conn.prepare(sql)
-        && let Ok(rows) = stmt.query_map(rusqlite::params![pattern], |row| {
+        && let Ok(rows) = stmt.query_map(params, |row| {
             Ok(DispatchItem {
                 source: row.get(0)?,
                 target: row.get(1)?,
                 edge_type: row.get(2)?,
                 confidence: row.get(3)?,
             })
-        }) {
-            for r in rows.flatten() {
-                items.push(r);
-            }
+        })
+    {
+        for r in rows.flatten() {
+            items.push(r);
         }
+    }
     items
 }

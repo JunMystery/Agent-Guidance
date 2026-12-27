@@ -128,16 +128,45 @@ pub(crate) fn handle(
                 .and_then(|v| v.as_u64())
                 .unwrap_or(3)
                 .clamp(1, 5) as usize;
-            let files = scan_project(&proj_path, depth);
-            let file_list: Vec<String> = files
-                .into_iter()
-                .map(|f| format!("- {} ({})", f.path, f.file_type))
-                .collect();
-            format!(
-                "# Project Tree (Depth Capped at {})\n\n{}",
-                depth,
-                file_list.join("\n")
-            )
+            let trimmed_rel = rel_path.trim().trim_start_matches("./").replace('\\', "/");
+            if trimmed_rel.is_empty() || trimmed_rel == "." {
+                let files = scan_project(&proj_path, depth);
+                let file_list: Vec<String> = files
+                    .into_iter()
+                    .map(|f| format!("- {} ({})", f.path, f.file_type))
+                    .collect();
+                format!(
+                    "# Project Tree (Depth Capped at {})\n\n{}",
+                    depth,
+                    file_list.join("\n")
+                )
+            } else {
+                match super::helpers::validate_path_scoped_normalized(&proj_path, &trimmed_rel, false) {
+                    Ok((sub_root, norm_rel)) => {
+                        if !sub_root.exists() || !sub_root.is_dir() {
+                            format!("Error: Directory '{}' not found in workspace.", norm_rel)
+                        } else {
+                            let prefix = norm_rel.trim_end_matches('/');
+                            let files = scan_project(&sub_root, depth);
+                            let file_list: Vec<String> = files
+                                .into_iter()
+                                .map(|f| format!("- {}/{} ({})", prefix, f.path, f.file_type))
+                                .collect();
+                            format!(
+                                "# Project Tree for '{}' (Depth Capped at {})\n\n{}",
+                                prefix,
+                                depth,
+                                if file_list.is_empty() {
+                                    "No entries found.".to_string()
+                                } else {
+                                    file_list.join("\n")
+                                }
+                            )
+                        }
+                    }
+                    Err(e) => format!("Security Error: {}", e),
+                }
+            }
         }
         "read" | "cluster_read" | "read_cluster" | "read_and_authorize" | "read_auth" => {
             handle_read(&arguments, &proj_path, rel_path, state)
@@ -191,17 +220,18 @@ pub(crate) fn handle(
         "architecture" => handle_architecture(&proj_path, state),
         "graph_rag" => handle_graph_rag(&arguments, query, &proj_path),
         "reusable" | "shared" | "reusable_candidates" | "detect_duplicates" => {
-            handle_reusable(&proj_path)
+            let q_opt = (!query.trim().is_empty()).then_some(query);
+            handle_reusable(&proj_path, q_opt)
         }
         "symbols" | "structure" => handle_symbols(&proj_path, rel_path, state),
         "references" => handle_references(&arguments, &proj_path, query, rel_path),
         "callers" | "incoming_calls" => {
             let rel_opt = (!rel_path.is_empty()).then_some(rel_path);
-            handle_callers(&proj_path, query, rel_opt)
+            handle_callers(&proj_path, query, rel_opt, Some(&arguments))
         }
         "callees" | "outgoing_calls" => {
             let rel_opt = (!rel_path.is_empty()).then_some(rel_path);
-            handle_callees(&proj_path, query, rel_opt)
+            handle_callees(&proj_path, query, rel_opt, Some(&arguments))
         }
         "blast_radius" | "impact" => {
             let rel_opt = (!rel_path.is_empty()).then_some(rel_path);
@@ -230,7 +260,8 @@ pub(crate) fn handle(
                     .and_then(|t| t.as_str())
                     .unwrap_or("")
             };
-            handle_data_flow(&proj_path, target)
+            let rel_opt = (!rel_path.is_empty()).then_some(rel_path);
+            handle_data_flow(&proj_path, target, rel_opt)
         }
         _ => return Err((-32602, format!("Unknown project_context operation '{}'.", op))),
     };

@@ -206,11 +206,12 @@ fn test_post_edit_cross_dir_base_multi_base_and_symmetric_clone_dedup() {
             params![src, tgt],
         ).unwrap();
     }
+    let active_model = crate::ml::embeddings::code_model::active_code_embedding_model_id(&temp);
     let vec_bytes: Vec<u8> = [1.0f32, 0.0, 0.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
     for id in ["pp", "st"] {
         conn.execute(
-            "INSERT INTO symbol_vectors (symbol_id, vector, model_version, created_at) VALUES (?1, ?2, 'test', 1)",
-            params![id, vec_bytes],
+            "INSERT INTO symbol_vectors (symbol_id, vector, model_version, created_at) VALUES (?1, ?2, ?3, 1)",
+            params![id, vec_bytes, active_model],
         ).unwrap();
     }
     drop(conn);
@@ -273,13 +274,14 @@ fn test_post_edit_struct_advisory_and_overloaded_clone_detection() {
         "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, confidence, category) VALUES ('old', 'tr', 'implements_trait', 1.0, 1.0, 'structural')",
         [],
     ).unwrap();
+    let active_model = crate::ml::embeddings::code_model::active_code_embedding_model_id(&temp);
     let vec_a: Vec<u8> = [1.0f32, 0.0, 0.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
     let vec_b: Vec<u8> = [0.0f32, 1.0, 0.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
     // First overload pair (ov1 vs nv1) has similarity 0.0; second (ov2 vs nv1) has similarity 1.0.
     for (id, vec) in [("ov1", &vec_a), ("ov2", &vec_b), ("nv1", &vec_b)] {
         conn.execute(
-            "INSERT INTO symbol_vectors (symbol_id, vector, model_version, created_at) VALUES (?1, ?2, 'test', 1)",
-            params![id, vec],
+            "INSERT INTO symbol_vectors (symbol_id, vector, model_version, created_at) VALUES (?1, ?2, ?3, 1)",
+            params![id, vec, active_model],
         ).unwrap();
     }
     drop(conn);
@@ -367,12 +369,13 @@ fn test_dedup_prefers_abstraction_go_struct_and_max_overload_similarity() {
         "INSERT INTO symbol_edges (source_id, target_id, edge_type, weight, confidence, category) VALUES ('old', 'if', 'implements_trait', 1.0, 1.0, 'structural')",
         [],
     ).unwrap();
+    let active_model = crate::ml::embeddings::code_model::active_code_embedding_model_id(&temp);
     let v_89: Vec<u8> = [0.89f32, 0.456, 0.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
     let v_100: Vec<u8> = [1.0f32, 0.0, 0.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
     for (id, vec) in [("ov1", &v_89), ("ov2", &v_100), ("nv1", &v_100)] {
         pconn.execute(
-            "INSERT INTO symbol_vectors (symbol_id, vector, model_version, created_at) VALUES (?1, ?2, 'test', 1)",
-            params![id, vec],
+            "INSERT INTO symbol_vectors (symbol_id, vector, model_version, created_at) VALUES (?1, ?2, ?3, 1)",
+            params![id, vec, active_model],
         ).unwrap();
     }
     drop(pconn);

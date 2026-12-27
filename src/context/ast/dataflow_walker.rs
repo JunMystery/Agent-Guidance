@@ -248,9 +248,8 @@ fn extract_arguments_from_call(
         } else if let Some(p) = alias_map.get(expr_text) {
             (p.clone(), "intermediate_var".to_string())
         } else if expr_text.contains('.') {
-            let base = expr_text.split('.').next().unwrap_or(expr_text);
-            let s = if params.contains(base) { base } else { alias_map.get(base).map(|s| s.as_str()).unwrap_or(base) };
-            (s.to_string(), "field_access".to_string())
+            let selector: String = expr_text.chars().take(64).collect();
+            (selector, "field_access".to_string())
         } else {
             (expr_text.to_string(), "direct_param".to_string())
         };

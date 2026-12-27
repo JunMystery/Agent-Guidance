@@ -4,7 +4,9 @@ use crate::context::cache::project_snapshot;
 use crate::mcp::state::ServerState;
 use super::{detect_project_architecture, detect_project_path, ensure_indexed, ensure_not_cancelled};
 pub use super::pipeline_fast_path::infer_or_normalize_phase;
-use super::pipeline_fast_path::{build_fast_path_response, is_continuation_task, is_minor_task};
+use super::pipeline_fast_path::{
+    build_fast_path_response, is_continuation_task, is_minor_task, is_read_only_inspection_task,
+};
 
 pub(crate) fn handle(
     arguments: Value,
@@ -246,11 +248,15 @@ pub(crate) fn handle(
     };
 
     let should_bundle_skills = matches!(raw_phase, None | Some("plan"));
-    let skills_section = if should_bundle_skills {
+    let skip_readonly_skills =
+        is_read_only_inspection_task(&effective_task) && task_intent.mentioned_skills.is_empty();
+    let skills_section = if should_bundle_skills && !skip_readonly_skills {
         match super::guidance_search::handle_search(&arguments, &effective_task, state) {
             Ok(out) => format!("\n\n{}", out),
             Err(_) => String::new(),
         }
+    } else if should_bundle_skills && skip_readonly_skills {
+        "\n\n> Read-only inspection detected; skipped skill proposal (call `guidance(operation=\"search\")` explicitly if domain guidance is needed).".to_string()
     } else {
         String::new()
     };
@@ -317,18 +323,22 @@ mod tests {
         assert_eq!(infer_or_normalize_phase(Some("verify"), "any task"), "test");
         assert_eq!(infer_or_normalize_phase(Some("audit"), "any task"), "review");
 
-        // Auto inference from task when phase is plan or empty
-        assert_eq!(infer_or_normalize_phase(Some("plan"), "Fix crash on startup"), "fix");
-        assert_eq!(infer_or_normalize_phase(Some("plan"), "Sửa lỗi crash"), "fix");
-        assert_eq!(infer_or_normalize_phase(Some("plan"), "Write unit test for auth"), "test");
-        assert_eq!(infer_or_normalize_phase(Some("plan"), "Code review for security"), "review");
-        assert_eq!(infer_or_normalize_phase(Some("plan"), "Refactor scanner into sub-modules"), "refactor");
-        assert_eq!(infer_or_normalize_phase(Some("plan"), "Triển khai tính năng mới"), "build");
+        // Explicit phase="plan" is honored strictly even when task mentions fix/error/audit
+        assert_eq!(infer_or_normalize_phase(Some("plan"), "Fix crash on startup"), "plan");
+        assert_eq!(infer_or_normalize_phase(Some("plan"), "Code review for security audit"), "plan");
+
+        // Auto inference from task applies when phase is omitted (None)
+        assert_eq!(infer_or_normalize_phase(None, "Fix crash on startup"), "fix");
+        assert_eq!(infer_or_normalize_phase(None, "Sửa lỗi crash"), "fix");
+        assert_eq!(infer_or_normalize_phase(None, "Write unit test for auth"), "test");
+        assert_eq!(infer_or_normalize_phase(None, "Code review for security"), "review");
+        assert_eq!(infer_or_normalize_phase(None, "Refactor scanner into sub-modules"), "refactor");
+        assert_eq!(infer_or_normalize_phase(None, "Triển khai tính năng mới"), "build");
 
         // Explicit plan in task preserves plan
-        assert_eq!(infer_or_normalize_phase(Some("plan"), "Lên kế hoạch sửa lỗi crash"), "plan");
-        assert_eq!(infer_or_normalize_phase(Some("plan"), "Design architecture for payment"), "plan");
-        assert_eq!(infer_or_normalize_phase(Some("plan"), "general planning task"), "plan");
+        assert_eq!(infer_or_normalize_phase(None, "Lên kế hoạch sửa lỗi crash"), "plan");
+        assert_eq!(infer_or_normalize_phase(None, "Design architecture for payment"), "plan");
+        assert_eq!(infer_or_normalize_phase(None, "general planning task"), "plan");
     }
 
     #[test]
@@ -355,6 +365,22 @@ mod tests {
         assert!(out.contains("Skill Search Results"));
         assert!(out.contains("sql-safety"));
         assert!(!out.contains("Call `guidance(operation=\"search\""));
+
+        let ro_dir = std::env::temp_dir().join(format!("pipeline_ro_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ro_dir);
+        std::fs::create_dir_all(&ro_dir).unwrap();
+        let ro_out = handle(
+            serde_json::json!({
+                "task": "Read-only trace of JWTMiddleware data flow without editing",
+                "project_path": ro_dir.to_str().unwrap(),
+                "phase": "plan"
+            }),
+            &mut ServerState::new(),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&ro_dir);
+        assert!(ro_out.contains("Active Phase: plan"), "explicit plan hijacked: {ro_out}");
+        assert!(ro_out.contains("skipped skill proposal"), "read-only skill noise not suppressed: {ro_out}");
     }
 
     #[test]

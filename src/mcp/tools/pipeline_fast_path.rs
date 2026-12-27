@@ -14,6 +14,7 @@ fn contains_any_word(haystack: &str, needles: &[&str]) -> bool {
 pub fn infer_or_normalize_phase(raw_phase: Option<&str>, task: &str) -> String {
     let raw = raw_phase.unwrap_or("").trim().to_lowercase();
     match raw.as_str() {
+        "plan" | "planning" => return "plan".to_string(),
         "build" | "implement" | "code" | "create" => return "build".to_string(),
         "test" | "verify" | "test_recheck" | "testing" => return "test".to_string(),
         "debug" | "fix" | "bugfix" | "patch" => return "fix".to_string(),
@@ -112,7 +113,8 @@ pub fn is_minor_task(task: &str, arguments: &Value) -> bool {
     // 3. Heuristic fast-path rejects tasks pairing doc keywords with major implementation verbs.
     let major_verbs = [
         "implement", "build", "create", "integrate", "webhook", "oauth", "billing",
-        "deploy", "auth", "triển khai", "xây dựng", "tích hợp",
+        "deploy", "auth", "bug", "bugs", "commit", "push", "tag", "release",
+        "benchmark", "ci", "cd", "triển khai", "xây dựng", "tích hợp",
     ];
     if contains_any_word(&t, &major_verbs) {
         return false;
@@ -128,6 +130,36 @@ pub fn is_minor_task(task: &str, arguments: &Value) -> bool {
         "sửa chú thích", "sửa readme", "sửa typo", "chỉnh tài liệu",
     ];
     contains_any_word(&t, &positive_keywords)
+}
+
+/// Detects strictly read-only inspection/tracing queries so Turn 1 skips noisy skill proposals.
+pub fn is_read_only_inspection_task(task: &str) -> bool {
+    let t = task.trim().to_lowercase();
+    if t.is_empty() {
+        return false;
+    }
+    let has_readonly_marker = contains_any_word(
+        &t,
+        &[
+            "read-only", "read only", "without editing", "inspect", "trace",
+            "blast radius", "who calls", "find callers", "list callers", "data flow",
+            "explain", "how does", "where is", "summarize", "locate", "find all",
+            "list", "overview", "understand", "show me",
+            "chỉ đọc", "không sửa", "giải thích", "ở đâu", "tìm tất cả",
+        ],
+    );
+    if !has_readonly_marker {
+        return false;
+    }
+    let has_action_verb = contains_any_word(
+        &t,
+        &[
+            "fix", "implement", "build", "create", "add", "refactor", "migrate",
+            "write", "edit", "update", "delete", "optimize", "security", "audit",
+            "vulnerability", "exploit", "test", "tests", "sửa", "triển khai", "thêm", "xóa",
+        ],
+    );
+    !has_action_verb
 }
 
 /// Detects short continuation/resume prompts so an active approved plan is not wiped.
@@ -150,7 +182,7 @@ pub fn build_fast_path_response(task: &str, proj_path: &Path) -> String {
     format!(
         "# Task Pipeline Activated [Minor Task Fast-Path Exemption]\n\n\
         Task: {} | Workspace: `{}` | Stage: `Build` (`plan_approved: true`, `is_fast_path: true`)\n\
-        Bypassed: skill proposal & plan file. Authorize via `project_context(read, authorize=true)` or `workflow_gate(authorize_edit)` (max 1 code and up to 3 doc/config files, project-adaptive soft cohesion; verify code edits).\n",
+        Bypassed: skill proposal & plan file. Authorize via `project_context(read, authorize=true)` or `workflow_gate(authorize_edit)` (max 1 code, 1 paired test, and up to 3 doc/config files, project-adaptive soft cohesion; verify code edits).\n",
         task,
         proj_path.display()
     )
@@ -175,11 +207,19 @@ mod tests {
             ("Update docs and rewrite architecture", json!({}), false),
             ("Refactor database schema", json!({"is_minor": true}), false),
             ("Implement OAuth2 billing webhook and update docs", json!({}), false),
+            ("Fix remaining bugs, benchmark, update docs, commit and push CI/CD", json!({}), false),
+            ("Update docs and tag release v2.1.4", json!({}), false),
         ] {
             assert_eq!(is_minor_task(task, &args), expected, "task={task:?} args={args}");
         }
         assert!(is_continuation_task("continue"));
         assert!(is_continuation_task("tiếp tục làm checklist"));
         assert!(!is_continuation_task("Build a completely new billing dashboard service"));
+        assert!(is_read_only_inspection_task("Read-only trace of JWTMiddleware data flow"));
+        assert!(is_read_only_inspection_task("Find callers and blast radius of helper without editing"));
+        assert!(is_read_only_inspection_task("How does the request router authenticate tokens"));
+        assert!(!is_read_only_inspection_task("Inspect and fix JWT authentication middleware"));
+        assert!(!is_read_only_inspection_task("Read-only security vulnerability audit of auth"));
+        assert!(!is_read_only_inspection_task("Overview of security audit findings"));
     }
 }

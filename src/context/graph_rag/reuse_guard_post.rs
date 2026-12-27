@@ -10,7 +10,10 @@ use crate::context::ast::{
 use crate::context::db::{CodeGraphDb, bytes_to_f32_vec};
 use crate::mcp::tools::gate_exemptions::is_exempt_from_loc_limit;
 
-use super::reusability::{ClonePairKey, canonical_clone_key, compute_cosine_similarity};
+use super::reusability::{
+    ClonePairKey, canonical_clone_key, compute_cosine_similarity, is_os_build_sibling_pair,
+    is_role_mismatched_clone,
+};
 use super::reuse_guard::{
     IndexedSym, contains_word_ci, is_abstraction_indexed, is_abstraction_symbol,
     is_concrete_type_sym, is_go_struct_sig, load_impl_edges, load_indexed_symbols,
@@ -68,7 +71,11 @@ fn build_dir_bases<'a>(db: &CodeGraphDb, all_syms: &'a [IndexedSym]) -> DirBaseI
     let mut inserted: HashSet<(String, &str)> = HashSet::new();
     for sym in all_syms {
         let count = impl_counts.get(&sym.id).copied().unwrap_or(0);
-        if count < 1 || !is_abstraction_indexed(sym, count) {
+        // Require explicit abstraction signal (trait/interface/abstract/Base*) or >=2 implementors
+        // so concrete UI components extended once do not spam unrelated sibling files.
+        let is_explicit_abs =
+            is_abstraction_symbol(&sym.name, &sym.kind, Some(sym.signature.as_str()), 0);
+        if count < 1 || !is_abstraction_indexed(sym, count) || (!is_explicit_abs && count < 2) {
             continue;
         }
         let own_dir = normalize_cmp(&parent_dir_of(&sym.file_path));
@@ -227,21 +234,28 @@ fn collect_missing_inheritance_advisories(
     advisories
 }
 
-fn collect_vector_clone_advisories(db: &CodeGraphDb, touched_files: &[String]) -> Vec<String> {
+fn collect_vector_clone_advisories(
+    proj_path: &Path,
+    db: &CodeGraphDb,
+    touched_files: &[String],
+) -> Vec<String> {
     let touched_set: HashSet<String> = touched_files.iter().map(|f| normalize_cmp(f)).collect();
     if touched_set.is_empty() {
         return Vec::new();
     }
+    let active_model =
+        crate::ml::embeddings::code_model::active_code_embedding_model_id(proj_path);
     let Ok(mut stmt) = db.conn.prepare(
         "SELECT s.name, s.kind, s.file_path, s.signature, sv.vector
          FROM symbols s
          JOIN symbol_vectors sv ON s.id = sv.symbol_id
-         WHERE s.kind IN ('function', 'method', 'class', 'struct', 'record', 'type')
+         WHERE sv.model_version = ?1
+           AND s.kind IN ('function', 'method', 'class', 'struct', 'record', 'type')
          ORDER BY s.id ASC",
     ) else {
         return Vec::new();
     };
-    let Ok(rows) = stmt.query_map([], |row| {
+    let Ok(rows) = stmt.query_map(rusqlite::params![active_model], |row| {
         let raw: Vec<u8> = row.get(4)?;
         Ok((
             row.get::<_, String>(0)?,
@@ -268,13 +282,18 @@ fn collect_vector_clone_advisories(db: &CodeGraphDb, touched_files: &[String]) -
             continue;
         }
         let is_type_a = is_concrete_type_sym(kind_a, sig_a);
+        let threshold: f32 = if is_type_a { 0.92 } else { 0.88 };
         for (name_b, kind_b, file_b, sig_b, vec_b) in &entries {
             let cmp_b = normalize_cmp(file_b);
-            if cmp_a == cmp_b || is_type_a != is_concrete_type_sym(kind_b, sig_b) {
+            if cmp_a == cmp_b
+                || is_type_a != is_concrete_type_sym(kind_b, sig_b)
+                || is_os_build_sibling_pair(Some(proj_path), file_a, file_b)
+                || is_role_mismatched_clone(name_a, name_b)
+            {
                 continue;
             }
             let sim = compute_cosine_similarity(vec_a, vec_b);
-            if sim >= 0.88 {
+            if sim >= threshold {
                 let (pair_key, _) = canonical_clone_key(&cmp_a, name_a, &cmp_b, name_b);
                 let msg = format!(
                     "- Semantic duplicate ({:.0}% match): `{}` (`{}`) vs `{}` (`{}`). Consider reusing or extracting a shared abstraction.",
@@ -315,6 +334,6 @@ pub fn collect_post_edit_reuse_advisories(
         return Vec::new();
     };
     let mut out = collect_missing_inheritance_advisories(proj_path, &db, touched_files);
-    out.extend(collect_vector_clone_advisories(&db, touched_files));
+    out.extend(collect_vector_clone_advisories(proj_path, &db, touched_files));
     out
 }

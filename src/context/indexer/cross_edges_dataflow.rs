@@ -89,25 +89,30 @@ pub fn resolve_dataflow_edges(
             continue;
         };
 
-        // Resolve callee ID from exact call edge at this call line (matching callee_name if multiple calls on line)
-        let callee_id = call_edge_map.get(&(c_id.clone(), arg.call_line)).and_then(|targets| {
-            if targets.len() == 1 {
-                Some(targets[0].clone())
-            } else {
-                targets.iter()
-                    .find(|t| t.contains(&format!("::{}", arg.callee_name)) || t.ends_with(&arg.callee_name))
-                    .or_else(|| targets.first())
+        // Resolve callee ID strictly by matching callee_name against edges at this call line
+        let callee_id = call_edge_map
+            .get(&(c_id.clone(), arg.call_line))
+            .and_then(|targets| {
+                targets
+                    .iter()
+                    .find(|t| matches_callee_id(t, &arg.callee_name, &id_to_meta))
                     .cloned()
-            }
-        }).or_else(|| {
-            name_to_syms.get(&arg.callee_name).and_then(|cands| {
-                if cands.len() == 1 {
-                    Some(cands[0].id.clone())
-                } else {
-                    cands.iter().find(|c| c.file_path == file_path).map(|c| c.id.clone())
-                }
             })
-        });
+            .or_else(|| {
+                name_to_syms.get(&arg.callee_name).and_then(|cands| {
+                    if cands.len() == 1 {
+                        let single = &cands[0];
+                        let same_ext = Path::new(&single.file_path).extension()
+                            == Path::new(&file_path).extension();
+                        same_ext.then(|| single.id.clone())
+                    } else {
+                        cands
+                            .iter()
+                            .find(|c| c.file_path == file_path)
+                            .map(|c| c.id.clone())
+                    }
+                })
+            });
 
         let Some(target_id) = callee_id else {
             continue;
@@ -148,6 +153,21 @@ pub fn resolve_dataflow_edges(
     Ok(count)
 }
 
+fn matches_callee_id(
+    target_id: &str,
+    callee_name: &str,
+    id_to_meta: &HashMap<&str, (&str, &str)>,
+) -> bool {
+    if let Some(&(_, sym_name)) = id_to_meta.get(target_id) {
+        return sym_name == callee_name;
+    }
+    target_id
+        .split("::")
+        .any(|seg| seg == callee_name)
+        || target_id.ends_with(&format!("#{}", callee_name))
+        || target_id.ends_with(&format!(".{}", callee_name))
+}
+
 fn resolve_target_param(
     target_id: &str,
     arg_index: usize,
@@ -161,4 +181,20 @@ fn resolve_target_param(
                     return param.name.clone();
                 }
     format!("arg{}", arg_index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_matches_callee_id_exact_segment() {
+        let mut meta = HashMap::new();
+        meta.insert("src/a.rs::function::foo::L1", ("src/a.rs", "foo"));
+        meta.insert("src/a.rs::function::foo_bar::L5", ("src/a.rs", "foo_bar"));
+        assert!(matches_callee_id("src/a.rs::function::foo::L1", "foo", &meta));
+        assert!(!matches_callee_id("src/a.rs::function::foo_bar::L5", "foo", &meta));
+        assert!(matches_callee_id("src/b.rs::bar", "bar", &meta));
+        assert!(!matches_callee_id("src/b.rs::bar_baz", "bar", &meta));
+    }
 }

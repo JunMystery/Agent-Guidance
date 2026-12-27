@@ -84,6 +84,91 @@ pub fn compute_cosine_similarity(v1: &[f32], v2: &[f32]) -> f32 {
     }
 }
 
+const OS_BUILD_SUFFIXES: &[&str] = &[
+    "_unix", "_windows", "_linux", "_darwin", "_bsd", "_android", "_ios",
+    "_js", "_wasm", "_plan9", "_solaris", "_freebsd", "_openbsd", "_netbsd",
+];
+
+fn split_os_build_stem(rel_path: &str) -> Option<(String, String)> {
+    let norm = normalize_rel(rel_path);
+    let (dir, fname) = norm.rsplit_once('/').map_or(("", norm.as_str()), |(d, f)| (d, f));
+    let stem = fname.rsplit_once('.').map_or(fname, |(s, _)| s).to_ascii_lowercase();
+    for sfx in OS_BUILD_SUFFIXES {
+        if let Some(base) = stem.strip_suffix(sfx)
+            && !base.is_empty()
+        {
+            return Some((format!("{}/{}", dir, base).to_ascii_lowercase(), (*sfx).to_string()));
+        }
+    }
+    None
+}
+
+fn has_go_build_constraint(project_path: &Path, rel_path: &str) -> Option<String> {
+    if !rel_path.to_ascii_lowercase().ends_with(".go") {
+        return None;
+    }
+    let content = std::fs::read_to_string(project_path.join(rel_path)).ok()?;
+    for line in content.lines().take(12) {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("//go:build") {
+            return Some(rest.trim().to_string());
+        }
+        if let Some(rest) = trimmed.strip_prefix("// +build") {
+            return Some(rest.trim().to_string());
+        }
+        if trimmed.starts_with("package ") {
+            break;
+        }
+    }
+    None
+}
+
+/// Returns true when two files are platform-specific build-tag siblings (e.g. `foo_unix.go` vs `foo_windows.go`).
+pub(super) fn is_os_build_sibling_pair(
+    project_path: Option<&Path>,
+    file_a: &str,
+    file_b: &str,
+) -> bool {
+    if let (Some((base_a, sfx_a)), Some((base_b, sfx_b))) =
+        (split_os_build_stem(file_a), split_os_build_stem(file_b))
+        && base_a == base_b
+        && sfx_a != sfx_b
+    {
+        return true;
+    }
+    if let Some(root) = project_path
+        && let (Some(tag_a), Some(tag_b)) = (
+            has_go_build_constraint(root, file_a),
+            has_go_build_constraint(root, file_b),
+        )
+        && tag_a != tag_b
+    {
+        let dir_a = normalize_rel(file_a).rsplit_once('/').map(|(d, _)| d.to_ascii_lowercase());
+        let dir_b = normalize_rel(file_b).rsplit_once('/').map(|(d, _)| d.to_ascii_lowercase());
+        if dir_a == dir_b {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_request_handler_name(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    low.starts_with("handle") || low.ends_with("handler") || low.ends_with("endpoint")
+}
+
+fn is_small_header_helper_name(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    (low.starts_with("set") || low.starts_with("write") || low.starts_with("add") || low.starts_with("apply"))
+        && (low.contains("header") || low.contains("cors"))
+}
+
+/// Filters noisy clone pairs matching an HTTP/request handler against a small header utility.
+pub(super) fn is_role_mismatched_clone(name_a: &str, name_b: &str) -> bool {
+    (is_request_handler_name(name_a) && is_small_header_helper_name(name_b))
+        || (is_request_handler_name(name_b) && is_small_header_helper_name(name_a))
+}
+
 pub(super) type ClonePairKey = ((String, String), (String, String));
 
 pub(super) fn canonical_clone_key(
@@ -101,7 +186,36 @@ pub(super) fn canonical_clone_key(
     }
 }
 
+#[cfg(test)]
 pub fn analyze_project_reusability(project_path: &Path) -> Result<String> {
+    analyze_project_reusability_for_query(project_path, None)
+}
+
+fn query_tokens(query: Option<&str>) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "that", "this", "from", "into", "are", "how",
+        "find", "audit", "check", "reuse", "reusable", "shared", "duplicate", "clone", "code",
+    ];
+    query
+        .unwrap_or("")
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .map(|w| w.to_ascii_lowercase())
+        .filter(|w| w.len() >= 2 && !STOP.contains(&w.as_str()))
+        .collect()
+}
+
+fn token_score(tokens: &[String], fields: &[&str]) -> usize {
+    if tokens.is_empty() {
+        return 0;
+    }
+    let hay = fields.join(" ").to_ascii_lowercase();
+    tokens.iter().filter(|t| hay.contains(t.as_str())).count()
+}
+
+pub fn analyze_project_reusability_for_query(
+    project_path: &Path,
+    query: Option<&str>,
+) -> Result<String> {
     let db = CodeGraphDb::open_for_project(project_path)?;
 
     // 1. Fetch symbols & compute fan-in / inheritance topology
@@ -228,6 +342,8 @@ pub fn analyze_project_reusability(project_path: &Path) -> Result<String> {
         }
     }
 
+    let q_tokens = query_tokens(query);
+    let clone_threshold: f32 = if q_tokens.len() >= 2 { 0.92 } else { 0.88 };
     let mut best_pairs: HashMap<ClonePairKey, SemanticClonePair> = HashMap::new();
     let count = symbol_vectors.len();
     for i in 0..count {
@@ -239,9 +355,13 @@ pub fn analyze_project_reusability(project_path: &Path) -> Result<String> {
 
             let cmp_a = normalize_cmp(file_a);
             let cmp_b = normalize_cmp(file_b);
-            if cmp_a != cmp_b && same_group {
+            if cmp_a != cmp_b
+                && same_group
+                && !is_os_build_sibling_pair(Some(project_path), file_a, file_b)
+                && !is_role_mismatched_clone(name_a, name_b)
+            {
                 let sim = compute_cosine_similarity(vec_a, vec_b);
-                if sim >= 0.88 {
+                if sim >= clone_threshold {
                     let (pair_key, swapped) = canonical_clone_key(&cmp_a, name_a, &cmp_b, name_b);
                     let (sym_a, f_a, sym_b, f_b) = if swapped {
                         (name_b, file_b, name_a, file_a)
@@ -260,10 +380,7 @@ pub fn analyze_project_reusability(project_path: &Path) -> Result<String> {
                                 symbol_b: sym_b.clone(),
                                 file_b: f_b.clone(),
                                 similarity: sim,
-                                recommendation: format!(
-                                    "Consider extending/extracting into shared module (e.g. `shared/{}` or common base)",
-                                    sym_a
-                                ),
+                                recommendation: "Review for shared helper or common abstraction".to_string(),
                             },
                         );
                     }
@@ -281,6 +398,57 @@ pub fn analyze_project_reusability(project_path: &Path) -> Result<String> {
             .then_with(|| a.file_b.cmp(&b.file_b))
             .then_with(|| a.symbol_b.cmp(&b.symbol_b))
     });
+
+    if !q_tokens.is_empty() {
+        let mut f_abs: Vec<BaseAbstractionEntry> = base_abstractions
+            .iter()
+            .filter(|a| token_score(&q_tokens, &[&a.name, &a.file_path, &a.signature]) > 0)
+            .cloned()
+            .collect();
+        f_abs.sort_by(|a, b| {
+            token_score(&q_tokens, &[&b.name, &b.file_path, &b.signature])
+                .cmp(&token_score(&q_tokens, &[&a.name, &a.file_path, &a.signature]))
+                .then_with(|| b.implementor_count.cmp(&a.implementor_count))
+        });
+
+        let mut f_syms: Vec<ReusableSymbol> = reusable_symbols
+            .iter()
+            .filter(|s| token_score(&q_tokens, &[&s.name, &s.file_path]) > 0)
+            .cloned()
+            .collect();
+        f_syms.sort_by(|a, b| {
+            token_score(&q_tokens, &[&b.name, &b.file_path])
+                .cmp(&token_score(&q_tokens, &[&a.name, &a.file_path]))
+                .then_with(|| b.reusability_score.total_cmp(&a.reusability_score))
+        });
+
+        let mut f_clones: Vec<SemanticClonePair> = clone_pairs
+            .iter()
+            .filter(|c| token_score(&q_tokens, &[&c.symbol_a, &c.file_a, &c.symbol_b, &c.file_b]) > 0)
+            .cloned()
+            .collect();
+        f_clones.sort_by(|a, b| {
+            token_score(&q_tokens, &[&b.symbol_a, &b.file_a, &b.symbol_b, &b.file_b])
+                .cmp(&token_score(&q_tokens, &[&a.symbol_a, &a.file_a, &a.symbol_b, &a.file_b]))
+                .then_with(|| b.similarity.total_cmp(&a.similarity))
+        });
+
+        let q_label = query.unwrap_or("").trim();
+        if !f_abs.is_empty() || !f_syms.is_empty() || !f_clones.is_empty() {
+            let mut out = format!(
+                "> Filtered by query `{}` (matched {} base(s), {} shared symbol(s), {} clone pair(s))\n\n",
+                q_label, f_abs.len(), f_syms.len(), f_clones.len()
+            );
+            out.push_str(&format_reusable_report(&f_abs, &f_syms, &f_clones));
+            return Ok(out);
+        }
+        let mut out = format!(
+            "> No direct matches for query `{}` — showing top global reusable candidates:\n\n",
+            q_label
+        );
+        out.push_str(&format_reusable_report(&base_abstractions, &reusable_symbols, &clone_pairs));
+        return Ok(out);
+    }
 
     Ok(format_reusable_report(&base_abstractions, &reusable_symbols, &clone_pairs))
 }
@@ -329,7 +497,12 @@ pub fn format_reusable_report(
     }
 
     if !clone_pairs.is_empty() {
-        out.push_str("### Potential Duplicate Logic / Semantic Clones (DRY Warning)\n\n");
+        let heading = if clone_pairs.len() > 10 {
+            format!("### Potential Duplicate Logic / Semantic Clones (Showing 10 of {} clone pair(s))\n\n", clone_pairs.len())
+        } else {
+            "### Potential Duplicate Logic / Semantic Clones (DRY Warning)\n\n".to_string()
+        };
+        out.push_str(&heading);
         out.push_str("| Function A | Function B | Semantic Similarity | Recommended Action |\n");
         out.push_str("|---|---|---|---|\n");
         for clone in clone_pairs.iter().take(10) {
@@ -465,6 +638,32 @@ mod tests {
         assert!(report.contains("| `StreamSink` | `src/sink.hpp` | `class` | 1 | `class StreamSink` |"), "abstract C++ class missing: {report}");
         assert!(!report.contains("| `StreamSink` | `src/sink.hpp` | `class` | 1 | No |"), "implements_trait inflated fan_in: {report}");
         assert!(report.contains("| `formatId` | `src/util.java` | `method` | 1 | No | 3.5 |"), "public visibility missing in score: {report}");
+
+        let filtered = analyze_project_reusability_for_query(&temp, Some("formatId")).unwrap();
+        assert!(filtered.contains("Filtered by query `formatId`") && filtered.contains("formatId") && !filtered.contains("StreamSink"), "query filter failed: {filtered}");
+        let fallback = analyze_project_reusability_for_query(&temp, Some("completelyUnmatchedToken")).unwrap();
+        assert!(fallback.contains("No direct matches for query") && fallback.contains("StreamSink"), "fallback failed: {fallback}");
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_clone_filters_os_siblings_role_mismatch_and_cap_header() {
+        assert!(is_os_build_sibling_pair(None, "pkg/diskfree_unix.go", "pkg/diskfree_windows.go"));
+        assert!(!is_os_build_sibling_pair(None, "pkg/diskfree_unix.go", "pkg/other_windows.go"));
+        assert!(is_role_mismatched_clone("HandleSubmit", "setJSONHeaders"));
+        assert!(!is_role_mismatched_clone("HandleSubmit", "HandleUpdate"));
+
+        let clones: Vec<SemanticClonePair> = (0..12)
+            .map(|i| SemanticClonePair {
+                symbol_a: format!("fnA{i}"),
+                file_a: format!("src/a{i}.rs"),
+                symbol_b: format!("fnB{i}"),
+                file_b: format!("src/b{i}.rs"),
+                similarity: 0.95,
+                recommendation: "Review".to_string(),
+            })
+            .collect();
+        let report = format_reusable_report(&[], &[], &clones);
+        assert!(report.contains("Showing 10 of 12 clone pair(s)"), "got: {report}");
     }
 }
