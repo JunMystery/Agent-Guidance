@@ -42,8 +42,12 @@ impl ConfigWatcher {
 
     pub fn update(&self, new_config: AppConfig) -> anyhow::Result<()> {
         save_config(&new_config)?;
+        let is_remote = new_config.server.is_remote();
         let arc_config = Arc::new(new_config);
         let _ = self.tx.send_replace(arc_config);
+        if is_remote {
+            crate::ml::unload_local_ml_models();
+        }
         Ok(())
     }
 
@@ -67,8 +71,12 @@ impl ConfigWatcher {
                         last_modified = current_modified;
                         match load_config() {
                             Ok(fresh) => {
+                                let is_remote = fresh.server.is_remote();
                                 info!("Config file changed on disk, reloading settings");
                                 let _ = tx.send_replace(Arc::new(fresh));
+                                if is_remote {
+                                    crate::ml::unload_local_ml_models();
+                                }
                             }
                             Err(e) => {
                                 warn!("Failed to reload modified config file: {}", e);

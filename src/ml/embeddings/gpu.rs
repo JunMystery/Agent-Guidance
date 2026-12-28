@@ -107,8 +107,24 @@ pub fn gpu_batch_cosine_similarity(query: &[f32], targets: &[Vec<f32>], device: 
     Ok(scores.squeeze(0)?.to_vec1::<f32>()?)
 }
 
+fn should_skip_eager_warmup(is_remote: bool, disable_ml_env: Option<&str>) -> bool {
+    is_remote
+        || disable_ml_env
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
 /// Eagerly warm up and preload both the Embedding Model, Cross-Encoder, and Skill Matrix (VRAM or RAM).
 pub fn eager_vram_warmup() -> Result<()> {
+    let is_remote = crate::config::current_config().server.is_remote();
+    let disable_env = std::env::var("AGENT_GUIDANCE_DISABLE_ML").ok();
+    if should_skip_eager_warmup(is_remote, disable_env.as_deref()) {
+        if is_remote {
+            info!("[ML Residency] Eager warmup bypassed in Remote Client mode (Zero-ML Client Invariant)");
+        } else {
+            info!("[ML Residency] Eager warmup bypassed via AGENT_GUIDANCE_DISABLE_ML");
+        }
+        return Ok(());
+    }
     info!("[ML Residency] Initializing Eager Standby Warmup (GPU/VRAM first, CPU/RAM fallback)...");
     warmup_cache();
     let active_device = match cached_model() {
@@ -121,4 +137,21 @@ pub fn eager_vram_warmup() -> Result<()> {
         active_device
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_skip_eager_warmup;
+
+    #[test]
+    fn test_should_skip_eager_warmup_for_remote_and_disable_env() {
+        assert!(should_skip_eager_warmup(true, None));
+        assert!(should_skip_eager_warmup(true, Some("0")));
+        assert!(should_skip_eager_warmup(false, Some("1")));
+        assert!(should_skip_eager_warmup(false, Some("true")));
+        assert!(should_skip_eager_warmup(false, Some("TRUE")));
+        assert!(!should_skip_eager_warmup(false, None));
+        assert!(!should_skip_eager_warmup(false, Some("0")));
+        assert!(!should_skip_eager_warmup(false, Some("false")));
+    }
 }

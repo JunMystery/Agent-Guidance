@@ -51,6 +51,22 @@ pub struct DashboardAssets;
 
 pub const DEFAULT_DASHBOARD_PORT: u16 = 11997;
 pub(crate) static DASHBOARD_PORT: AtomicU16 = AtomicU16::new(DEFAULT_DASHBOARD_PORT);
+static DASHBOARD_BIND: std::sync::OnceLock<std::sync::RwLock<String>> = std::sync::OnceLock::new();
+
+fn set_active_dashboard_bind(bind_addr: &str) {
+    let lock = DASHBOARD_BIND.get_or_init(|| std::sync::RwLock::new(String::new()));
+    if let Ok(mut guard) = lock.write() {
+        *guard = bind_addr.trim().to_ascii_lowercase();
+    }
+}
+
+pub(crate) fn active_dashboard_bind() -> String {
+    DASHBOARD_BIND
+        .get()
+        .and_then(|l| l.read().ok())
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
 
 pub fn get_dashboard_port() -> u16 {
     DASHBOARD_PORT.load(Ordering::Relaxed)
@@ -62,6 +78,7 @@ pub fn spawn_dashboard_background(port: u16, project_path: Option<String>) {
 
 pub fn spawn_dashboard_background_bind(bind_addr: &str, port: u16, project_path: Option<String>) {
     DASHBOARD_PORT.store(port, Ordering::SeqCst);
+    set_active_dashboard_bind(bind_addr);
     let bind_owned = bind_addr.to_string();
     let _ = std::thread::Builder::new()
         .name("dashboard-background".to_string())
@@ -89,6 +106,7 @@ pub fn run_dashboard_server(port: u16, project_path: Option<String>) -> Result<(
 
 fn run_dashboard_server_bind(bind_addr: &str, port: u16, project_path: Option<String>) -> Result<()> {
     DASHBOARD_PORT.store(port, Ordering::SeqCst);
+    set_active_dashboard_bind(bind_addr);
     let proj_dir = project_path.unwrap_or_else(|| "all".to_string());
 
     let addr = format!("{}:{}", bind_addr, port);

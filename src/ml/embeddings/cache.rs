@@ -243,6 +243,18 @@ pub fn swap_cached_model(new_model: Arc<EmbeddingModel>) {
     super::code_model::clear_code_model_cache();
 }
 
+pub fn unload_cached_model() {
+    let _init = MODEL_INIT_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if let Ok(mut guard) = model_slot().write() {
+        *guard = ModelSlot::Unloaded;
+    }
+    clear_passage_cache();
+    super::code_model::clear_code_model_cache();
+}
+
 pub fn reload_cached_model() -> Result<Arc<EmbeddingModel>, String> {
     let _init = MODEL_INIT_LOCK
         .get_or_init(|| Mutex::new(()))
@@ -619,6 +631,14 @@ mod tests {
             found.contains_key(&name),
             "Unmodified embedded skill should resolve from precomputed vectors"
         );
+    }
+
+    #[test]
+    fn test_unload_local_ml_models_is_idempotent() {
+        crate::ml::unload_local_ml_models();
+        crate::ml::unload_local_ml_models();
+        assert!(try_cached_model().is_none());
+        assert!(crate::ml::cross_encoder::try_cached_cross_encoder().is_none());
     }
 }
 

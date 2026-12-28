@@ -55,21 +55,56 @@ fn configured_dashboard_bind() -> String {
     crate::config::current_config().dashboard.bind.trim().to_ascii_lowercase()
 }
 
-fn host_matches_configured_bind(host: &str) -> bool {
-    let bind = configured_dashboard_bind();
-    if bind.is_empty() || bind == "127.0.0.1" || bind == "localhost" || bind == "::1" || bind == "[::1]" {
-        return false;
-    }
-    let lower = host.trim().to_ascii_lowercase();
-    let host_only = if let Some(rest) = lower.strip_prefix('[') {
-        rest.split(']').next().unwrap_or("")
+fn effective_dashboard_bind() -> String {
+    let active = super::active_dashboard_bind();
+    if !active.is_empty() && !matches!(active.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]") {
+        active
     } else {
-        lower.split(':').next().unwrap_or("")
-    };
-    !host_only.is_empty() && host_only == bind.trim_matches(|c| c == '[' || c == ']')
+        configured_dashboard_bind()
+    }
 }
 
-fn allowed_cors_origin(request: &tiny_http::Request) -> Option<String> {
+fn is_wildcard_bind(bind: &str) -> bool {
+    matches!(bind.trim().to_ascii_lowercase().as_str(), "0.0.0.0" | "::" | "[::]")
+}
+
+fn extract_host_only(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host.split(':').next().unwrap_or("")
+    }
+}
+
+fn host_allowed_for_bind(host: &str, bind: &str, is_remote_client: bool) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if is_loopback_host(&lower) {
+        return true;
+    }
+    let b = bind.trim().to_ascii_lowercase();
+    if b.is_empty() || matches!(b.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]") {
+        return false;
+    }
+    let host_only = extract_host_only(&lower);
+    if host_only.is_empty() {
+        return false;
+    }
+    if is_wildcard_bind(&b) {
+        // Only remote peers (always gated by Bearer auth on /api/*) may use wildcard Host;
+        // loopback DNS-rebinding remains blocked.
+        return is_remote_client;
+    }
+    host_only == b.trim_matches(|c| c == '[' || c == ']')
+}
+
+fn allowed_cors_origin_with_bind(
+    request: &tiny_http::Request,
+    bind: &str,
+    is_remote_client: bool,
+) -> Option<String> {
     let origin = request
         .headers()
         .iter()
@@ -81,25 +116,36 @@ fn allowed_cors_origin(request: &tiny_http::Request) -> Option<String> {
         .find(|h| h.field.equiv("Host"))
         .map(|h| h.value.as_str().trim());
     // Reject DNS-rebinding: when a Host header is present on a loopback listener,
-    // never trust an Origin matching a non-loopback (and non-configured-bind) Host.
+    // never trust an Origin matching a disallowed Host.
     if let Some(h) = host
-        && !is_loopback_host(h) && !host_matches_configured_bind(h) {
-            return None;
-        }
+        && !host_allowed_for_bind(h, bind, is_remote_client)
+    {
+        return None;
+    }
     if is_loopback_origin(&origin) {
         return Some(origin);
     }
     if let Some(h) = host
-        && host_matches_configured_bind(h) {
-            let lower_origin = origin.trim_end_matches('/').to_ascii_lowercase();
-            let lower_host = h.to_ascii_lowercase();
-            if lower_origin == format!("http://{}", lower_host)
-                || lower_origin == format!("https://{}", lower_host)
-            {
-                return Some(origin);
-            }
+        && !is_loopback_host(h)
+        && host_allowed_for_bind(h, bind, is_remote_client)
+    {
+        let lower_origin = origin.trim_end_matches('/').to_ascii_lowercase();
+        let lower_host = h.to_ascii_lowercase();
+        if lower_origin == format!("http://{}", lower_host)
+            || lower_origin == format!("https://{}", lower_host)
+        {
+            return Some(origin);
         }
+    }
     None
+}
+
+fn allowed_cors_origin(request: &tiny_http::Request) -> Option<String> {
+    let is_remote_client = request
+        .remote_addr()
+        .map(|addr| !addr.ip().is_loopback())
+        .unwrap_or(false);
+    allowed_cors_origin_with_bind(request, &effective_dashboard_bind(), is_remote_client)
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -180,18 +226,20 @@ fn check_dashboard_access(request: &tiny_http::Request, path: &str) -> Option<(u
 
     // Block DNS rebinding even without an Origin header: reject non-loopback Host
     // on loopback connections (unless it matches an explicitly configured bind host).
+    let bind = effective_dashboard_bind();
     if !is_remote_client
         && let Some(host) = request
             .headers()
             .iter()
             .find(|h| h.field.equiv("Host"))
             .map(|h| h.value.as_str().trim())
-            && !is_loopback_host(host) && !host_matches_configured_bind(host) {
-                return Some((403, "Forbidden: invalid Host header"));
-            }
+        && !host_allowed_for_bind(host, &bind, is_remote_client)
+    {
+        return Some((403, "Forbidden: invalid Host header"));
+    }
 
     let has_origin = request.headers().iter().any(|h| h.field.equiv("Origin"));
-    if has_origin && allowed_cors_origin(request).is_none() {
+    if has_origin && allowed_cors_origin_with_bind(request, &bind, is_remote_client).is_none() {
         return Some((403, "Forbidden: cross-origin request rejected"));
     }
 
@@ -591,5 +639,50 @@ mod tests {
             .into();
         assert_eq!(check_dashboard_access(&cross, "/api/tool-rules").map(|(s, _)| s), Some(403));
         assert!(check_dashboard_access(&cross, "/index.html").is_none());
+    }
+
+    #[test]
+    fn test_wildcard_bind_remote_cors_and_loopback_dns_rebinding() {
+        assert!(is_wildcard_bind("0.0.0.0"));
+        assert!(is_wildcard_bind("::"));
+        assert!(is_wildcard_bind("[::]"));
+        assert!(!is_wildcard_bind("127.0.0.1"));
+        assert!(!is_wildcard_bind("192.0.2.10"));
+
+        // Loopback DNS-rebinding MUST stay rejected even when bound to 0.0.0.0
+        assert!(!host_allowed_for_bind("evil.com:11999", "0.0.0.0", false));
+        let rebind_wc: tiny_http::Request = tiny_http::TestRequest::new()
+            .with_method(tiny_http::Method::Post)
+            .with_path("/api/ml/apply")
+            .with_header(Header::from_bytes(&b"Host"[..], &b"evil.com:11999"[..]).unwrap())
+            .with_header(Header::from_bytes(&b"Origin"[..], &b"http://evil.com:11999"[..]).unwrap())
+            .into();
+        assert!(allowed_cors_origin_with_bind(&rebind_wc, "0.0.0.0", false).is_none());
+
+        // Remote same-origin allowed for CORS under wildcard bind
+        assert!(host_allowed_for_bind("192.0.2.10:11999", "0.0.0.0", true));
+        let remote_same: tiny_http::Request = tiny_http::TestRequest::new()
+            .with_method(tiny_http::Method::Post)
+            .with_path("/api/ml/apply")
+            .with_header(Header::from_bytes(&b"Host"[..], &b"192.0.2.10:11999"[..]).unwrap())
+            .with_header(Header::from_bytes(&b"Origin"[..], &b"http://192.0.2.10:11999"[..]).unwrap())
+            .into();
+        assert_eq!(
+            allowed_cors_origin_with_bind(&remote_same, "0.0.0.0", true).as_deref(),
+            Some("http://192.0.2.10:11999")
+        );
+
+        // Remote cross-origin MUST still be rejected under wildcard bind
+        let remote_cross: tiny_http::Request = tiny_http::TestRequest::new()
+            .with_method(tiny_http::Method::Post)
+            .with_path("/api/ml/apply")
+            .with_header(Header::from_bytes(&b"Host"[..], &b"192.0.2.10:11999"[..]).unwrap())
+            .with_header(Header::from_bytes(&b"Origin"[..], &b"https://evil.example"[..]).unwrap())
+            .into();
+        assert!(allowed_cors_origin_with_bind(&remote_cross, "0.0.0.0", true).is_none());
+
+        // Concrete bind only allows matching host
+        assert!(host_allowed_for_bind("192.0.2.10:11999", "192.0.2.10", true));
+        assert!(!host_allowed_for_bind("192.0.2.11:11999", "192.0.2.10", true));
     }
 }

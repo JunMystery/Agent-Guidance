@@ -133,6 +133,16 @@ pub fn swap_cached_cross_encoder(new_ce: Arc<CrossEncoder>) {
     }
 }
 
+pub fn unload_cached_cross_encoder() {
+    let _init = CE_INIT_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if let Ok(mut guard) = ce_slot().write() {
+        *guard = CeSlot::Unloaded;
+    }
+}
+
 pub fn reload_cached_cross_encoder() -> Result<Arc<CrossEncoder>, String> {
     let _init = CE_INIT_LOCK
         .get_or_init(|| Mutex::new(()))

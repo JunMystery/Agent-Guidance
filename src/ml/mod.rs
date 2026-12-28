@@ -68,6 +68,12 @@ pub fn inference_pool() -> &'static ThreadPool {
     })
 }
 
+pub fn unload_local_ml_models() {
+    embeddings::cache::unload_cached_model();
+    cross_encoder::unload_cached_cross_encoder();
+    tracing::info!("[ML Engine] Unloaded local ML models and caches (switched to remote mode)");
+}
+
 pub fn download_hf_model_artifacts(
     repo_id: &str,
     explicit_onnx_file: Option<&str>,
