@@ -26,12 +26,12 @@
 ## Should You Use It? (Quick Trade-Off Summary)
 
 - **Tiny 1-file lookups & quick patches**: Native IDE tools are slightly faster on trivial edits; under Rule 2 Hybrid and the compact `7.1 KB` schema, small-task overhead dropped **`52.8%`** vs. `v2.2.0` with `0` spills and `0` errors.
-- **Large polyglot discovery (~227k LOC)**: **`v2.2.2` beat Native on tokens (`-24.5%`), wall time (`-5.6%`), and retrieved bytes (`-16.9%`)** with **`0/6` default IDE spills** (down from `16` in `v2.2.0`), `0` false closure-wrapped clones, implicit `symbol`/`target_symbol` aliases, explicit `ast_only` / `fts_scan` coverage labels, and top-20 fan-in summaries.
-- **Parallel multi-agent work & safety gates**: Per-`conversation_id` `SessionRegistry` isolation delivered **`0` contention errors** (vs. `109` writer errors in `v2.2.0`), and **`0s` zero-wait parent-to-child auto-lease handoff** eliminates fan-out stalls while keeping explicit parent leases and child-vs-child races blocked. **`14/14` safety traps enforced live** (vs. `0/14` Native), including exact `0 -> 1` skip-directive counting.
-- **Optional Remote LAN GPU FP32 offload**: Moving `jina-code-fp32` + `bge-reranker-large` FP32 to a LAN GPU box cuts cold dev-laptop daemon RAM by **`-99.5%` (`5.7 GB -> 31 MB`)** and live hot-swap RAM by **`-96.1%` in `1.77s`**, scores **`100/100`** on Quick Test (`211 texts/s` batch-64 embed), and runs **`-45.0%` faster** than Local Int8 on fresh ambiguous NL discovery (`M1+M2`).
+- **Large polyglot discovery (~227k LOC)**: **Beats Native on tokens (`-24.5%`), wall time (`-5.6%`), and retrieved bytes (`-16.9%`)** with **`0` IDE spills** (even on opt-in `limit=200` via the `8 KB` edge-list cap in `v2.2.3`), `0` `reusable` timeouts at `4,992` vectors, implicit `symbol`/`target_symbol` aliases, explicit `ast_only` / `fts_scan` coverage labels, and top-20 fan-in summaries.
+- **Parallel multi-agent work & safety gates**: Per-`conversation_id` `SessionRegistry` isolation delivered **`0` contention errors** (vs. `109` writer errors in `v2.2.0`), and **`0s` zero-wait parent-to-child auto-lease handoff** eliminates fan-out stalls while keeping explicit parent leases and child-vs-child races blocked. **`14/14` safety traps enforced live** (vs. `0/14` Native), including exact `0 -> 1` skip counting and `FAIL file:line` circuit-breaker normalization.
+- **Optional Remote LAN GPU FP32 offload**: Moving `jina-code-fp32` + `bge-reranker-large` FP32 to a LAN GPU box cuts cold dev-laptop daemon RAM by **`-99.5%` (`5.7 GB -> 31 MB`)** and live hot-swap RAM by **`-96.1%` in `1.77s`**, scores **`100/100`** on Quick Test (`Microsoft DirectML`, `301 texts/s` batch-64 embed, `8.1 ms` LAN CLI RTT), and runs **`-45.0%` faster** than Local Int8 on fresh ambiguous NL discovery (`M1+M2`).
 - **Multi-week endurance**: Production telemetry across 10 repos recorded **`57.7% - 85.9%` smaller code-read MCP payloads** vs. full-file dumps (`22,188+` calls, `99.64% - 99.67%` clean execution).
 
-> Full methodology, per-task tables (`S1`-`S2`, `T1`-`T6`, `E1`-`E3`, `L1`, 2-phase compaction `L2` Defect Scorecard, `C1`-`C2`, `G1`-`G2`), `Native vs. v2.2.0 vs. v2.2.2` deltas, and charts: **[v2.2.2 Live Benchmark Report](docs/benchmarks-v2.2.2.md)** · **[Multi-Week Case Studies](docs/case-studies.md)**.
+> Full methodology, `v2.2.2 -> v2.2.3` core deltas, per-task tables (`S1`-`S2`, `T1`-`T6`, `E1`-`E3`, `L1`, 2-phase compaction `L2`, `C1`-`C2`, `G1`-`G2`), 3-way ML tiers, and charts: **[Live Benchmark Report](docs/benchmarks.md)** · **[Multi-Week Case Studies](docs/case-studies.md)**.
 
 ---
 
@@ -154,7 +154,7 @@ When the remote worker is unreachable, clients enter a `15s` outage cooldown and
 
 - **Go structural interfaces**: Explicit assertions (`var _ I = (*T)(nil)`) and `>= 2`-method arity-matched implicit interfaces (excluding generic pairs such as `Open`/`Close`, `Read`/`Write`, `Get`/`Set`, `Start`/`Stop`) are tracked; single-method implicit interfaces still require a full Go type-checker.
 - **Host `/swarm` sandboxes**: Antigravity `/swarm` blocks MCP servers; use standard MCP-enabled subagents (`invoke_subagent`) with `conversation_id` (and optional `parent_conversation_id`).
-- **Benchmark report**: Latest live numbers and deterministic `2x` DPR charts are measured on **`v2.2.2`** ([v2.2.2 Benchmark Report](docs/benchmarks-v2.2.2.md)); archived tables remain in [v2.2.1](docs/benchmarks-v2.2.1.md) and [v2.2.0](docs/benchmarks-v2.2.0.md). Remote GPU LAN timings are not reported until a live LAN server is benchmarked (verified via unit/mock tests).
+- **Benchmark report**: Latest live numbers (`v2.2.3` core deltas + `v2.2.2` full-suite baseline) and deterministic `2x` DPR charts live in **[Live Benchmark Report](docs/benchmarks.md)**; archived snapshots remain in [v2.2.1](docs/benchmarks-v2.2.1.md) and [v2.2.0](docs/benchmarks-v2.2.0.md).
 
 ---
 
@@ -162,7 +162,7 @@ When the remote worker is unreachable, clients enter a `15s` outage cooldown and
 
 | Topic | Link |
 | :--- | :--- |
-| **Benchmarks & Case Studies** | [v2.2.2 Live Benchmark Report](docs/benchmarks-v2.2.2.md) · [Multi-Week Case Studies](docs/case-studies.md) |
+| **Benchmarks & Case Studies** | [Live Benchmark Report](docs/benchmarks.md) · [Multi-Week Case Studies](docs/case-studies.md) |
 | **Setup & Onboarding** | [Installation](docs/installation.md) · [Getting Started](docs/getting-started.md) · [Multi-IDE Support](docs/integrations/multi-ide.md) |
 | **Usage & Dashboard** | [Usage Guide](docs/usage.md) · [Dashboard & 3 Code Graphs](docs/dashboard.md) |
 | **Architecture & Reference** | [Architecture](docs/ARCHITECTURE.md) · [MCP Surface](docs/reference/mcp-surface.md) · [Project Context Tools](docs/reference/project-context-tools.md) |

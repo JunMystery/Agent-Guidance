@@ -9,6 +9,56 @@ const CROSS_ENCODER_BATCH_SIZE: usize = 8;
 pub(crate) const MIN_CE_PROBABILITY: f32 = 0.25;
 pub(crate) const RESCUE_MIN_RAW_COSINE: f32 = 0.62;
 pub(crate) const RESCUE_MIN_CE_PROBABILITY: f32 = 0.12;
+pub(crate) const SKILL_NEG_SHIFT_FLOOR_LOGIT: f32 = -4.5;
+pub(crate) const SKILL_NEG_SHIFT_MIN_MEDIAN_GAP: f32 = 3.5;
+pub(crate) const SKILL_NEG_SHIFT_MIN_COSINE: f32 = 0.50;
+
+/// Computes a guarded negative-regime logit shift for skill cross-encoder reranking.
+/// Leaves non-negative queries untouched (`0.0`) and preserves abstention on irrelevant
+/// maintenance queries by requiring floor logit, median separation, and minimum cosine.
+pub(crate) fn compute_skill_rerank_logit_shift(logits: &[f32], raw_cosines: &[f32]) -> f32 {
+    if logits.len() != raw_cosines.len() || logits.len() < 3 {
+        return 0.0;
+    }
+    let mut finite_logits = Vec::with_capacity(logits.len());
+    let mut best: Option<(f32, f32)> = None;
+    for (&logit, &cos) in logits.iter().zip(raw_cosines.iter()) {
+        if !logit.is_finite() {
+            continue;
+        }
+        finite_logits.push(logit);
+        best = match best {
+            None => Some((logit, cos)),
+            Some((bl, _)) if logit > bl => Some((logit, cos)),
+            Some((bl, bc))
+                if logit == bl && cos.is_finite() && (!bc.is_finite() || cos > bc) =>
+            {
+                Some((logit, cos))
+            }
+            other => other,
+        };
+    }
+    if finite_logits.len() < 3 {
+        return 0.0;
+    }
+    let Some((best_logit, best_cosine)) = best else {
+        return 0.0;
+    };
+    if best_logit >= 0.0
+        || best_logit < SKILL_NEG_SHIFT_FLOOR_LOGIT
+        || !best_cosine.is_finite()
+        || best_cosine < SKILL_NEG_SHIFT_MIN_COSINE
+    {
+        return 0.0;
+    }
+    finite_logits.sort_by(f32::total_cmp);
+    let median = finite_logits[finite_logits.len() / 2];
+    if (best_logit - median) >= SKILL_NEG_SHIFT_MIN_MEDIAN_GAP {
+        best_logit
+    } else {
+        0.0
+    }
+}
 
 /// Calibrated blend shared by local `LLMSelector` and remote ML Worker.
 /// Accepts candidates with `ce_prob >= MIN_CE_PROBABILITY`, or rescues strong
@@ -132,30 +182,51 @@ impl LLMSelector {
                 .map(|(_, skill)| skill.to_search_passage())
                 .collect();
             crate::ml::inference_pool().install(|| {
-                let mut results = Vec::with_capacity(bounded_candidates.len());
-                for (cand_chunk, passage_chunk) in bounded_candidates
+                let mut scored_pairs: Vec<(usize, f32)> =
+                    Vec::with_capacity(bounded_candidates.len());
+                for (chunk_idx, (cand_chunk, passage_chunk)) in bounded_candidates
                     .chunks(CROSS_ENCODER_BATCH_SIZE)
                     .zip(passages.chunks(CROSS_ENCODER_BATCH_SIZE))
+                    .enumerate()
                 {
+                    let base_offset = chunk_idx * CROSS_ENCODER_BATCH_SIZE;
                     let passage_refs: Vec<&str> =
                         passage_chunk.iter().map(|s| s.as_str()).collect();
                     if let Ok(logits) = ce.score_batch(task, &passage_refs) {
-                        for ((base_score, skill), logit) in cand_chunk.iter().zip(logits) {
-                            let ce_prob = 1.0 / (1.0 + (-logit).exp());
-                            let name_lower = skill.name.to_lowercase();
-                            let is_exact_mention = contains_word(&task_lower, &name_lower)
-                                && !super::is_generic_skill_stopword(&name_lower);
-                            if is_exact_mention {
-                                results.push(((ce_prob + 0.5).clamp(0.65, 1.0), skill.clone()));
-                                continue;
-                            }
-                            let raw_cosine = raw_scores
-                                .and_then(|m| m.get(&skill.name).copied())
-                                .unwrap_or(*base_score);
-                            if let Some(prob) = blend_ce_and_cosine(ce_prob, raw_cosine) {
-                                results.push((prob, skill.clone()));
+                        for (local_idx, logit) in logits.into_iter().enumerate() {
+                            if local_idx < cand_chunk.len() {
+                                scored_pairs.push((base_offset + local_idx, logit));
                             }
                         }
+                    }
+                }
+                let batch_logits: Vec<f32> = scored_pairs.iter().map(|(_, l)| *l).collect();
+                let batch_cosines: Vec<f32> = scored_pairs
+                    .iter()
+                    .map(|(cand_idx, _)| {
+                        let (base_score, skill) = &bounded_candidates[*cand_idx];
+                        raw_scores
+                            .and_then(|m| m.get(&skill.name).copied())
+                            .unwrap_or(*base_score)
+                    })
+                    .collect();
+                let logit_shift = compute_skill_rerank_logit_shift(&batch_logits, &batch_cosines);
+
+                let mut results = Vec::with_capacity(scored_pairs.len());
+                for ((cand_idx, logit), raw_cosine) in
+                    scored_pairs.into_iter().zip(batch_cosines)
+                {
+                    let (_, skill) = &bounded_candidates[cand_idx];
+                    let ce_prob = 1.0 / (1.0 + (-(logit - logit_shift)).exp());
+                    let name_lower = skill.name.to_lowercase();
+                    let is_exact_mention = contains_word(&task_lower, &name_lower)
+                        && !super::is_generic_skill_stopword(&name_lower);
+                    if is_exact_mention {
+                        results.push(((ce_prob + 0.5).clamp(0.65, 1.0), skill.clone()));
+                        continue;
+                    }
+                    if let Some(prob) = blend_ce_and_cosine(ce_prob, raw_cosine) {
+                        results.push((prob, skill.clone()));
                     }
                 }
                 results

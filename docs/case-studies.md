@@ -192,9 +192,9 @@ Unlike the multi-week production rollups above (which compare AST-sliced reads a
 6. **`reusable` query-specificity & Go interface implementors**: `reusable` returned identical global top tables regardless of query string and reported `0` implementors for several structurally satisfied Go interfaces (explicit `var _ I = (*T)(nil)` assertions are tracked; implicit duck-typing requires a full Go type-checker).
 7. **Noticeable spill overhead**: `AST/Graph-only` spilled `24` tool outputs (`518 KB`) and `Full-stack` spilled `8` (`110 KB`) vs. `0` for `Native`, adding extra turns to read spilled files from disk.
 
-## Historical `v2.1.4` Direct Comparison (Superseded by [v2.2.2 Benchmark Report](benchmarks-v2.2.2.md))
+## Historical `v2.1.4` Direct Comparison (Superseded by [Live Benchmark Report](benchmarks.md))
 
-The tables below preserve the historical **`v2.1.4` measured baseline** (re-indexed sanitized clone, `~1,064` files, `6` services, `n=1` per cell, extracted from local `transcript.jsonl`). Retired chart PNGs were replaced in `v2.2.2`; see **[docs/benchmarks-v2.2.2.md](benchmarks-v2.2.2.md)** for the latest live suite and deterministic `2x` DPR charts (and [v2.2.1](benchmarks-v2.2.1.md) / [v2.2.0](benchmarks-v2.2.0.md) for archived tables).
+The tables below preserve the historical **`v2.1.4` measured baseline** (re-indexed sanitized clone, `~1,064` files, `6` services, `n=1` per cell, extracted from local `transcript.jsonl`). Retired chart PNGs were replaced by evergreen charts; see **[docs/benchmarks.md](benchmarks.md)** for the latest live suite and deterministic `2x` DPR charts (and [v2.2.1](benchmarks-v2.2.1.md) / [v2.2.0](benchmarks-v2.2.0.md) for archived tables).
 
 ### Read-Only Discovery (`T1`-`T6`: Native vs. `v2.1.4`)
 

@@ -282,8 +282,17 @@ where
     );
 
     // Route explicit switch directly to the requested session slot so the previous session entry stays intact.
-    let target_sid = req_sid.as_deref().unwrap_or(ctx.default_session_id.as_str());
     let proj_hint = extract_request_project_path(&request_method, &request_params);
+    let fallback_sid = if req_sid.is_none() && request_method == "tools/call" && !explicit_switch {
+        SessionRegistry::global()
+            .resolve_unique_connection_session(ctx.conn_id, proj_hint.as_deref())
+    } else {
+        None
+    };
+    let target_sid = req_sid
+        .as_deref()
+        .or(fallback_sid.as_deref())
+        .unwrap_or(ctx.default_session_id.as_str());
     let (session_key, state_arc) = SessionRegistry::global().get_or_create(
         ctx.conn_id,
         target_sid,

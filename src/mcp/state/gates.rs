@@ -147,7 +147,7 @@ impl ServerState {
                         }
                     }
 
-        Err("PRIORITY_REQUIRED: Priority gate locked. Call task_pipeline first to unlock gated tools.".to_string())
+        Err("PRIORITY_REQUIRED: Priority gate locked. Call task_pipeline first to unlock gated tools (or pass the same conversation_id used in task_pipeline).".to_string())
     }
 
     pub fn session_freshness_note(&self) -> Option<String> {

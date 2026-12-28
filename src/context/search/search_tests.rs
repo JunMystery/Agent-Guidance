@@ -223,3 +223,27 @@ fn test_hybrid_rrf_nl_code_bypass_and_model_isolation() {
     drop(db);
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_code_rerank_logit_shift_guards_positive_and_noise() {
+    use super::compute_code_rerank_logit_shift;
+
+    // Non-negative max logit leaves positive-regime (e.g. Int8) scoring untouched.
+    assert_eq!(compute_code_rerank_logit_shift(&[1.2, -3.4, -7.8]), 0.0);
+    assert_eq!(compute_code_rerank_logit_shift(&[0.0, -2.5]), 0.0);
+
+    // All-negative separated logits shift max to 0.0.
+    let shift = compute_code_rerank_logit_shift(&[-4.0, -6.5, -8.97]);
+    assert!((shift - (-4.0)).abs() < 1e-6, "got {shift}");
+
+    // Narrow spread (< 1.0) is treated as noise.
+    assert_eq!(compute_code_rerank_logit_shift(&[-5.0, -5.4, -5.9]), 0.0);
+
+    // Empty, single, and non-finite inputs safely return 0.0.
+    assert_eq!(compute_code_rerank_logit_shift(&[]), 0.0);
+    assert_eq!(compute_code_rerank_logit_shift(&[-3.0]), 0.0);
+    assert_eq!(compute_code_rerank_logit_shift(&[f32::NAN, -3.0]), 0.0);
+    assert_eq!(compute_code_rerank_logit_shift(&[f32::NEG_INFINITY, -3.0]), 0.0);
+    let finite_shift = compute_code_rerank_logit_shift(&[f32::NAN, -3.5, -6.0, f32::INFINITY]);
+    assert!((finite_shift - (-3.5)).abs() < 1e-6, "got {finite_shift}");
+}

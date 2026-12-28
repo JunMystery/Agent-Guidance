@@ -542,6 +542,7 @@ where
         if let Some(logits) = logits_opt
             && logits.len() == top_n
         {
+            let logit_shift = compute_code_rerank_logit_shift(&logits);
             let max_rrf = sorted[..top_n]
                 .iter()
                 .map(|r| r.score)
@@ -549,7 +550,7 @@ where
                 .max(1e-6);
             for (r, logit) in sorted[..top_n].iter_mut().zip(logits) {
                 if logit.is_finite() {
-                    let ce_prob = 1.0_f64 / (1.0_f64 + (-(logit as f64)).exp());
+                    let ce_prob = 1.0_f64 / (1.0_f64 + (-((logit as f64) - logit_shift)).exp());
                     let norm_rrf = (r.score / max_rrf).clamp(0.0, 1.0);
                     r.score = (0.65 * ce_prob + 0.35 * norm_rrf) * max_rrf;
                 }
@@ -564,6 +565,32 @@ where
         intent,
         source: primary_source,
         top_raw_vector_score,
+    }
+}
+
+/// Computes a negative-regime logit shift for code-search cross-encoder reranking.
+/// Returns `0.0` when any finite logit is non-negative (leaving Int8 positive scores untouched)
+/// or when logits are too flat (`spread < 1.0`), avoiding noise amplification.
+pub(crate) fn compute_code_rerank_logit_shift(logits: &[f32]) -> f64 {
+    let mut min_l = f64::INFINITY;
+    let mut max_l = f64::NEG_INFINITY;
+    let mut count = 0usize;
+    for &l in logits {
+        if l.is_finite() {
+            let v = l as f64;
+            if v < min_l {
+                min_l = v;
+            }
+            if v > max_l {
+                max_l = v;
+            }
+            count += 1;
+        }
+    }
+    if count >= 2 && max_l < 0.0 && (max_l - min_l) >= 1.0 {
+        max_l
+    } else {
+        0.0
     }
 }
 

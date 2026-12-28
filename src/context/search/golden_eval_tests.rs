@@ -255,11 +255,13 @@ fn golden_eval_live_two_model_ml() {
         if let Some(max_l) = logits.iter().copied().reduce(f32::max) {
             skill_logits.push(max_l);
         }
+        let raw_cosines: Vec<f32> = scored[..top_n].iter().map(|(_, c)| *c).collect();
+        let logit_shift = crate::ml::llm_selector::compute_skill_rerank_logit_shift(&logits, &raw_cosines);
         let mut blended: Vec<(usize, f32)> = scored[..top_n]
             .iter()
             .zip(logits)
             .map(|((i, cos), logit)| {
-                let prob = 1.0_f32 / (1.0 + (-logit).exp());
+                let prob = 1.0_f32 / (1.0 + (-(logit - logit_shift)).exp());
                 (*i, 0.7 * prob + 0.3 * *cos)
             })
             .collect();

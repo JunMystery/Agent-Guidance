@@ -15,14 +15,14 @@ All diagrams in the repository README and core documentation use a unified, ligh
 | `docs/images/ml-graphrag-read-shield.png` | `README.md` | 2-Model Int8 ONNX (`jina-code 768d` + `bge-reranker-base`) + `doc_comment` FTS5 + Hybrid Rule 2 + `12/16 KB` spill guard | `16:9` |
 | `docs/images/html-dashboard-3-graphs.png` | `README.md`, `docs/dashboard.md` | Embedded `:11997` Command Deck wireframe (3 graphs, 4-bucket telemetry, ML Selector, Quick Test, `623` skills) | `16:9` |
 | `docs/images/dual-role-ml-topology.png` | `README.md` | Singleton local Rust MCP daemon (`~15 MB`), optional LAN ML worker (`:11998`), and FTS5 fallback | `16:9` |
-| `docs/images/bench-v222-small-vs-large.png` | `docs/benchmarks-v2.2.2.md` | Code-rendered 2x PNG crossover chart: Native vs. `v2.2.0` vs. `v2.2.2` (`S1`-`S2`, `T1`-`T6`, `E1`-`E3`, `L1`, `L2`) | `16:9` |
-| `docs/images/bench-v222-read-discovery.png` | `docs/benchmarks-v2.2.2.md` | Code-rendered 2x PNG bar chart: `T1`-`T6` prompt tokens & spill drop (`16 -> 0` default) under `8 KB` bundle / `12 KB` caps | `16:9` |
-| `docs/images/bench-v222-edits-goal-parallel.png` | `docs/benchmarks-v2.2.2.md` | Code-rendered 2x PNG chart: sequential `E1`-`E3`/`L1`/`L2`, `L2` Defect Scorecard, parallel `C1`-`C2` (`0` contention, `0s` lease wait) | `16:9` |
-| `docs/images/bench-v222-safety-gates.png` | `docs/benchmarks-v2.2.2.md` | Code-rendered 2x PNG scorecard: `14/14` adversarial safety gates enforced live vs. `0/14` Native (`G2.4` `0 -> 1` exact) | `16:9` |
-| `docs/images/bench-v222-ml-tiers.png` | `docs/benchmarks-v2.2.2.md` | Code-rendered 2x PNG 4-panel chart: 3-way Native vs. Local Int8 vs. Remote GPU FP32 (Layer 1 quality, local RAM unload, `M1`-`M2`/`T3`/`T4`/`T6*` Layer 2) | `16:10` |
+| `docs/images/bench-small-vs-large.png` | `docs/benchmarks.md` | Code-rendered 2x PNG crossover chart: Native vs. `v2.2.0` vs. current (`v2.2.2` baseline / `v2.2.3` core delta) | `16:9` |
+| `docs/images/bench-read-discovery.png` | `docs/benchmarks.md` | Code-rendered 2x PNG bar chart: `T1`-`T6` prompt tokens & spill drop (`16 -> 0` total spills incl. `T1 limit=200` `8 KB` cap on `v2.2.3`) | `16:9` |
+| `docs/images/bench-edits-goal-parallel.png` | `docs/benchmarks.md` | Code-rendered 2x PNG chart: sequential `E1`-`E3`/`L1`/`L2`, `L2` Defect Scorecard, parallel `C1`-`C2` (`0` contention, `0s` lease wait) | `16:9` |
+| `docs/images/bench-safety-gates.png` | `docs/benchmarks.md` | Code-rendered 2x PNG scorecard: `14/14` adversarial safety gates enforced live vs. `0/14` Native (`G2.4` `0 -> 1`, `G2.6` `FAIL file:line` `3/3` trip on `v2.2.3`) | `16:9` |
+| `docs/images/bench-ml-tiers.png` | `docs/benchmarks.md` | Code-rendered 2x PNG 4-panel chart: 3-way Native vs. Local Int8 vs. Remote GPU FP32 (`v2.2.3` `T6*` `0` timeouts & `15`-skill rescue) | `16:10` |
 | `docs/images/logo.png`, `docs/images/logo.ico` | `README.md`, binary / tray / favicon | Matching doodle-sketch compass & code-graph emblem (preserved across releases) | Square |
 
-*Note: All five `bench-v222-*.png` charts are rendered deterministically via code (SVG + headless Edge/Chromium at 2x DPR from anonymized `transcript.jsonl` telemetry), NOT AI image generation, to guarantee exact numbers and zero hallucinated text.*
+*Note: All five `bench-*.png` charts are rendered deterministically via code (SVG + headless Edge/Chromium at 2x DPR from anonymized `transcript.jsonl` telemetry), NOT AI image generation, to guarantee exact numbers and zero hallucinated text.*
 
 ---
 

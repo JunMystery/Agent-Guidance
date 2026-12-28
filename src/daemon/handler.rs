@@ -464,4 +464,120 @@ mod tests {
         assert!(acquire_file_lease(&proj, "src/lib.rs", &other, ttl).is_ok());
         crate::mcp::state::locks::release_session_leases(&other);
     }
+
+    #[tokio::test]
+    async fn test_handler_reuses_unique_unlocked_session_when_conversation_id_omitted() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "ag_fallback_sid_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+        std::fs::write(temp_dir.join("src").join("lib.rs"), "pub fn ok() {}\n").unwrap();
+        let proj = temp_dir.to_str().unwrap();
+
+        let (client_tx, server_rx) = tokio::io::duplex(8192);
+        let (server_tx, client_rx) = tokio::io::duplex(8192);
+        let handle = tokio::spawn(async move {
+            handle_mcp_lines(server_rx, server_tx).await;
+        });
+
+        let mut writer = client_tx;
+        let mut reader = BufReader::new(client_rx).lines();
+
+        let msgs = [
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {}
+            }),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "task_pipeline",
+                    "arguments": {
+                        "conversation_id": "conv-single-1",
+                        "task": "check single session fallback",
+                        "project_path": proj,
+                        "phase": "plan",
+                        "is_minor": true
+                    }
+                }
+            }),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "project_context",
+                    "arguments": {
+                        "operation": "tree",
+                        "project_path": proj
+                    }
+                }
+            }),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "task_pipeline",
+                    "arguments": {
+                        "conversation_id": "conv-single-2",
+                        "task": "second unlocked session on same pipe",
+                        "project_path": proj,
+                        "phase": "plan",
+                        "is_minor": true
+                    }
+                }
+            }),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "project_context",
+                    "arguments": {
+                        "operation": "tree",
+                        "project_path": proj
+                    }
+                }
+            }),
+        ];
+        for msg in &msgs {
+            writer
+                .write_all(format!("{msg}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+        writer.flush().await.unwrap();
+        drop(writer);
+
+        let mut by_id = std::collections::HashMap::new();
+        while let Some(line) = reader.next_line().await.unwrap() {
+            let val: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if let Some(id) = val.get("id").and_then(|v| v.as_i64()) {
+                by_id.insert(id, val);
+            }
+        }
+        handle.await.unwrap();
+
+        let r3 = &by_id[&3]["result"];
+        assert_ne!(r3.get("isError"), Some(&serde_json::json!(true)), "single unlocked session fallback must pass: {r3}");
+        let r3_txt = r3["content"][0]["text"].as_str().unwrap_or("");
+        assert!(!r3_txt.contains("PRIORITY_REQUIRED"), "unexpected priority block: {r3_txt}");
+
+        let r5 = &by_id[&5]["result"];
+        assert_eq!(r5.get("isError"), Some(&serde_json::json!(true)), "ambiguous 2-session pipe must block: {r5}");
+        let r5_txt = r5["content"][0]["text"].as_str().unwrap_or("");
+        assert!(
+            r5_txt.contains("PRIORITY_REQUIRED") && r5_txt.contains("conversation_id"),
+            "expected PRIORITY_REQUIRED with conversation_id hint, got: {r5_txt}"
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

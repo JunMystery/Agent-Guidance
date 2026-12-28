@@ -231,6 +231,46 @@ impl SessionRegistry {
         ))
     }
 
+    /// Returns the unique unlocked `session_id` attached to `conn_id` (optionally scoped to `proj_hint`).
+    /// Returns `None` when zero or multiple distinct unlocked sessions match so multiplexed pipes stay isolated.
+    pub fn resolve_unique_connection_session(
+        &self,
+        conn_id: u64,
+        proj_hint: Option<&str>,
+    ) -> Option<String> {
+        let proj_key = normalize_project_key(proj_hint);
+        let guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matched: Option<String> = None;
+
+        for ((sid, key_proj), entry) in guard.iter() {
+            if !entry.active_conns.contains(&conn_id) {
+                continue;
+            }
+            let Ok(st) = entry.state.try_read() else {
+                continue;
+            };
+            if !st.priority_gate_passed {
+                continue;
+            }
+            if !proj_key.is_empty() {
+                let effective_proj = if !key_proj.is_empty() {
+                    key_proj.clone()
+                } else {
+                    normalize_project_key(st.project_path.as_deref())
+                };
+                if effective_proj != proj_key {
+                    continue;
+                }
+            }
+            match matched.as_deref() {
+                None => matched = Some(sid.clone()),
+                Some(existing) if existing == sid => {}
+                Some(_) => return None,
+            }
+        }
+        matched
+    }
+
     /// Persists touched sessions and releases leases for sessions with zero remaining active connections.
     pub fn finalize_connection(&self, conn_id: u64, touched_keys: &HashSet<SessionKey>) {
         let mut to_persist: Vec<Arc<RwLock<ServerState>>> = Vec::new();
@@ -616,5 +656,58 @@ mod tests {
             reg.finalize_connection(cid, &t);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_resolve_unique_connection_session_fallback_and_isolation() {
+        let reg = SessionRegistry::new();
+        let root_a = std::env::temp_dir().join(format!(
+            "ag_uniq_a_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let root_b = std::env::temp_dir().join(format!(
+            "ag_uniq_b_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::create_dir_all(&root_a);
+        let _ = std::fs::create_dir_all(&root_b);
+        let a_str = root_a.to_str();
+        let b_str = root_b.to_str();
+
+        let (_, s_a) = reg.get_or_create(10, "conv-a", a_str, &[], Some("test"));
+        // Locked session must not resolve.
+        assert_eq!(reg.resolve_unique_connection_session(10, a_str), None);
+
+        s_a.blocking_write().priority_gate_passed = true;
+        // Single unlocked session resolves on matching project and omitted project.
+        assert_eq!(
+            reg.resolve_unique_connection_session(10, a_str).as_deref(),
+            Some("conv-a")
+        );
+        assert_eq!(
+            reg.resolve_unique_connection_session(10, None).as_deref(),
+            Some("conv-a")
+        );
+        // Different connection or different project stays isolated.
+        assert_eq!(reg.resolve_unique_connection_session(11, a_str), None);
+        assert_eq!(reg.resolve_unique_connection_session(10, b_str), None);
+
+        // Additional locked session on same connection/project does not poison unique match.
+        let (_, _s_locked) = reg.get_or_create(10, "conv-locked", a_str, &[], Some("test"));
+        assert_eq!(
+            reg.resolve_unique_connection_session(10, a_str).as_deref(),
+            Some("conv-a")
+        );
+
+        // Second unlocked session on same connection/project makes resolution ambiguous -> None.
+        let (_, s_b) = reg.get_or_create(10, "conv-b", a_str, &[], Some("test"));
+        s_b.blocking_write().priority_gate_passed = true;
+        assert_eq!(reg.resolve_unique_connection_session(10, a_str), None);
+        assert_eq!(reg.resolve_unique_connection_session(10, None), None);
+
+        let _ = std::fs::remove_dir_all(&root_a);
+        let _ = std::fs::remove_dir_all(&root_b);
     }
 }

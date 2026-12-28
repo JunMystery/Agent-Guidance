@@ -145,9 +145,12 @@ pub fn handle_search(state: &WorkerState, req: SearchRequest) -> Result<SearchRe
         let excerpts: Vec<&str> = candidate_items.iter().map(|c| c.excerpt.as_str()).collect();
         let query_lower = req.query.to_lowercase();
         if let Ok(logits) = ce.score_batch(&req.query, &excerpts) {
+            let raw_cosines: Vec<f32> = candidate_items.iter().map(|c| c.raw_score).collect();
+            let logit_shift =
+                crate::ml::llm_selector::compute_skill_rerank_logit_shift(&logits, &raw_cosines);
             let mut reranked = Vec::with_capacity(candidate_items.len());
             for (mut item, ce_logit) in candidate_items.into_iter().zip(logits) {
-                let ce_prob = sigmoid(ce_logit);
+                let ce_prob = sigmoid(ce_logit - logit_shift);
                 let name_lower = item.name.to_lowercase();
                 let is_exact_mention =
                     crate::catalog::language_detector::contains_word(&query_lower, &name_lower)

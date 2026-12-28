@@ -177,3 +177,50 @@
         assert!(is_skill_candidate_compatible(&fe, "build login page with form validation", &rust_db));
         assert!(!is_skill_candidate_compatible(&fe, "optimize database index", &rust_db));
     }
+
+    #[test]
+    fn test_skill_rerank_logit_shift_preserves_int8_and_blocks_noise() {
+        // Positive-regime logits stay untouched (0.0).
+        assert_eq!(
+            compute_skill_rerank_logit_shift(&[1.5, -4.0, -9.0], &[0.55, 0.40, 0.25]),
+            0.0
+        );
+        assert_eq!(
+            compute_skill_rerank_logit_shift(&[0.0, -5.0, -9.0], &[0.55, 0.40, 0.25]),
+            0.0
+        );
+
+        // Negative-regime real hit (e.g. bge-reranker-large on accessibility): shifts max to 0.0.
+        let shift = compute_skill_rerank_logit_shift(
+            &[-3.91, -9.10, -9.48],
+            &[0.55, 0.35, 0.22],
+        );
+        assert!((shift - (-3.91)).abs() < 1e-5, "got {shift}");
+
+        // Irrelevant maintenance noise stays below floor and/or cosine guard.
+        assert_eq!(
+            compute_skill_rerank_logit_shift(&[-6.23, -9.40, -9.48], &[0.48, 0.30, 0.20]),
+            0.0
+        );
+        // Low cosine (< 0.50) blocks shift even when logit is above floor.
+        assert_eq!(
+            compute_skill_rerank_logit_shift(&[-3.0, -8.5, -9.2], &[0.49, 0.30, 0.20]),
+            0.0
+        );
+        // Narrow median gap (< 3.5) blocks shift.
+        assert_eq!(
+            compute_skill_rerank_logit_shift(&[-3.0, -6.0, -7.5], &[0.60, 0.50, 0.40]),
+            0.0
+        );
+        // Mismatched lengths, too short, and non-finite guards return 0.0.
+        assert_eq!(compute_skill_rerank_logit_shift(&[-3.0, -9.0], &[0.60, 0.30]), 0.0);
+        assert_eq!(compute_skill_rerank_logit_shift(&[-3.0, -9.0, -9.5], &[0.60, 0.30]), 0.0);
+        assert_eq!(
+            compute_skill_rerank_logit_shift(&[f32::NAN, -3.5, -9.2], &[0.60, 0.55, 0.20]),
+            0.0
+        );
+        assert_eq!(
+            compute_skill_rerank_logit_shift(&[-3.5, -9.2, -9.5], &[f32::NAN, 0.30, 0.20]),
+            0.0
+        );
+    }
