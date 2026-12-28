@@ -181,9 +181,47 @@ To test real compaction rather than single-session simulation, `L2` ran as **2 c
 
 ---
 
-## Remote GPU ML Offload Status
+## Suite M & 3-Way ML Tier Comparison: Native vs. Local Int8 vs. Remote LAN GPU FP32
 
-No external LAN GPU worker was powered on during this benchmark run, so **zero LAN live latency numbers are reported or fabricated**. The remote offload path (`POST /api/embed` batch `64` + `POST /api/rerank` with `15s` cooldown and strict `401`/`403` propagation) remains verified by automated unit and mock HTTP tests.
+![3-Way ML Tier Comparison: Native vs. Local Int8 vs. Remote GPU FP32](images/bench-v222-ml-tiers.png)
+
+This follow-up suite (measured on `v2.2.2`, commit `21127ab`, passwordless private LAN/VPN enabled) compares **Native IDE / FTS5**, **Local DirectML Int8** (`jinaai/jina-embeddings-v2-base-code` Int8 + `Xenova/bge-reranker-base` Int8), and a dedicated **Remote LAN GPU FP32** worker (`jinaai/jina-embeddings-v2-base-code` FP32 + `Xenova/bge-reranker-large` FP32 on an RTX 4070 12 GB over direct LAN).
+
+### Layer 1: Retrieval Quality, Throughput & Local RAM Offload
+
+| Metric | Offline FTS5 / No ML | Local DirectML Int8 | Remote LAN GPU FP32 | Notes |
+| :--- | :---: | :---: | :---: | :--- |
+| **5-Case Quick Test** | N/A | `93 / 100` (`5/5` hits) | **`100 / 100`** (`5/5` hits) | FP32 `avg_margin: 0.567` vs. Int8 `0.552` |
+| **Code `Recall@5` (`n=36`)** | `88.9%` (`src/` only) | **`100.0%`** (`src/` only)* | `88.9%` (`32/36`, live repo incl. `skills/`) | All `3` live misses were `skills/` script noise |
+| **Code `MRR@10` (`n=36`)** | `81.1%` (`src/` only) | **`96.8%`** (`src/` only)* | `79.4%` (live repo incl. `skills/`) | Live FP32 ran `36/36` `hybrid_rrf`, `0` `alias_cache` |
+| **623-Skill `Recall@5` (`n=15`)** | N/A | `86.7%` (`13/15`, uncond.) | `66.7%` (`10/15`, strict `CE >= 0.25`) | Remote worker abstained on `3/15` below threshold |
+| **623-Skill `MRR@10` (`n=15`)** | N/A | `84.4%` (uncond.) | `63.3%` (strict `CE >= 0.25`) | Top-2 non-exact picks were valid neighboring guides |
+| **LAN Health RTT (`p50 / p95`)** | N/A | N/A | `23.0 / 34.8 ms` (`10.6 ms` CLI) | Direct LAN, zero proxy overhead |
+| **Embed Single Query (`p50 / p95`)** | N/A | ~`2,077 ms` Quick Test (5-case) | **`64.1 / 79.1 ms`** | Includes full LAN round trip |
+| **Embed Batch-64 (`p50 / p95`)** | N/A | N/A | **`303.2 / 317.6 ms`** (`211.1 texts/s`) | 768-dim FP32 vectors on RTX 4070 |
+| **Rerank Top-20 (`p50 / p95`)** | N/A | ~`1,503 ms` Quick Test (5-case) | **`143.7 / 205.9 ms`** | `bge-reranker-large` FP32 |
+| **Large Clone `--reindex`** | N/A | `49.1s` (`46.5s` engine) | `62.3s` (`59.8s` engine) | `893` files, `9,702` symbols, `88,138` edges |
+| **Dev Laptop Daemon RAM (Private)** | N/A | `5,731.5 MB` (peak WS `4,530.8 MB`) | **`30.9 MB` cold** / `225.3 MB` post-unload | **`-96.1%` live in `1.77s`** (no restart); **`-99.5%` cold** |
+| **Server GPU VRAM (`nvidia-smi`)** | N/A | N/A (local) | `7,168 / 12,282 MiB` | `4,843 MiB` free after FP32 + batch load |
+
+*\*`golden_eval_live_two_model_ml` evaluates Local Int8 on an isolated `src/`-only copy (no `skills/` scripts) using unconditional top-20 ranking. A separate live `project_context(search)` Local Int8 run immediately after Remote FP32 hit `alias_cache` on `29/36` queries (`94.4% / 82.5%`, `p50=648.4 ms`, `p95=9,781 ms`), so it is excluded from cold-ranking comparisons.*
+
+### Layer 2: Subagent Discovery on `~227k` LOC Monorepo (`n=1`/cell)
+
+| Task | Scope / Prompt Style | Native IDE (`Tok` / `Wall` / `T/C` / `Sp`) | Local Int8 (`Tok` / `Wall` / `T/C` / `Sp`) | Remote GPU FP32 (`Tok` / `Wall` / `T/C` / `Sp`) | Accuracy |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **`M1`** | Fresh ambiguous NL: 2-tier report cache coordinator (0 literal hints) | `237.7K` / `39s` / `9/9` / `1` | `251.4K` / `75s` / `10/14` / `0` | **`228.3K` / `41s`** / `9/17` / **`0`** | Exact (`3/3`) |
+| **`M2`** | Fresh ambiguous NL: recurring staff announcement scheduler (0 literal hints) | **`114.9K` / `28s`** / `5/6` / `1` | `206.4K` / `54s` / `9/12` / `0` | `151.4K` / `30s` / `7/11` / **`0`** | Exact (`3/3`) |
+| **Subtotal `M1+M2`** | **Fresh 3-way apples-to-apples** | `352.6K` / `67s` / `67.2 KB` / `2` sp | `457.8K` / `129s` / `67.9 KB` / **`0` sp** | **`379.7K` / `71s` / `60.8 KB` / `0` sp** | **`100%` all** |
+| **`T3`** | Auth middleware, SSO fallback & session cookies (vs. `v2.2.2` base) | `262.5K` / `52s` / `8/13` / `0` | **`208.8K` / `49s`** / `8/18` / `0` | `306.4K` / `54s` / `11/25` / `0` | Exact (`3/3`) |
+| **`T4`** | Notification email queue, retry worker & SMTP (vs. `v2.2.2` base) | `228.3K` / `36s` / `6/13` / `0` | **`203.8K` / `45s`** / `7/12` / `0` | `368.4K` / `74s` / `11/28` / `0` | Exact (`3/3`) |
+| **`T6*`** | Deep 4-check reuse & clone audit (vs. `v2.2.2` base) | `659.1K` / `101s` / `14/21` / `0` | **`446.6K` / `94s`** / `12/17` / `0` | `1.19M` / `410s` / `24/63` / `1` | Audit* |
+
+### Honest ML-Tier Findings
+- **Clear win for Remote LAN GPU FP32 on ambiguous NL tasks (`M1+M2`) and laptop RAM**: Against Local Int8, Remote GPU FP32 cut wall time by **`-45.0%` (`129s -> 71s`)**, cut prompt tokens by **`-17.1%` (`457.8K -> 379.7K`)**, dropped retrieved bytes to **`60.8 KB` (`-9.5%` vs. Native, `0` spills vs. Native's `2`)**, and cut cold dev-laptop daemon RAM by **`-99.5%` (`5,732 MB -> 30.9 MB`)** — with live hot-swap unloading **`-96.1%` (`225.3 MB`) in `1.77s`** without restarting the IDE.
+- **Concrete scaling finding surfaced by `T6*`**: Because the Remote FP32 index embedded **`14x` more symbol vectors (`3,584` across `300` files vs. `256` in the `v2.2.2` Local Int8 run)**, the deep 4-check audit hit `2` `60s` timeouts on long multi-term `reusable(query=...)` calls, raising `T6*` to `1.19M` tokens / `410s`. It also uncovered two genuine graph-quality edges when more files are embedded: a mutex-guarded delegation method flagged as a clone across sibling transports, and an embedded-interface indirect edge gap (`Client`/`StandaloneServer` -> embedded port interface).
+- **Strict CE abstention trade-off on `/api/skills/search`**: The remote worker enforces `blend_ce_and_cosine >= 0.25` regardless of `req.threshold`, which prevented noisy skill matches on `3/15` queries but lowered `Recall@5` vs. unconditional top-20 ranking (`66.7%` vs. `86.7%`).
+- **Live LAN/VPN passwordless offload verified**: Commits `5991024` and `21127ab` enable passwordless access from private LAN/VPN IPs on both Remote Dashboard (`:11997`) and ML Worker (`:11998`) while keeping public-IP Bearer auth and cross-origin/DNS-rebinding `403` blocks enforced.
 
 ---
 
