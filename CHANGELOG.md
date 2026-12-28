@@ -2,6 +2,31 @@
 
 All notable changes to Agent Guidance Rust MCP Server will be documented in this file.
 
+## [2.2.2] - 2026-12-28
+
+### Multi-Agent Fan-Out Lease Handoff (`src/mcp/state/locks.rs`, `src/mcp/tools/gate_edit_*.rs`, `gate_approval.rs`)
+- **Zero-Wait Parent-to-Child Auto-Lease Handoff (`locks.rs`, `gate_edit_single.rs`, `gate_edit_batch.rs`, `gate_approval.rs`)**: Tracked `auto_approved: bool` on `LeaseEntry` and added `acquire_file_lease_with_options` (keeping `acquire_file_lease`, `evaluate_single_file_auth_with_db`, and `handle_batch_authorize` backward-compatible). Leases created by parent `approve_plan` (`auto_approved = true`) hand off immediately to matching delegated children (`parent_conversation_id`) with zero wait, while explicit parent `authorize_edit` upgrades leases to `auto_approved = false` (never downgraded by repeated `approve_plan`). Unrelated sessions, child-vs-child collisions, and explicit parent leases continue to enforce `CONCURRENT_EDIT_CONFLICT`, and `PARENT_PLAN_NOT_APPROVED` stays strictly enforced.
+
+### Compaction Recovery Accuracy & Compact Resume (`src/mcp/tools/continuity.rs`, `continuity_sessions.rs`)
+- **Disk Checklist Sync on `save` / `handoff` (`continuity.rs`)**: Calls `verify_and_sync_plan_from_disk` before persisting or writing `.agent-context/handoff.md` so `Pending Items` counts match checked `[x]` items and appended `## Discovered Follow-ups` on disk (attaching a non-fatal warning if the disk artifact is missing or tampered).
+- **Compact Zero-Trust Resume Summary on `load` (`continuity_sessions.rs`)**: Keeps `apply_zero_trust_reset` (`plan_approved = false`) intact while appending a concise `## Resume Summary` block containing plan artifact path, 12-char lock hash, pending items (capped at 8 lines with overflow count), deduplicated target files (capped at 10), and a 1-turn `approve_plan` resume hint.
+
+### Zero-Schema-Overhead Parameter Aliases & `subgraph_bundle` Spill Guard (`src/mcp/tools/context.rs`, `context_bundle.rs`)
+- **Implicit `symbol` / `target_symbol` Fallback (`context.rs`)**: Falls back to trimmed `symbol` or `target_symbol` when `query` is omitted or blank across `project_context` operations (`callers`, `callees`, `references`, `blast_radius`, `data_flow`, `subgraph_bundle`, `search`, `navigate`, etc.) without editing `src/mcp/router/tools.rs` (`tools/list` schema remains `7,118` bytes).
+- **`subgraph_bundle` `8 KB` Cap (`context_bundle.rs`)**: Added `SUBGRAPH_BUNDLE_MAX_BYTES = 8 * 1024` (strictly below `MULTI_ITEM_MAX_BYTES = 12 KB`) to stay safely under the host IDE's inline ceiling even after micro-rule banners are appended, preserving valid UTF-8 boundaries, closed markdown fences, and authorization footers.
+
+### Test Integrity & Clone Filter Accuracy (`src/mcp/tools/gate_verification.rs`, `src/context/graph_rag/`)
+- **Single-Pass Regex `count_skip_directives` (`gate_verification.rs`)**: Replaced overlapping substring counting with one compiled `Regex` so `test.skip(...)`, `it.skip(...)`, `describe.skip(...)`, `t.Skip(...)`/`Skipf`/`SkipNow`, `@pytest.mark.skip`, `@unittest.skip`, `#[ignore]`, and `xit`/`xdescribe`/`xtest` each count as `1` (reporting `0 -> 1` instead of `0 -> 2` while preserving `TEST_INTEGRITY_VIOLATION` enforcement).
+- **Closure-Wrapped Pass-Through Clone Filter (`reusability.rs`, `reuse_guard_post.rs`)**: Added shared `is_thin_same_name_passthrough` (with per-run file line caching, `<= 10` total lines, `<= 6` body lines, and no control-flow keywords) to exclude same-name wrapper methods delegating via closure callbacks (e.g. `exec(func(c) { return c.Method(...) })`) or thin `<= 3`-line calls from semantic clone warnings, while keeping real multi-line duplicates and OS build-tag sibling separation intact.
+
+### Tests Added
+- `src/mcp/state/locks.rs` (`test_auto_approved_parent_lease_handoff_and_explicit_lock_protection`) and `src/mcp/state/sessions.rs` (`test_approve_plan_auto_lease_hands_off_immediately_to_delegated_children`).
+- `src/mcp/tools_session_tests.rs` (synced `handoff` pending count `3` + compact Zero-Trust `load` resume summary).
+- `src/mcp/tools_context_tests.rs` (`test_project_context_implicit_symbol_and_target_symbol_aliases`).
+- `src/mcp/tools_bundle_tests.rs` (`test_subgraph_bundle_capped_at_8kb_preserving_utf8_fences_and_footer`).
+- `src/mcp/tools/gate_verification.rs` (`test_count_skip_directives_no_double_counting` + exact `(0 -> 1)` assertion).
+- `src/context/graph_rag/reusability.rs` (`test_closure_wrapped_passthrough_excluded_but_real_duplicate_kept`).
+
 ## [2.2.1] - 2026-12-28
 
 ### Multi-Agent Session Isolation & Plan Delegation (`src/mcp/state/sessions.rs`, `src/daemon/`, `src/mcp/tools/pipeline.rs`)

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::context::db::CodeGraphDb;
 use crate::mcp::state::ServerState;
-use super::gate_edit_single::evaluate_single_file_auth_with_db;
+use super::gate_edit_single::evaluate_single_file_auth_with_options;
 
 pub(crate) fn handle_batch_authorize(
     proj_path: &Path,
@@ -11,6 +11,26 @@ pub(crate) fn handle_batch_authorize(
     arch_pattern: &str,
     allow_cross: bool,
     state: &mut ServerState,
+) -> String {
+    handle_batch_authorize_with_mode(
+        proj_path,
+        paths,
+        justification,
+        arch_pattern,
+        allow_cross,
+        state,
+        false,
+    )
+}
+
+pub(crate) fn handle_batch_authorize_with_mode(
+    proj_path: &Path,
+    paths: &[String],
+    justification: &str,
+    arch_pattern: &str,
+    allow_cross: bool,
+    state: &mut ServerState,
+    is_plan_auto_auth: bool,
 ) -> String {
     if paths.is_empty() {
         return "# Edit Approval Gate Authorization\n\n- Status: BLOCKED (NO_FILES_SPECIFIED)\n\nError: `relative_paths` array is empty. Please provide at least one target file path.".to_string();
@@ -28,7 +48,7 @@ pub(crate) fn handle_batch_authorize(
         if clean_path.is_empty() {
             continue;
         }
-        let outcome = evaluate_single_file_auth_with_db(
+        let outcome = evaluate_single_file_auth_with_options(
             proj_path,
             &clean_path,
             justification,
@@ -36,6 +56,7 @@ pub(crate) fn handle_batch_authorize(
             allow_cross,
             state,
             db.as_ref(),
+            is_plan_auto_auth,
         );
 
         if outcome.is_passed {

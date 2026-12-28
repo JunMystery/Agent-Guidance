@@ -182,3 +182,46 @@ fn test_subgraph_bundle_lists_omitted_callers_without_snippets() {
     let dyn_out = handle_subgraph_bundle(&json!({}), &guard.dir, "process_data", &mut state);
     assert!(dyn_out.contains("dyn_caller") && (dyn_out.contains("dynamic_dispatch") || dyn_out.contains("Additional callers")), "expected dynamic_dispatch caller in: {dyn_out}");
 }
+
+#[test]
+fn test_subgraph_bundle_capped_at_8kb_preserving_utf8_fences_and_footer() {
+    let (guard, db) = create_mock_project();
+    let long_body: String = (0..180)
+        .map(|i| format!("    let item_{i} = \"Dữ liệu kiểm tra số {i} — tiếng Việt ổn định\";\n"))
+        .collect();
+    let big_service = format!(
+        "pub fn big_target() -> bool {{\n{}    true\n}}\n",
+        long_body
+    );
+    let end_line = big_service.lines().count();
+    fs::write(guard.dir.join("src/big_service.rs"), &big_service).unwrap();
+    db.conn.execute(
+        "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES ('src/big_service.rs', 'hash_big', 15000, 1, 1)",
+        [],
+    ).unwrap();
+    db.conn.execute(
+        "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES ('fn_big', 'big_target', 'function', 'src/big_service.rs', 1, ?1, 'pub fn big_target() -> bool')",
+        rusqlite::params![end_line as i64],
+    ).unwrap();
+
+    let mut state = ServerState::new();
+    state.priority_gate_pass();
+    state.plan_approved = true;
+    state.workflow_stage = "Build".to_string();
+
+    let out = handle_subgraph_bundle(
+        &json!({ "loc_budget": 1000, "authorize": true }),
+        &guard.dir,
+        "big_target",
+        &mut state,
+    );
+    assert!(
+        out.len() <= crate::mcp::tools::context_bundle::SUBGRAPH_BUNDLE_MAX_BYTES,
+        "subgraph_bundle exceeded 8 KB cap: {} bytes",
+        out.len()
+    );
+    assert!(out.contains("Output capped at 8 KB"), "missing 8 KB cap notice:\n{out}");
+    assert!(out.contains("Authorize") || out.contains("Batch Edit Authorization") || out.contains("PASSED"), "auth footer missing:\n{out}");
+    let fence_count = out.lines().filter(|l| l.trim_start().starts_with("```")).count();
+    assert_eq!(fence_count % 2, 0, "unclosed markdown code fence:\n{out}");
+}

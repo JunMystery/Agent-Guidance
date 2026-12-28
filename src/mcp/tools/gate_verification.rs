@@ -487,28 +487,26 @@ pub(crate) fn handle_pass_verification(
 }
 
 fn count_skip_directives(content: &str) -> usize {
-    const MARKERS: &[&str] = &[
-        "#[ignore",
-        ".skip(",
-        "xit(",
-        "xdescribe(",
-        "xtest(",
-        "@pytest.mark.skip",
-        "@unittest.skip",
-        "t.skip(",
-        "t.skipf(",
-        "t.skipnow(",
-    ];
+    use std::sync::OnceLock;
+    static SKIP_RE: OnceLock<Option<regex::Regex>> = OnceLock::new();
+    let Some(re) = SKIP_RE
+        .get_or_init(|| {
+            regex::Regex::new(
+                r"(?i)#\[ignore\b|@(?:pytest\.mark|unittest)\.skip\b|\b(?:xit|xdescribe|xtest)\s*\(|\bt\.skip(?:f|now)?\s*\(|\.skip\s*\(",
+            )
+            .ok()
+        })
+        .as_ref()
+    else {
+        return 0;
+    };
     content
         .lines()
         .filter(|raw| {
             let t = raw.trim();
             !t.is_empty() && !t.starts_with("//") && (!t.starts_with('#') || t.starts_with("#["))
         })
-        .map(|raw| {
-            let low = raw.to_ascii_lowercase();
-            MARKERS.iter().filter(|m| low.contains(**m)).count()
-        })
+        .map(|raw| re.find_iter(raw).count())
         .sum()
 }
 
@@ -686,6 +684,7 @@ mod tests {
             &dir,
         );
         assert!(skipped.contains("TEST_INTEGRITY_VIOLATION"), "got: {skipped}");
+        assert!(skipped.contains("(0 -> 1)"), "expected exact 0 -> 1 skip count, got: {skipped}");
 
         let allowed = handle_pass_verification(
             &serde_json::json!({ "exit_code": 0, "verification_output": "pass 1", "justification": "Temporarily skipped pending upstream fix" }),
@@ -803,5 +802,31 @@ mod tests {
         assert!(idem.contains("Proposal") && idem.contains("idempotent"), "got: {idem}");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_count_skip_directives_no_double_counting() {
+        let single_cases = [
+            "test.skip('a', () => {});",
+            "it.skip('a', () => {});",
+            "describe.skip('suite', () => {});",
+            "xit('a', () => {});",
+            "xdescribe('s', () => {});",
+            "xtest('t', () => {});",
+            "#[ignore]",
+            "#[ignore = \"slow\"]",
+            "@pytest.mark.skip",
+            "@pytest.mark.skip(reason=\"flaky\")",
+            "@unittest.skip(\"legacy\")",
+            "t.Skip(\"not ready\")",
+            "t.Skipf(\"skip %s\", name)",
+            "t.SkipNow()",
+        ];
+        for line in single_cases {
+            assert_eq!(count_skip_directives(line), 1, "expected 1 for: {line}");
+        }
+        assert_eq!(count_skip_directives("// test.skip('commented', () => {});"), 0);
+        assert_eq!(count_skip_directives("# @pytest.mark.skip commented"), 0);
+        assert_eq!(count_skip_directives("test.skip('a', fn); it.skip('b', fn);"), 2);
     }
 }

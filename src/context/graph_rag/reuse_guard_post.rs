@@ -12,7 +12,8 @@ use crate::mcp::tools::gate_exemptions::is_exempt_from_loc_limit;
 
 use super::reusability::{
     ClonePairKey, canonical_clone_key, clone_similarity_threshold, compute_cosine_similarity,
-    is_os_build_sibling_pair, is_role_mismatched_clone,
+    is_os_build_sibling_pair, is_role_mismatched_clone, is_thin_same_name_passthrough,
+    strip_body_comments,
 };
 use super::reuse_guard::{
     IndexedSym, contains_word_ci, is_abstraction_indexed, is_abstraction_symbol,
@@ -107,37 +108,6 @@ fn build_dir_bases<'a>(db: &CodeGraphDb, all_syms: &'a [IndexedSym]) -> DirBaseI
     }
 }
 
-fn strip_comments_in_slice(lines: &[&str]) -> String {
-    let mut out = String::new();
-    let mut in_block = false;
-    for raw in lines {
-        let mut chars = raw.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if in_block {
-                if ch == '*' && chars.peek() == Some(&'/') {
-                    chars.next();
-                    in_block = false;
-                }
-                continue;
-            }
-            if ch == '/' && chars.peek() == Some(&'/') {
-                break;
-            }
-            if ch == '/' && chars.peek() == Some(&'*') {
-                chars.next();
-                in_block = true;
-                continue;
-            }
-            if ch == '#' {
-                break;
-            }
-            out.push(ch);
-        }
-        out.push('\n');
-    }
-    out
-}
-
 fn collect_missing_inheritance_advisories(
     proj_path: &Path,
     db: &CodeGraphDb,
@@ -210,7 +180,7 @@ fn collect_missing_inheritance_advisories(
             }
             let start_idx = sym.start_line.saturating_sub(1).min(lines.len());
             let end_idx = sym.end_line.min(lines.len()).max(start_idx);
-            let sym_code_low = strip_comments_in_slice(&lines[start_idx..end_idx]).to_lowercase();
+            let sym_code_low = strip_body_comments(&lines[start_idx..end_idx]).to_lowercase();
             if base_names_low.iter().any(|b| contains_word_ci(&sym_code_low, b)) {
                 continue;
             }
@@ -246,7 +216,7 @@ fn collect_vector_clone_advisories(
     let active_model =
         crate::ml::embeddings::code_model::active_code_embedding_model_id(proj_path);
     let Ok(mut stmt) = db.conn.prepare(
-        "SELECT s.name, s.kind, s.file_path, s.signature, sv.vector
+        "SELECT s.name, s.kind, s.file_path, s.signature, sv.vector, s.start_line, s.end_line
          FROM symbols s
          JOIN symbol_vectors sv ON s.id = sv.symbol_id
          WHERE sv.model_version = ?1
@@ -263,26 +233,30 @@ fn collect_vector_clone_advisories(
             normalize_rel(&row.get::<_, String>(2)?),
             row.get::<_, Option<String>>(3)?.unwrap_or_default(),
             bytes_to_f32_vec(&raw),
+            row.get::<_, i64>(5).unwrap_or(0).max(0) as usize,
+            row.get::<_, i64>(6).unwrap_or(0).max(0) as usize,
         ))
     }) else {
         return Vec::new();
     };
-    let entries: Vec<(String, String, String, String, Vec<f32>)> = rows
+    type VectorSymRow = (String, String, String, String, Vec<f32>, usize, usize);
+    let entries: Vec<VectorSymRow> = rows
         .flatten()
-        .filter(|(_, k, f, sig, v)| {
+        .filter(|(_, k, f, sig, v, _, _)| {
             !v.is_empty()
                 && !is_test_file_path(f)
                 && (k != "type" || is_go_struct_sig(&sig.to_ascii_lowercase()))
         })
         .collect();
+    let mut file_cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
     let mut best_pairs: HashMap<ClonePairKey, (f32, String)> = HashMap::new();
-    for (name_a, kind_a, file_a, sig_a, vec_a) in &entries {
+    for (name_a, kind_a, file_a, sig_a, vec_a, start_a, end_a) in &entries {
         let cmp_a = normalize_cmp(file_a);
         if !touched_set.contains(&cmp_a) {
             continue;
         }
         let is_type_a = is_concrete_type_sym(kind_a, sig_a);
-        for (name_b, kind_b, file_b, sig_b, vec_b) in &entries {
+        for (name_b, kind_b, file_b, sig_b, vec_b, start_b, end_b) in &entries {
             let cmp_b = normalize_cmp(file_b);
             if cmp_a == cmp_b
                 || is_type_a != is_concrete_type_sym(kind_b, sig_b)
@@ -294,6 +268,26 @@ fn collect_vector_clone_advisories(
             let threshold = clone_similarity_threshold(file_a, file_b, is_type_a);
             let sim = compute_cosine_similarity(vec_a, vec_b);
             if sim >= threshold {
+                if !is_type_a
+                    && name_a.eq_ignore_ascii_case(name_b)
+                    && (is_thin_same_name_passthrough(
+                        proj_path,
+                        file_a,
+                        name_a,
+                        *start_a,
+                        *end_a,
+                        &mut file_cache,
+                    ) || is_thin_same_name_passthrough(
+                        proj_path,
+                        file_b,
+                        name_b,
+                        *start_b,
+                        *end_b,
+                        &mut file_cache,
+                    ))
+                {
+                    continue;
+                }
                 let (pair_key, _) = canonical_clone_key(&cmp_a, name_a, &cmp_b, name_b);
                 let msg = format!(
                     "- Semantic duplicate ({:.0}% match): `{}` (`{}`) vs `{}` (`{}`). Consider reusing or extracting a shared abstraction.",

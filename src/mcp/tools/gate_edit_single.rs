@@ -132,6 +132,29 @@ pub(crate) fn evaluate_single_file_auth_with_db(
     state: &mut ServerState,
     db: Option<&CodeGraphDb>,
 ) -> SingleFileAuthOutcome {
+    evaluate_single_file_auth_with_options(
+        proj_path,
+        rel_path,
+        justification,
+        arch_pattern,
+        allow_cross,
+        state,
+        db,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_single_file_auth_with_options(
+    proj_path: &Path,
+    rel_path: &str,
+    justification: &str,
+    arch_pattern: &str,
+    allow_cross: bool,
+    state: &mut ServerState,
+    db: Option<&CodeGraphDb>,
+    is_plan_auto_auth: bool,
+) -> SingleFileAuthOutcome {
     let mut outcome = SingleFileAuthOutcome {
         rel_path: rel_path.to_string(),
         is_passed: false,
@@ -249,11 +272,13 @@ pub(crate) fn evaluate_single_file_auth_with_db(
         return outcome;
     }
 
-    if let Err((owner, remaining_secs)) = crate::mcp::state::locks::acquire_file_lease(
+    if let Err((owner, remaining_secs)) = crate::mcp::state::locks::acquire_file_lease_with_options(
         proj_path,
         &norm_rel_path,
         &state.session_id,
         crate::mcp::state::locks::DEFAULT_LEASE_TTL,
+        is_plan_auto_auth,
+        state.delegated_from_parent.as_deref(),
     ) {
         outcome.error_msg = Some(format!(
             "CONCURRENT_EDIT_CONFLICT: `{}` is leased by session `{}` ({}s remaining). Wait or coordinate before editing.",

@@ -482,4 +482,139 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root_a);
         let _ = std::fs::remove_dir_all(&root_b);
     }
+
+    #[test]
+    fn test_approve_plan_auto_lease_hands_off_immediately_to_delegated_children() {
+        let root = std::env::temp_dir().join(format!(
+            "ag_ma_handoff_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "pub fn a() {}\n").unwrap();
+        std::fs::write(root.join("src/b.rs"), "pub fn b() {}\n").unwrap();
+        std::fs::write(root.join("src/c.rs"), "pub fn c() {}\n").unwrap();
+        let plan_path = root.join("implementation_plan.md");
+        std::fs::write(
+            &plan_path,
+            "# Plan\n\n## Critical Challenge / Trade-offs\nSplit files cleanly across children.\n\n## Cross-Feature Impact\nTouches src/a.rs, src/b.rs, src/c.rs only.\n\n## Edge Cases & Failure Modes\nEmpty inputs, lease conflict, rollback safety, caller contract, Windows paths.\n\n## Affected Files\n- `src/a.rs`\n- `src/b.rs`\n- `src/c.rs`\n\n## Checklist\n- [ ] Update src/a.rs\n- [ ] Update src/b.rs\n",
+        )
+        .unwrap();
+
+        let reg = SessionRegistry::global();
+        let parent_id = format!("hp-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
+        let child1_id = format!("hc1-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
+        let child2_id = format!("hc2-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
+        let (pk, p_arc) = reg.get_or_create(400, &parent_id, root.to_str(), &[], Some("test"));
+        {
+            let mut p = p_arc.blocking_write();
+            p.priority_gate_pass();
+            p.update_project_path(&root);
+            let app = crate::mcp::router::handle_request(
+                "tools/call",
+                Some(serde_json::json!({
+                    "name": "workflow_gate",
+                    "arguments": {
+                        "action": "approve_plan",
+                        "user_confirmed": true,
+                        "project_path": root.to_str().unwrap(),
+                        "artifact_path": plan_path.to_str().unwrap()
+                    }
+                })),
+                &mut p,
+            )
+            .unwrap();
+            assert!(app["content"][0]["text"].as_str().unwrap().contains("Plan Approved: true"));
+            // Explicitly lease src/c.rs from parent -> must still block delegated child.
+            let exp = crate::mcp::router::handle_request(
+                "tools/call",
+                Some(serde_json::json!({
+                    "name": "workflow_gate",
+                    "arguments": {
+                        "action": "authorize_edit",
+                        "project_path": root.to_str().unwrap(),
+                        "relative_path": "src/c.rs",
+                        "risk_level": "LOW",
+                        "justification": "Parent owns src/c.rs explicitly"
+                    }
+                })),
+                &mut p,
+            )
+            .unwrap();
+            assert!(exp["content"][0]["text"].as_str().unwrap().contains("PASSED"));
+        }
+
+        // Child 1 takes src/a.rs immediately (zero wait) and Child 2 takes src/b.rs immediately.
+        let (c1k, c1_arc) = reg.get_or_create(401, &child1_id, root.to_str(), &[], Some("test"));
+        let (c2k, c2_arc) = reg.get_or_create(402, &child2_id, root.to_str(), &[], Some("test"));
+        for (arc, rel) in [(&c1_arc, "src/a.rs"), (&c2_arc, "src/b.rs")] {
+            let mut st = arc.blocking_write();
+            let init = crate::mcp::router::handle_request(
+                "tools/call",
+                Some(serde_json::json!({
+                    "name": "task_pipeline",
+                    "arguments": {
+                        "task": format!("Edit {rel}"),
+                        "project_path": root.to_str().unwrap(),
+                        "phase": "build",
+                        "parent_conversation_id": parent_id
+                    }
+                })),
+                &mut st,
+            )
+            .unwrap();
+            assert!(init["content"][0]["text"].as_str().unwrap().contains("Delegated From Parent"));
+            let auth = crate::mcp::router::handle_request(
+                "tools/call",
+                Some(serde_json::json!({
+                    "name": "workflow_gate",
+                    "arguments": {
+                        "action": "authorize_edit",
+                        "project_path": root.to_str().unwrap(),
+                        "relative_path": rel,
+                        "risk_level": "LOW",
+                        "justification": "Delegated child edit"
+                    }
+                })),
+                &mut st,
+            )
+            .unwrap();
+            let txt = auth["content"][0]["text"].as_str().unwrap();
+            assert!(txt.contains("PASSED") && !txt.contains("CONCURRENT_EDIT_CONFLICT"), "got: {txt}");
+        }
+
+        // Child 2 touching parent's explicit src/c.rs OR Child 1's src/a.rs must conflict.
+        {
+            let mut st2 = c2_arc.blocking_write();
+            for contested in ["src/c.rs", "src/a.rs"] {
+                let r = crate::mcp::router::handle_request(
+                    "tools/call",
+                    Some(serde_json::json!({
+                        "name": "workflow_gate",
+                        "arguments": {
+                            "action": "authorize_edit",
+                            "project_path": root.to_str().unwrap(),
+                            "relative_path": contested,
+                            "risk_level": "LOW",
+                            "justification": "Should conflict"
+                        }
+                    })),
+                    &mut st2,
+                )
+                .unwrap();
+                assert!(
+                    r["content"][0]["text"].as_str().unwrap().contains("CONCURRENT_EDIT_CONFLICT"),
+                    "expected conflict on {contested}"
+                );
+            }
+        }
+
+        for (cid, key) in [(400, pk), (401, c1k), (402, c2k)] {
+            let mut t = HashSet::new();
+            t.insert(key);
+            reg.finalize_connection(cid, &t);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

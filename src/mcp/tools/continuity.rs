@@ -24,6 +24,7 @@ pub(crate) fn handle(
 
     let resp = match op {
         "save" => {
+            let _ = super::gate_plan_checklist::verify_and_sync_plan_from_disk(state, &proj_path);
             learnings::matching::promote_snapshot_changed_files(&proj_path, state);
             handle_save(state, &proj_path)
         }
@@ -49,13 +50,19 @@ pub(crate) fn handle(
             }
         }
         "handoff" => {
+            let sync_warning = super::gate_plan_checklist::verify_and_sync_plan_from_disk(state, &proj_path).err();
             learnings::matching::promote_snapshot_changed_files(&proj_path, state);
             let next_action = arguments
                 .get("next_action")
                 .and_then(|n| n.as_str())
                 .unwrap_or("");
             match learnings::write_handoff_summary(&proj_path, state, next_action) {
-                Ok(msg) => msg,
+                Ok(mut msg) => {
+                    if let Some(warn) = sync_warning {
+                        msg.push_str(&format!("\n\n> [!WARNING]\n> Plan sync warning: {}", warn));
+                    }
+                    msg
+                }
                 Err(e) => format!("Failed to generate handoff protocol: {}", e),
             }
         }

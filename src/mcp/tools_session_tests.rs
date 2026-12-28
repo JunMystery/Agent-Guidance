@@ -223,6 +223,32 @@ fn test_load_and_switch_sanitize_out_of_workspace_plan_artifact() {
         Some(in_plan.to_string_lossy().as_ref())
     );
 
+    // When workspace_roots is empty, load must not read target paths from an external absolute plan artifact
+    std::fs::write(&ext_plan, "# Ext\n\n## Affected Files\n- `secret/external_target.rs`\n- [ ] Task\n").unwrap();
+    let mut s_ext_empty = ServerState::new();
+    s_ext_empty.plan_artifact_path = Some(ext_plan.to_string_lossy().to_string());
+    s_ext_empty.plan_checklist = vec![crate::mcp::state::types::PlanChecklistItem {
+        text: "Task".into(),
+        done: false,
+    }];
+    s_ext_empty.save_to_dir(&repo).unwrap();
+
+    let mut no_roots = ServerState::new();
+    no_roots.session_id = s_ext_empty.session_id.clone();
+    let load_ext = handle_tool_call(
+        "session_continuity",
+        json!({ "operation": "load", "project_path": proj }),
+        &mut no_roots,
+    )
+    .unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        !load_ext.contains("secret/external_target.rs"),
+        "load leaked target path from external plan artifact:\n{load_ext}"
+    );
+
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -283,6 +309,45 @@ fn test_compaction_recovery_preserves_append_only_followups_to_proposal() {
     let advanced = handle_tool_call("workflow_gate", json!({ "action": "advance", "target_stage": "Proposal", "project_path": proj }), &mut reloaded)
         .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     assert!(advanced.contains("Proposal") && reloaded.workflow_stage == "Proposal", "got: {advanced}");
+
+    // Check off 2 original items and append a follow-up BEFORE handoff:
+    // handoff must sync from disk and report exact Pending Items (3) instead of stale (4).
+    let base_plan_4 = "# Plan\n\n## Critical Challenge / Trade-offs\nConcrete trade-off rationale exceeding ten chars.\n\n## Cross-Feature Impact\nImpacts module A and module B directly.\n\n## Edge Cases & Failure Modes\nEmpty inputs, lease conflict, rollback safety, caller contract, Windows paths.\n\n## Affected Files\n- `src/a.rs`\n\n## Checklist\n- [ ] Step 1\n- [ ] Step 2\n- [ ] Step 3\n- [ ] Step 4\n";
+    let sync_base = std::env::temp_dir().join(format!("ag_handoff_sync_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&sync_base);
+    std::fs::create_dir_all(sync_base.join("src")).unwrap();
+    std::fs::write(sync_base.join("src/a.rs"), "pub fn a() {}\n").unwrap();
+    let sync_plan = sync_base.join("implementation_plan.md");
+    std::fs::write(&sync_plan, base_plan_4).unwrap();
+    let mut s_sync = ServerState::new();
+    s_sync.priority_gate_pass();
+    let app_out = handle_tool_call("workflow_gate", json!({ "action": "approve_plan", "user_confirmed": true, "artifact_path": sync_plan.to_str().unwrap(), "project_path": sync_base.to_str().unwrap() }), &mut s_sync)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(app_out.contains("Plan Approved: true"), "approve_plan failed:\n{app_out}");
+    let updated_plan = format!(
+        "{}\n## Discovered Follow-ups\n- [ ] Follow-up edge case\n",
+        base_plan_4
+            .replace("- [ ] Step 1", "- [x] Step 1")
+            .replace("- [ ] Step 2", "- [x] Step 2")
+    );
+    std::fs::write(&sync_plan, &updated_plan).unwrap();
+    let ho = handle_tool_call("session_continuity", json!({ "operation": "handoff", "project_path": sync_base.to_str().unwrap(), "next_action": "Resume" }), &mut s_sync)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(ho.contains("Pending Items (3):"), "expected synced pending count 3, got:\n{ho}");
+    assert!(ho.contains("Follow-up edge case"), "expected follow-up listed in handoff:\n{ho}");
+    handle_tool_call("session_continuity", json!({ "operation": "save", "project_path": sync_base.to_str().unwrap() }), &mut s_sync).unwrap();
+    let mut s_load = ServerState::new();
+    s_load.session_id = s_sync.session_id.clone();
+    let load_out = handle_tool_call("session_continuity", json!({ "operation": "load", "project_path": sync_base.to_str().unwrap() }), &mut s_load)
+        .unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(!s_load.plan_approved);
+    assert!(load_out.contains("plan_approved=false"));
+    assert!(load_out.contains("## Resume Summary"), "missing resume summary:\n{load_out}");
+    assert!(load_out.contains("Checklist Lock:"), "missing lock hash:\n{load_out}");
+    assert!(load_out.contains("Pending Items (3):"), "missing pending count:\n{load_out}");
+    assert!(load_out.contains("src/a.rs"), "missing target file:\n{load_out}");
+    assert!(load_out.contains("approve_plan"), "missing quick resume command:\n{load_out}");
+    let _ = std::fs::remove_dir_all(&sync_base);
 
     let _ = std::fs::remove_dir_all(&base);
 }

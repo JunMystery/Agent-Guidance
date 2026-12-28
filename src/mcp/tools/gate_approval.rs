@@ -320,13 +320,14 @@ pub(crate) fn handle_approve_plan(
             .and_then(|j| j.as_str())
             .unwrap_or("Pre-authorized during implementation plan approval");
 
-        let batch_report = super::gate_edit_batch::handle_batch_authorize(
+        let batch_report = super::gate_edit_batch::handle_batch_authorize_with_mode(
             proj_path,
             &paths,
             justification,
             &arch_pattern,
             allow_cross,
             state,
+            true,
         );
         let header_status = batch_header_status(&batch_report);
 

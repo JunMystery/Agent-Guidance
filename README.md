@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.2.1"><img src="https://img.shields.io/badge/Version-v2.2.1-blue.svg?style=flat-square" alt="Version v2.2.1" /></a>
+  <a href="https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.2.2"><img src="https://img.shields.io/badge/Version-v2.2.2-blue.svg?style=flat-square" alt="Version v2.2.2" /></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024_Edition-0D9488.svg?style=flat-square" alt="Rust 2024" /></a>
   <a href="docs/reference/mcp-surface.md"><img src="https://img.shields.io/badge/Protocol-MCP-1E242B.svg?style=flat-square" alt="MCP Protocol" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B.svg?style=flat-square" alt="License MIT" /></a>
@@ -66,7 +66,7 @@ Every repository gets an isolated `.agent-context/code_graph.db` powered by:
 ### NPX (Windows, macOS, Linux)
 
 ```bash
-npx -y github:JunMystery/Agent-Guidance#v2.2.1 --setup
+npx -y github:JunMystery/Agent-Guidance#v2.2.2 --setup
 ```
 
 ### Native Installers
@@ -74,19 +74,19 @@ npx -y github:JunMystery/Agent-Guidance#v2.2.1 --setup
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.1/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.2/scripts/install.ps1 | iex
 ```
 
 **macOS / Linux:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.1/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.2/scripts/install.sh | sh
 ```
 
 ### Build From Source
 
 ```bash
-git clone --branch v2.2.1 https://github.com/JunMystery/Agent-Guidance.git
+git clone --branch v2.2.2 https://github.com/JunMystery/Agent-Guidance.git
 cd Agent-Guidance
 cargo build --release
 ./target/release/agent-guidance --setup

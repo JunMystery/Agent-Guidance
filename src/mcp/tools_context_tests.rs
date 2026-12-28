@@ -536,3 +536,50 @@ fn test_handle_rollback_resyncs_code_graph_db() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_project_context_implicit_symbol_and_target_symbol_aliases() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "ag_alias_q_{}_{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+    std::fs::write(
+        temp_dir.join("src/lib.rs"),
+        "pub fn alpha_helper() -> i32 { 42 }\npub fn beta_caller() -> i32 { alpha_helper() }\n",
+    )
+    .unwrap();
+    let mut indexer = crate::context::indexer::IncrementalIndexer::new(&temp_dir).unwrap();
+    indexer.full_index().unwrap();
+    let proj = temp_dir.to_str().unwrap();
+    let mut state = ServerState::new();
+
+    let cases = [
+        json!({ "operation": "callers", "symbol": "alpha_helper", "project_path": proj }),
+        json!({ "operation": "callers", "query": "   ", "symbol": "alpha_helper", "project_path": proj }),
+        json!({ "operation": "callees", "target_symbol": "beta_caller", "project_path": proj }),
+        json!({ "operation": "references", "symbol": "alpha_helper", "project_path": proj }),
+        json!({ "operation": "blast_radius", "target_symbol": "alpha_helper", "project_path": proj }),
+        json!({ "operation": "search", "symbol": "alpha_helper", "project_path": proj }),
+        json!({ "operation": "navigate", "target_symbol": "alpha_helper", "project_path": proj }),
+        json!({ "operation": "data_flow", "symbol": "beta_caller", "project_path": proj }),
+        json!({ "operation": "subgraph_bundle", "target_symbol": "   ", "query": "alpha_helper", "project_path": proj }),
+    ];
+    for args in cases {
+        let op = args["operation"].as_str().unwrap().to_string();
+        let txt = handle_tool_call("project_context", args, &mut state)
+            .unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(!txt.contains("query symbol is required"), "{op} rejected alias: {txt}");
+        assert!(
+            txt.contains("alpha_helper") || txt.contains("beta_caller") || txt.contains("src/lib.rs"),
+            "{op} returned unexpected output: {txt}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

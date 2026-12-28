@@ -5,6 +5,10 @@ use crate::context::graph_rag::build_subgraph_bundle;
 use crate::mcp::state::ServerState;
 use super::helpers_spec::TargetPathSpec;
 
+/// Kept strictly below MULTI_ITEM_MAX_BYTES (12 KB) to stay under the host IDE's ~10 KB inline ceiling
+/// even after the micro-rule banner is appended.
+pub(crate) const SUBGRAPH_BUNDLE_MAX_BYTES: usize = 8 * 1024;
+
 pub(crate) fn handle_subgraph_bundle(
     arguments: &Value,
     proj_path: &Path,
@@ -205,7 +209,7 @@ pub(crate) fn handle_subgraph_bundle(
     super::helpers::cap_output_bytes_preserving_footer(
         &body,
         &auth_footer,
-        super::helpers::MULTI_ITEM_MAX_BYTES,
+        SUBGRAPH_BUNDLE_MAX_BYTES.min(super::helpers::MULTI_ITEM_MAX_BYTES),
         "lower loc_budget or inspect specific symbols",
     )
 }

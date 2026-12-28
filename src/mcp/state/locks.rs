@@ -14,6 +14,7 @@ pub const DEFAULT_LEASE_TTL: Duration = Duration::from_secs(60);
 struct LeaseEntry {
     owner_session: String,
     expires_at: Instant,
+    auto_approved: bool,
 }
 
 /// `(namespace, canonical project root, normalized relative path)`.
@@ -72,20 +73,57 @@ fn canonical_key(proj_path: &Path, rel_path: &str) -> LeaseKey {
 
 /// Attempts to acquire or renew an exclusive edit lease on `rel_path` for `session_id`.
 /// Returns `Ok(())` when granted, or `Err((owner_session, remaining_secs))` on conflict.
+#[cfg(test)]
 pub fn acquire_file_lease(
     proj_path: &Path,
     rel_path: &str,
     session_id: &str,
     ttl: Duration,
 ) -> Result<(), (String, u64)> {
+    acquire_file_lease_with_options(proj_path, rel_path, session_id, ttl, false, None)
+}
+
+/// Acquires or renews an edit lease while allowing immediate handoff of parent plan
+/// auto-pre-authorized leases (`auto_approved == true`) to matching delegated children.
+/// Explicit leases (`auto_approved == false`) always block other sessions.
+pub fn acquire_file_lease_with_options(
+    proj_path: &Path,
+    rel_path: &str,
+    session_id: &str,
+    ttl: Duration,
+    auto_approved: bool,
+    handoff_from_parent: Option<&str>,
+) -> Result<(), (String, u64)> {
     let key = canonical_key(proj_path, rel_path);
     let now = Instant::now();
     let mut guard = leases_map().lock().unwrap_or_else(|e| e.into_inner());
     guard.retain(|_, entry| entry.expires_at > now);
 
-    if let Some(existing) = guard.get(&key)
-        && existing.owner_session != session_id
-    {
+    if let Some(existing) = guard.get(&key) {
+        if existing.owner_session == session_id {
+            // Explicit authorize_edit upgrades auto_approved -> false; repeated approve_plan never downgrades.
+            let next_auto = existing.auto_approved && auto_approved;
+            guard.insert(
+                key,
+                LeaseEntry {
+                    owner_session: session_id.to_string(),
+                    expires_at: now + ttl,
+                    auto_approved: next_auto,
+                },
+            );
+            return Ok(());
+        }
+        if existing.auto_approved && handoff_from_parent == Some(existing.owner_session.as_str()) {
+            guard.insert(
+                key,
+                LeaseEntry {
+                    owner_session: session_id.to_string(),
+                    expires_at: now + ttl,
+                    auto_approved: false,
+                },
+            );
+            return Ok(());
+        }
         let remaining = existing.expires_at.saturating_duration_since(now).as_secs().max(1);
         return Err((existing.owner_session.clone(), remaining));
     }
@@ -95,6 +133,7 @@ pub fn acquire_file_lease(
         LeaseEntry {
             owner_session: session_id.to_string(),
             expires_at: now + ttl,
+            auto_approved,
         },
     );
     Ok(())
@@ -187,5 +226,55 @@ mod tests {
         );
         release_project_leases(&proj_a);
         release_project_leases(&proj_b);
+    }
+
+    #[test]
+    fn test_auto_approved_parent_lease_handoff_and_explicit_lock_protection() {
+        let proj = std::env::temp_dir().join(format!("ag_lease_handoff_{}", std::process::id()));
+        let ttl = Duration::from_secs(30);
+        let parent = "parent_sess";
+        let child1 = "child_sess_1";
+        let child2 = "child_sess_2";
+        let outsider = "outsider_sess";
+
+        // 1. Parent approve_plan acquires auto_approved=true lease.
+        assert!(acquire_file_lease_with_options(&proj, "src/a.rs", parent, ttl, true, None).is_ok());
+
+        // 2. Unrelated session is still blocked by parent auto-lease.
+        assert_eq!(
+            acquire_file_lease_with_options(&proj, "src/a.rs", outsider, ttl, false, None)
+                .unwrap_err()
+                .0,
+            parent
+        );
+
+        // 3. Matching delegated child immediately takes over without waiting.
+        assert!(
+            acquire_file_lease_with_options(&proj, "src/a.rs", child1, ttl, false, Some(parent))
+                .is_ok()
+        );
+
+        // 4. Second child targeting the same file is blocked with child1 as owner.
+        assert_eq!(
+            acquire_file_lease_with_options(&proj, "src/a.rs", child2, ttl, false, Some(parent))
+                .unwrap_err()
+                .0,
+            child1
+        );
+
+        // 5. Explicit parent authorize_edit upgrades auto_approved -> false, and repeat approve_plan never downgrades.
+        assert!(acquire_file_lease_with_options(&proj, "src/b.rs", parent, ttl, true, None).is_ok());
+        assert!(acquire_file_lease_with_options(&proj, "src/b.rs", parent, ttl, false, None).is_ok());
+        assert!(acquire_file_lease_with_options(&proj, "src/b.rs", parent, ttl, true, None).is_ok());
+        assert_eq!(
+            acquire_file_lease_with_options(&proj, "src/b.rs", child1, ttl, false, Some(parent))
+                .unwrap_err()
+                .0,
+            parent
+        );
+
+        release_session_leases(parent);
+        release_session_leases(child1);
+        release_session_leases(child2);
     }
 }

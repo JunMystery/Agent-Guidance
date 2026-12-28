@@ -52,6 +52,16 @@ pub(crate) fn handle(
     let query = arguments
         .get("query")
         .and_then(|q| q.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            arguments
+                .get("symbol")
+                .or_else(|| arguments.get("target_symbol"))
+                .and_then(|q| q.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or("");
     let intent = arguments
         .get("intent")
@@ -245,6 +255,8 @@ pub(crate) fn handle(
                 .or_else(|| arguments.get("symbol"))
                 .or_else(|| arguments.get("name"))
                 .and_then(|t| t.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .or(if !query.is_empty() { Some(query) } else { None })
                 .unwrap_or("");
             handle_subgraph_bundle(&arguments, &proj_path, target, state)

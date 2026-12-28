@@ -155,6 +155,104 @@ pub(crate) fn sanitize_loaded_session_workspace(loaded: &mut ServerState, active
     }
 }
 
+fn build_load_resume_summary(
+    state: &ServerState,
+    proj_path: &Path,
+    sync_err: Option<&str>,
+) -> String {
+    let pending = state.pending_checklist_items();
+    let has_plan = state.plan_artifact_path.is_some();
+    if !has_plan
+        && pending.is_empty()
+        && state.modified_files.is_empty()
+        && state.authorized_files.is_empty()
+    {
+        return String::new();
+    }
+
+    let mut target_files: Vec<String> = Vec::new();
+    let mut push_unique = |p: &str| {
+        let clean = p.trim().replace('\\', "/");
+        if !clean.is_empty() && !target_files.contains(&clean) {
+            target_files.push(clean);
+        }
+    };
+    if let Some(ref plan_str) = state.plan_artifact_path {
+        let raw_path = Path::new(plan_str);
+        let resolved = if raw_path.is_absolute() {
+            raw_path.to_path_buf()
+        } else {
+            proj_path.join(raw_path)
+        };
+        let allowed_roots: Vec<&Path> = if !state.workspace_roots.is_empty() {
+            state.workspace_roots.iter().map(Path::new).collect()
+        } else {
+            vec![proj_path]
+        };
+        if super::gate_plan_parser::is_allowed_plan_artifact_path(&allowed_roots, &resolved)
+            && let Ok(content) = std::fs::read_to_string(&resolved)
+        {
+            let analysis = super::gate_plan_checklist::analyze_plan_content(&content, proj_path);
+            for tp in &analysis.target_paths {
+                push_unique(tp);
+            }
+        }
+    }
+    for f in state.modified_files.iter().chain(state.authorized_files.iter()) {
+        push_unique(f);
+    }
+
+    let mut lines = vec!["\n\n## Resume Summary".to_string()];
+    if let Some(ref plan_str) = state.plan_artifact_path {
+        lines.push(format!("- Plan Artifact: `{}`", plan_str));
+    }
+    if let Some(ref hash) = state.plan_checklist_hash
+        && !hash.is_empty()
+    {
+        lines.push(format!(
+            "- Checklist Lock: `{}`",
+            super::gate_plan_parser::short_lock_hash(hash)
+        ));
+    }
+    if has_plan || !pending.is_empty() {
+        if pending.is_empty() {
+            lines.push("- Pending Items (0): All tracked checklist items completed.".to_string());
+        } else {
+            lines.push(format!("- Pending Items ({}):", pending.len()));
+            for item in pending.iter().take(8) {
+                lines.push(format!("  - [ ] {}", item));
+            }
+            if pending.len() > 8 {
+                lines.push(format!("  - (+{} more)", pending.len() - 8));
+            }
+        }
+    }
+    if !target_files.is_empty() {
+        let shown: Vec<String> = target_files
+            .iter()
+            .take(10)
+            .map(|f| format!("`{}`", f))
+            .collect();
+        let tail = if target_files.len() > 10 {
+            format!(" (+{} more)", target_files.len() - 10)
+        } else {
+            String::new()
+        };
+        lines.push(format!("- Target Files: {}{}", shown.join(", "), tail));
+    }
+    if let Some(err) = sync_err {
+        lines.push(format!("- Sync Warning: {}", err));
+    }
+    if let Some(ref plan_str) = state.plan_artifact_path {
+        let escaped_plan = plan_str.replace('\\', "/");
+        lines.push(format!(
+            "- Quick Resume: After `task_pipeline`, call `workflow_gate(action=\"approve_plan\", user_confirmed=true, artifact_path=\"{}\")` to re-approve in 1 turn.",
+            escaped_plan
+        ));
+    }
+    lines.join("\n")
+}
+
 pub(crate) fn handle_load(state: &mut ServerState, proj_path: &Path) -> String {
     let result = if !state.session_id.is_empty() {
         ServerState::load_session_by_id(proj_path, &state.session_id)
@@ -174,9 +272,11 @@ pub(crate) fn handle_load(state: &mut ServerState, proj_path: &Path) -> String {
             loaded.progress_tx = prev_progress_tx;
             *state = loaded;
             apply_zero_trust_reset(state, true);
+            let sync_err = super::gate_plan_checklist::verify_and_sync_plan_from_disk(state, proj_path).err();
+            let resume_summary = build_load_resume_summary(state, proj_path, sync_err.as_deref());
             format!(
-                "# Session Continuity\n\nLoaded state for session '{}'. Permission flags reset (plan_approved=false). Total Calls: {}",
-                state.session_id, state.tool_calls
+                "# Session Continuity\n\nLoaded state for session '{}'. Permission flags reset (plan_approved=false). Total Calls: {}{}",
+                state.session_id, state.tool_calls, resume_summary
             )
         }
         Err(e) => format!("Failed to load session: {}", e),

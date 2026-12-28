@@ -187,6 +187,166 @@ pub(super) fn is_role_mismatched_clone(name_a: &str, name_b: &str) -> bool {
         || (is_request_handler_name(name_b) && is_small_header_helper_name(name_a))
 }
 
+fn has_control_flow_keyword(code: &str) -> bool {
+    const KEYWORDS: &[&str] = &["if", "for", "while", "switch", "match", "loop"];
+    code.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|tok| KEYWORDS.contains(&tok))
+}
+
+fn has_closure_marker(code: &str) -> bool {
+    if code.contains("func(")
+        || code.contains("func (")
+        || code.contains("function(")
+        || code.contains("function (")
+        || code.contains("=>")
+        || code.contains("lambda")
+    {
+        return true;
+    }
+    let bytes = code.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'|'
+            && (i == 0 || bytes[i - 1] != b'|')
+            && bytes.get(i + 1) != Some(&b'|')
+            && let Some(rel_end) = code[i + 1..].find('|')
+        {
+            let end_idx = i + 1 + rel_end;
+            let inner = &code[i + 1..end_idx];
+            if bytes.get(end_idx + 1) != Some(&b'|')
+                && !inner.is_empty()
+                && inner == inner.trim()
+                && inner.len() <= 40
+                && !inner.contains('\n')
+                && !inner.contains(" | ")
+                && inner.chars().all(|c| {
+                    c.is_alphanumeric()
+                        || matches!(c, '_' | ',' | ' ' | ':' | '&' | '*' | '<' | '>')
+                })
+            {
+                return true;
+            }
+            i = end_idx + 1;
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn delegates_same_name_call(code_low: &str, name_low: &str) -> bool {
+    for prefix in ['.', ':'] {
+        let needle = if prefix == ':' {
+            format!("::{}(", name_low)
+        } else {
+            format!(".{}(", name_low)
+        };
+        if code_low.contains(&needle) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn strip_body_comments(lines: &[&str]) -> String {
+    let mut out = String::new();
+    let mut in_block = false;
+    for raw in lines {
+        let mut chars = raw.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if in_block {
+                if ch == '*' && chars.peek() == Some(&'/') {
+                    chars.next();
+                    in_block = false;
+                }
+                continue;
+            }
+            if ch == '/' && chars.peek() == Some(&'/') {
+                break;
+            }
+            if ch == '/' && chars.peek() == Some(&'*') {
+                chars.next();
+                in_block = true;
+                continue;
+            }
+            if ch == '#' {
+                break;
+            }
+            out.push(ch);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Returns true when a symbol is a short pass-through wrapper delegating to a same-name method
+/// (either directly or inside a closure callback such as `exec(func(c) { return c.Method(...) })`).
+pub(super) fn is_thin_same_name_passthrough(
+    project_path: &Path,
+    file_path: &str,
+    symbol_name: &str,
+    start_line: usize,
+    end_line: usize,
+    cache: &mut HashMap<String, Option<Vec<String>>>,
+) -> bool {
+    if start_line == 0 || end_line < start_line || (end_line - start_line + 1) > 10 {
+        return false;
+    }
+    let norm = normalize_rel(file_path);
+    let lines_opt = cache.entry(norm.clone()).or_insert_with(|| {
+        std::fs::read_to_string(project_path.join(&norm))
+            .ok()
+            .map(|content| content.lines().map(str::to_string).collect())
+    });
+    let Some(lines) = lines_opt.as_ref() else {
+        return false;
+    };
+    let s_idx = start_line.saturating_sub(1);
+    let e_idx = end_line.min(lines.len());
+    if s_idx >= e_idx {
+        return false;
+    }
+    let slice: Vec<&str> = lines[s_idx..e_idx].iter().map(String::as_str).collect();
+    let stripped = strip_body_comments(&slice);
+    let mut body_lines: Vec<String> = Vec::new();
+    for (i, l) in stripped.lines().enumerate() {
+        let t = l.trim();
+        if i == 0 {
+            let inline = t
+                .find('{')
+                .map(|pos| t[pos + 1..].trim().trim_end_matches('}').trim())
+                .or_else(|| {
+                    t.find("=>")
+                        .map(|pos| t[pos + 2..].trim().trim_end_matches([';', '}']).trim())
+                });
+            if let Some(code) = inline
+                && !code.is_empty()
+            {
+                body_lines.push(code.to_string());
+            }
+            continue;
+        }
+        if t.is_empty() || matches!(t, "{" | "}" | "});" | "})" | ");") {
+            continue;
+        }
+        body_lines.push(t.to_string());
+        if body_lines.len() > 6 {
+            return false;
+        }
+    }
+    if body_lines.is_empty() {
+        return false;
+    }
+    let body = body_lines.join("\n");
+    let body_low = body.to_ascii_lowercase();
+    let name_low = symbol_name.to_ascii_lowercase();
+    if has_control_flow_keyword(&body_low) || !delegates_same_name_call(&body_low, &name_low) {
+        return false;
+    }
+    let closure_sig_and_body = format!("{}\n{}", slice.first().copied().unwrap_or(""), body);
+    (has_closure_marker(&closure_sig_and_body) && body_lines.len() <= 6) || body_lines.len() <= 3
+}
+
 pub(super) type ClonePairKey = ((String, String), (String, String));
 
 pub(super) fn canonical_clone_key(
@@ -338,7 +498,7 @@ pub fn analyze_project_reusability_for_query(
     let active_model =
         crate::ml::embeddings::code_model::active_code_embedding_model_id(project_path);
     let mut vec_stmt = db.conn.prepare(
-        "SELECT s.id, s.name, s.kind, s.file_path, s.signature, sv.vector
+        "SELECT s.id, s.name, s.kind, s.file_path, s.signature, sv.vector, s.start_line, s.end_line
          FROM symbols s
          JOIN symbol_vectors sv ON s.id = sv.symbol_id
          WHERE sv.model_version = ?1
@@ -354,6 +514,8 @@ pub fn analyze_project_reusability_for_query(
             normalize_rel(&row.get::<_, String>(3)?),
             row.get::<_, Option<String>>(4)?.unwrap_or_default(),
             bytes_to_f32_vec(&raw_bytes),
+            row.get::<_, i64>(6).unwrap_or(0).max(0) as usize,
+            row.get::<_, i64>(7).unwrap_or(0).max(0) as usize,
         ))
     })?;
 
@@ -369,12 +531,13 @@ pub fn analyze_project_reusability_for_query(
 
     let q_tokens = query_tokens(query);
     let broad_floor: f32 = if q_tokens.len() >= 2 { 0.92 } else { 0.0 };
+    let mut file_cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
     let mut best_pairs: HashMap<ClonePairKey, SemanticClonePair> = HashMap::new();
     let count = symbol_vectors.len();
     for i in 0..count {
         for j in (i + 1)..count {
-            let (_id_a, name_a, kind_a, file_a, sig_a, vec_a) = &symbol_vectors[i];
-            let (_id_b, name_b, kind_b, file_b, sig_b, vec_b) = &symbol_vectors[j];
+            let (_id_a, name_a, kind_a, file_a, sig_a, vec_a, start_a, end_a) = &symbol_vectors[i];
+            let (_id_b, name_b, kind_b, file_b, sig_b, vec_b, start_b, end_b) = &symbol_vectors[j];
             if name_a.eq_ignore_ascii_case(name_b)
                 && (direct_calls.contains(&(_id_a.clone(), _id_b.clone()))
                     || direct_calls.contains(&(_id_b.clone(), _id_a.clone())))
@@ -383,7 +546,6 @@ pub fn analyze_project_reusability_for_query(
             }
             let is_type_a = is_concrete_type_sym(kind_a, sig_a);
             let same_group = is_type_a == is_concrete_type_sym(kind_b, sig_b);
-
             let cmp_a = normalize_cmp(file_a);
             let cmp_b = normalize_cmp(file_b);
             if cmp_a != cmp_b
@@ -394,6 +556,26 @@ pub fn analyze_project_reusability_for_query(
                 let threshold = clone_similarity_threshold(file_a, file_b, is_type_a).max(broad_floor);
                 let sim = compute_cosine_similarity(vec_a, vec_b);
                 if sim >= threshold {
+                    if !is_type_a
+                        && name_a.eq_ignore_ascii_case(name_b)
+                        && (is_thin_same_name_passthrough(
+                            project_path,
+                            file_a,
+                            name_a,
+                            *start_a,
+                            *end_a,
+                            &mut file_cache,
+                        ) || is_thin_same_name_passthrough(
+                            project_path,
+                            file_b,
+                            name_b,
+                            *start_b,
+                            *end_b,
+                            &mut file_cache,
+                        ))
+                    {
+                        continue;
+                    }
                     let (pair_key, swapped) = canonical_clone_key(&cmp_a, name_a, &cmp_b, name_b);
                     let (sym_a, f_a, sym_b, f_b) = if swapped {
                         (name_b, file_b, name_a, file_a)
@@ -770,6 +952,123 @@ mod tests {
 
         let report = analyze_project_reusability(&temp).unwrap();
         assert!(!report.contains("Potential Duplicate"), "direct pass-through leaked as clone: {report}");
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_closure_wrapped_passthrough_excluded_but_real_duplicate_kept() {
+        let temp = std::env::temp_dir().join(format!("ag_reus_closure_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join("internal/usecase")).unwrap();
+        std::fs::create_dir_all(temp.join("other/usecase")).unwrap();
+        std::fs::create_dir_all(temp.join(".agent-context")).unwrap();
+
+        let engine_go = "\
+func (e *Engine) OpenDoor(ctx context.Context, id int) error {
+    return e.exec(func(c TerminalController) error {
+        return c.OpenDoor(ctx, id)
+    })
+}
+";
+        let terminal_go = "\
+func (uc *TerminalUC) OpenDoor(ctx context.Context, id int) error {
+    if err := uc.ctrl.OpenDoor(ctx, id); err != nil {
+        return wrapErr(err)
+    }
+    uc.repo.UpdateSeen(ctx, id)
+    return nil
+}
+";
+        let dup_a = "\
+func ComputeTax(amount float64, region string) float64 {
+    if amount <= 0 {
+        return 0
+    }
+    rate := lookupRate(region)
+    return amount * rate
+}
+";
+        let dup_b = "\
+func ComputeTax(amount float64, region string) float64 {
+    if amount <= 0 {
+        return 0
+    }
+    rate := lookupRate(region)
+    return amount * rate
+}
+";
+        std::fs::write(temp.join("internal/usecase/engine.go"), engine_go).unwrap();
+        std::fs::write(temp.join("internal/usecase/terminal.go"), terminal_go).unwrap();
+        std::fs::write(temp.join("internal/usecase/tax_a.go"), dup_a).unwrap();
+        std::fs::write(temp.join("other/usecase/tax_b.go"), dup_b).unwrap();
+
+        let db_path = temp.join(".agent-context/code_graph.db");
+        let mut conn = rusqlite::Connection::open(&db_path).unwrap();
+        crate::context::db::schema::init_schema(&mut conn).unwrap();
+        let model = crate::ml::embeddings::code_model::active_code_embedding_model_id(&temp);
+        let v1: Vec<u8> = [1.0f32, 0.0, 0.0].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let v2: Vec<u8> = [0.0f32, 1.0, 0.0].iter().flat_map(|f| f.to_le_bytes()).collect();
+        for f in [
+            "internal/usecase/engine.go",
+            "internal/usecase/terminal.go",
+            "internal/usecase/tax_a.go",
+            "other/usecase/tax_b.go",
+        ] {
+            conn.execute(
+                "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES (?1, 'h', 1, 1, 1)",
+                rusqlite::params![f],
+            ).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO symbols (id, name, kind, file_path, start_line, end_line, signature) VALUES
+             ('eng_open', 'OpenDoor', 'method', 'internal/usecase/engine.go', 1, 5, 'func (e *Engine) OpenDoor()'),
+             ('trm_open', 'OpenDoor', 'method', 'internal/usecase/terminal.go', 1, 7, 'func (uc *TerminalUC) OpenDoor()'),
+             ('tax_a', 'ComputeTax', 'function', 'internal/usecase/tax_a.go', 1, 7, 'func ComputeTax()'),
+             ('tax_b', 'ComputeTax', 'function', 'other/usecase/tax_b.go', 1, 7, 'func ComputeTax()')",
+            [],
+        ).unwrap();
+        for (id, vec) in [("eng_open", &v1), ("trm_open", &v1), ("tax_a", &v2), ("tax_b", &v2)] {
+            conn.execute(
+                "INSERT INTO symbol_vectors (symbol_id, vector, model_version, created_at) VALUES (?1, ?2, ?3, 1)",
+                rusqlite::params![id, vec, model],
+            ).unwrap();
+        }
+        drop(conn);
+
+        let report = analyze_project_reusability(&temp).unwrap();
+        assert!(!report.contains("OpenDoor"), "closure-wrapped pass-through leaked as clone:\n{report}");
+        assert!(report.contains("ComputeTax"), "real duplicate was falsely filtered:\n{report}");
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_has_closure_marker_and_single_line_passthrough() {
+        assert!(!has_closure_marker("if a || b || c { return true }"));
+        assert!(!has_closure_marker("let x = a | b | c;"));
+        assert!(has_closure_marker("items.iter().map(|c| c.open())"));
+        assert!(has_closure_marker("exec(func(c T) error { return c.Open() })"));
+        assert!(has_closure_marker("exec(func (c T) error { return c.Open() })"));
+        assert!(has_closure_marker("run(function(c) { return c.open(); })"));
+        assert!(has_closure_marker("run(function (c) { return c.open(); })"));
+        assert!(has_closure_marker("run(() => c.open())"));
+
+        let temp = std::env::temp_dir().join(format!("ag_reus_oneline_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join("pkg")).unwrap();
+        std::fs::write(
+            temp.join("pkg/engine.go"),
+            "func (e *Engine) Ping() error { return e.ctrl.Ping() }\n",
+        )
+        .unwrap();
+        let mut cache = HashMap::new();
+        assert!(is_thin_same_name_passthrough(
+            &temp,
+            "pkg/engine.go",
+            "Ping",
+            1,
+            1,
+            &mut cache
+        ));
         let _ = std::fs::remove_dir_all(&temp);
     }
 }

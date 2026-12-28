@@ -7,9 +7,9 @@ This project runs as a **100% Native Rust 2024 Edition** MCP server serving AI c
 ## Automatic Install
 
 ### Universal NPX / GitHub Runner (Zero-Setup)
-Run directly via GitHub repository (pinned to `v2.2.1`):
+Run directly via GitHub repository (pinned to `v2.2.2`):
 ```bash
-npx -y github:JunMystery/Agent-Guidance#v2.2.1 --setup
+npx -y github:JunMystery/Agent-Guidance#v2.2.2 --setup
 ```
 
 ### Platform Native Installers
@@ -18,12 +18,12 @@ Platform installers download prebuilt release binaries (`agent-guidance`), verif
 
 **Windows (PowerShell In-Memory — No ExecutionPolicy bypass required):**
 ```powershell
-irm https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.1/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.2/scripts/install.ps1 | iex
 ```
 
 **Linux / macOS (Bash & Curl):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.1/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.2/scripts/install.sh | bash
 ```
 
 **macOS Homebrew:**
@@ -36,7 +36,7 @@ brew install JunMystery/tap/agent-guidance
 Build the binary directly using `cargo`:
 
 ```bash
-git clone --branch v2.2.1 https://github.com/JunMystery/Agent-Guidance.git
+git clone --branch v2.2.2 https://github.com/JunMystery/Agent-Guidance.git
 cd Agent-Guidance
 cargo build --release
 ./target/release/agent-guidance --setup
