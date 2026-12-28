@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B.svg?style=flat-square" alt="License MIT" /></a>
 </p>
 
-![Agent Guidance v2.2.1 Hero](docs/images/hero-sketch.png)
+![Agent Guidance Hero](docs/images/hero-sketch.png)
 
 > Native IDE tools are unbeatable for quick one-shot greps. On large repositories and multi-week sessions, agents drift: dumping whole files, skipping edge cases, stopping halfway through checklists, and burning turns in blind retry loops.
 >
@@ -25,27 +25,27 @@
 
 ## Should You Use It? (Quick Trade-Off Summary)
 
-- **Tiny 1-file lookups & quick patches**: Native IDE tools are slightly faster on trivial edits; under `v2.2.1`'s Rule 2 Hybrid boundary and compact `7.1 KB` schema, single-constant lookups (`S1`) hit near parity (`+2.9%` tokens, `+1s`).
-- **Large polyglot discovery (~227k LOC)**: `v2.2.1` beat Native on **4/6 tasks (`-12.5%` total prompt tokens, `-32.2%` retrieved bytes)** with **`1` IDE spill** (down from `16` in `v2.2.0`), explicit `ast_only` / `fts_scan` coverage labels, and top-20 fan-in summaries.
-- **Parallel multi-agent work & safety gates**: Per-`conversation_id` `SessionRegistry` isolation eliminated concurrent daemon collisions (**`0` contention errors** across 4-way parallel edits and 2-way safety runs vs. `109` writer errors in `v2.2.0`). You trade modest sequential workflow overhead on edits/goals for **`14/14` live-enforced safety gates** (vs. `0/14` Native), including `PARENT_PLAN_NOT_APPROVED` and `CONCURRENT_EDIT_CONFLICT`.
+- **Tiny 1-file lookups & quick patches**: Native IDE tools are slightly faster on trivial edits; under Rule 2 Hybrid and the compact `7.1 KB` schema, small-task overhead dropped **`52.8%`** vs. `v2.2.0` with `0` spills and `0` errors.
+- **Large polyglot discovery (~227k LOC)**: **`v2.2.2` beat Native on tokens (`-24.5%`), wall time (`-5.6%`), and retrieved bytes (`-16.9%`)** with **`0/6` default IDE spills** (down from `16` in `v2.2.0`), `0` false closure-wrapped clones, implicit `symbol`/`target_symbol` aliases, explicit `ast_only` / `fts_scan` coverage labels, and top-20 fan-in summaries.
+- **Parallel multi-agent work & safety gates**: Per-`conversation_id` `SessionRegistry` isolation delivered **`0` contention errors** (vs. `109` writer errors in `v2.2.0`), and **`0s` zero-wait parent-to-child auto-lease handoff** eliminates fan-out stalls while keeping explicit parent leases and child-vs-child races blocked. **`14/14` safety traps enforced live** (vs. `0/14` Native), including exact `0 -> 1` skip-directive counting.
 - **Multi-week endurance**: Production telemetry across 10 repos recorded **`57.7% - 85.9%` smaller code-read MCP payloads** vs. full-file dumps (`22,188+` calls, `99.64% - 99.67%` clean execution).
 
-> Full methodology, per-task tables (`S1`-`S2`, `T1`-`T6`, `E1`-`E3`, `L1`, `C1`-`C2`, `G1`-`G2`), `v2.2.0 -> v2.2.1` deltas, and charts: **[v2.2.1 Live Benchmark Report](docs/benchmarks-v2.2.1.md)** · **[Multi-Week Case Studies](docs/case-studies.md)**.
+> Full methodology, per-task tables (`S1`-`S2`, `T1`-`T6`, `E1`-`E3`, `L1`, 2-phase compaction `L2` Defect Scorecard, `C1`-`C2`, `G1`-`G2`), `Native vs. v2.2.0 vs. v2.2.2` deltas, and charts: **[v2.2.2 Live Benchmark Report](docs/benchmarks-v2.2.2.md)** · **[Multi-Week Case Studies](docs/case-studies.md)**.
 
 ---
 
-## Why Sessions Drift — And What `v2.2.1` Enforces
+## Why Sessions Drift — And What Agent Guidance Enforces
 
 ![Why Agents Drift vs. How Agent Guidance Enforces Discipline](docs/images/anti-hallucination-lifecycle.png)
 
-| Failure Mode | Runtime Guardrail in `v2.2.1` |
+| Failure Mode | Runtime Guardrail |
 | :--- | :--- |
 | **Hallucinated symbols & context loss** | Per-project `.agent-context/code_graph.db` combining Tree-sitter AST, `doc_comment` FTS5, call/`dynamic_dispatch`/data-flow/co-change edges, Go `>= 2`-method arity-matched implicit interfaces, Leiden communities, explicit `Coverage` labels, LSP pool, and cross-IDE `session_continuity` (`save`/`handoff`/`load`). |
-| **Parallel multi-agent state collisions** | In-memory `SessionRegistry` keyed by `(session_id, canonical_project_key)` isolates concurrent workers on one daemon (LRU capped at `128`); `parent_conversation_id` delegates approved plans cleanly while preserving `CONCURRENT_EDIT_CONFLICT` file leases. |
+| **Parallel multi-agent state collisions** | In-memory `SessionRegistry` keyed by `(session_id, canonical_project_key)` isolates concurrent workers on one daemon (LRU capped at `128`); `parent_conversation_id` hands off auto-approved plan leases with `0s` wait while keeping explicit parent leases and child-vs-child `CONCURRENT_EDIT_CONFLICT` enforced. |
 | **Unchallenged specs & half-finished goals** | `PLAN_CRITIQUE_REQUIRED` enforces trade-offs, cross-feature impact, and `## Edge Cases & Failure Modes` for source-code plans. `PLAN_TAMPERED` SHA-256 locks original checklist items while allowing append-only `## Discovered Follow-ups`; `PLAN_INCOMPLETE` blocks exit until every `[x]` item (including follow-ups) passes. |
 | **Blind retry loops & broken callers** | Hub risk scoring (`HIGH_RISK_JUSTIFICATION_REQUIRED` when `> 8` callers), file leases, pre-edit snapshots with **1-command `rollback`**, and line-number-immune failure fingerprinting tripping `CIRCUIT_BREAKER_TRIPPED` at `3` repeated failures or `5` distinct verification failures. |
 | **Unsafe or faked test runs** | `TEST_SAFETY_VIOLATION` blocks destructive/prod commands and rejects wildcard allow tags (`test-safety-allow: all`). `pass_verification` accepts inline `verification_command`/`expected_output_keyword`, requires `exit_code`, rejects zero-test output (`0 passed`), blocks newly added `.skip`/`#[ignore]` directives without justification (`TEST_INTEGRITY_VIOLATION`), and auto-advances to `Proposal` when all checks pass cleanly. |
-| **Oversized dumps & duplicate helpers** | Crisp Rule 2 Native-vs-MCP boundary (Native `read_file`/`rg` for known-path reads, MCP for discovery/impact/outlines), compact **`~7.1 KB` `tools/list` schema**, top-20 `callers`/`references` defaults with summary, **`12 KB` multi-item** cap, **`16 KB` single-read** guard, and `reusable` excluding direct pass-through delegations. |
+| **Oversized dumps & duplicate helpers** | Crisp Rule 2 Native-vs-MCP boundary (Native `read_file`/`rg` for known-path reads, MCP for discovery/impact/outlines), compact **`~7.1 KB` `tools/list` schema**, implicit `symbol`/`target_symbol` aliases, top-20 `callers`/`references` defaults, **`8 KB` `subgraph_bundle`** cap, **`12 KB` multi-item** cap, **`16 KB` single-read** guard, and `reusable` filtering closure-wrapped pass-through delegations. |
 | **Static mega-prompts & skill noise** | **623 embedded + workspace skills** routed by local or remote GPU **2-Model Int8 ONNX** (`/api/embed` + `/api/rerank`); Auto Skill Selection inline-loads up to 2 matched skills (`>= 0.75` or mention) in `task_pipeline` and clears proposals even on `0` hits, sliced to **`800` tokens/skill** and **`2,400` tokens/call**. |
 
 ---
@@ -153,7 +153,7 @@ When the remote worker is unreachable, clients enter a `15s` outage cooldown and
 
 - **Go structural interfaces**: Explicit assertions (`var _ I = (*T)(nil)`) and `>= 2`-method arity-matched implicit interfaces (excluding generic pairs such as `Open`/`Close`, `Read`/`Write`, `Get`/`Set`, `Start`/`Stop`) are tracked; single-method implicit interfaces still require a full Go type-checker.
 - **Host `/swarm` sandboxes**: Antigravity `/swarm` blocks MCP servers; use standard MCP-enabled subagents (`invoke_subagent`) with `conversation_id` (and optional `parent_conversation_id`).
-- **Benchmark report**: Latest live numbers and deterministic `2x` DPR charts are measured on **`v2.2.1`** ([v2.2.1 Benchmark Report](docs/benchmarks-v2.2.1.md)); historical `v2.2.0` tables remain in [v2.2.0 Benchmark Report](docs/benchmarks-v2.2.0.md). Remote GPU LAN timings are not reported until a live LAN server is benchmarked (verified via unit/mock tests).
+- **Benchmark report**: Latest live numbers and deterministic `2x` DPR charts are measured on **`v2.2.2`** ([v2.2.2 Benchmark Report](docs/benchmarks-v2.2.2.md)); archived tables remain in [v2.2.1](docs/benchmarks-v2.2.1.md) and [v2.2.0](docs/benchmarks-v2.2.0.md). Remote GPU LAN timings are not reported until a live LAN server is benchmarked (verified via unit/mock tests).
 
 ---
 
@@ -161,7 +161,7 @@ When the remote worker is unreachable, clients enter a `15s` outage cooldown and
 
 | Topic | Link |
 | :--- | :--- |
-| **Benchmarks & Case Studies** | [v2.2.1 Live Benchmark Report](docs/benchmarks-v2.2.1.md) · [Multi-Week Case Studies](docs/case-studies.md) |
+| **Benchmarks & Case Studies** | [v2.2.2 Live Benchmark Report](docs/benchmarks-v2.2.2.md) · [Multi-Week Case Studies](docs/case-studies.md) |
 | **Setup & Onboarding** | [Installation](docs/installation.md) · [Getting Started](docs/getting-started.md) · [Multi-IDE Support](docs/integrations/multi-ide.md) |
 | **Usage & Dashboard** | [Usage Guide](docs/usage.md) · [Dashboard & 3 Code Graphs](docs/dashboard.md) |
 | **Architecture & Reference** | [Architecture](docs/ARCHITECTURE.md) · [MCP Surface](docs/reference/mcp-surface.md) · [Project Context Tools](docs/reference/project-context-tools.md) |

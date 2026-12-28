@@ -19,7 +19,7 @@ This report compares **Native IDE tools** directly against **Agent Guidance `v2.
 ---
 
 > [!NOTE]
-> **Historical report (superseded by [v2.2.1 Live Benchmark Report](benchmarks-v2.2.1.md)).** The four `bench-v220-*.png` chart files were retired and replaced by `v2.2.1` charts (`docs/images/bench-v221-*.png`). All measured `v2.2.0` tables remain preserved below for comparison.
+> **Historical report (superseded by [v2.2.2 Live Benchmark Report](benchmarks-v2.2.2.md)).** The four `bench-v220-*.png` chart files were retired and replaced by `v2.2.2` charts (`docs/images/bench-v222-*.png`). All measured `v2.2.0` tables remain preserved below for comparison.
 
 ## Executive Summary: Crossover Between Native & MCP
 

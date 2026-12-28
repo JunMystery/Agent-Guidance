@@ -11,7 +11,8 @@ Agent Guidance MCP documentation — organized by topic.
 | [Installation](installation.md) | Automatic and manual setup |
 | [Getting Started](getting-started.md) | First-time walkthrough |
 | [Usage Guide](usage.md) | Recommended agent workflows and multi-week patterns |
-| [v2.2.1 Live Benchmark](benchmarks-v2.2.1.md) | Native vs. Agent Guidance `v2.2.1` across small, large (~227k LOC), edits, long-goal, parallel multi-agent, and `14/14` safety gates |
+| [v2.2.2 Live Benchmark](benchmarks-v2.2.2.md) | Native vs. `v2.2.0` vs. `v2.2.2` across small, large (~227k LOC), edits, 2-phase compaction (`L2`), zero-wait parallel multi-agent, and `14/14` safety gates |
+| [v2.2.1 Benchmark (Historical)](benchmarks-v2.2.1.md) | Archived `v2.2.1` measured tables retained for release-over-release comparison |
 | [v2.2.0 Benchmark (Historical)](benchmarks-v2.2.0.md) | Archived `v2.2.0` measured tables retained for release-over-release comparison |
 | [Production Case Studies](case-studies.md) | Anonymized multi-week telemetry, vector DB scale, and code-read accounting scope |
 | [Dashboard & 3 Code Graphs](dashboard.md) | Embedded HTML Command Deck, 3 interactive code graphs, and REST API |

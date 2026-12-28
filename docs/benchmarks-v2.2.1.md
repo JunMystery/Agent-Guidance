@@ -24,9 +24,10 @@ This report compares **Native IDE tools** directly against **Agent Guidance `v2.
 
 ---
 
-## Executive Summary: Crossover & `v2.2.0 -> v2.2.1` Delta
+> [!NOTE]
+> **Historical report (superseded by [v2.2.2 Live Benchmark Report](benchmarks-v2.2.2.md)).** The four `bench-v221-*.png` chart files were retired and replaced by `v2.2.2` charts (`docs/images/bench-v222-*.png`). All measured `v2.2.1` tables remain preserved below for comparison.
 
-![Native vs. v2.2.0 vs. v2.2.1 Prompt-Token Ratio Across Scales](images/bench-v221-small-vs-large.png)
+## Executive Summary: Crossover & `v2.2.0 -> v2.2.1` Delta
 
 | Workload Scale | Native IDE Tools | Agent Guidance `v2.2.1` | Ratio (`v2.2.1 / Native`) | Delta vs. `v2.2.0` | Verdict |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -79,7 +80,7 @@ Under `v2.2.1`, Rule 2 routes known-path reads and exact literal search directly
 
 ## Suite T: Large Polyglot Discovery (`T1`-`T6`, ~227k LOC)
 
-![Large Polyglot Discovery T1-T6: Native vs. Agent Guidance v2.2.1](images/bench-v221-read-discovery.png)
+*(Chart replaced in [v2.2.2 Live Benchmark Report](benchmarks-v2.2.2.md#suite-t-large-polyglot-discovery-t1-t6-227k-loc).)*
 
 | Task | Category | Native (`Tok` / `Wall` / `T/C` / `KB`) | MCP `v2.2.1` (`Tok` / `Wall` / `T/C` / `KB` / `Sp`) | Token Delta | Spill `v2.2.0 -> v2.2.1` |
 | :--- | :--- | :---: | :---: | :---: | :---: |
@@ -108,7 +109,7 @@ Under `v2.2.1`, Rule 2 routes known-path reads and exact literal search directly
 
 ## Suite E, Suite L & Suite C: Edits, Long Goal & Parallel Multi-Agent
 
-![Edits, Long Goal and Parallel Multi-Agent Isolation (v2.2.0 vs. v2.2.1)](images/bench-v221-edits-goal-parallel.png)
+*(Chart replaced in [v2.2.2 Live Benchmark Report](benchmarks-v2.2.2.md#suite-e-suite-l--suite-c-edits-2-phase-compaction--parallel-multi-agent).)*
 
 ### Clean Sequential Edits (`E1`-`E3`) & Long-Running Goal (`L1`)
 
@@ -142,7 +143,7 @@ Under `v2.2.1`, Rule 2 routes known-path reads and exact literal search directly
 
 ## Suite G + C2: Live Adversarial Safety-Gate Scorecard (`14/14` Enforced)
 
-![Live Adversarial Safety-Gate Scorecard: 14 / 14 Enforced](images/bench-v221-safety-gates.png)
+*(Chart replaced in [v2.2.2 Live Benchmark Report](benchmarks-v2.2.2.md#suite-g--c2-live-adversarial-safety-gate-scorecard-1414-enforced).)*
 
 `G1` and `G2` ran **in parallel** on isolated clones (`1.05M` tok / `204s` combined, **`0` contention errors** — down **`79.8%` tokens** and **`83.3%` wall time** vs. `v2.2.0`'s `5.22M` tok / `1,221s`). Every edited file rolled back byte-for-byte clean (`git status --short` empty).
 
