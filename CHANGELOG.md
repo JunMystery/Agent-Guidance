@@ -21,11 +21,11 @@ All notable changes to Agent Guidance Rust MCP Server will be documented in this
 
 ### Remote Zero-ML Client & Wildcard Dashboard CORS (`src/ml/`, `src/config/watcher.rs`, `src/dashboard/`)
 - **Zero-ML Remote Client Invariant (`ml/embeddings/gpu.rs`, `cache.rs`, `cross_encoder/mod.rs`, `ml/mod.rs`, `config/watcher.rs`)**: Guarded `eager_vram_warmup()` with `server.is_remote()` and `AGENT_GUIDANCE_DISABLE_ML` so daemons started in remote mode never preload local ONNX weights; added serialized `unload_local_ml_models()` called by `ConfigWatcher` on live switch/reload to `mode = "remote"` to release cached embedding, cross-encoder, passage, and code model memory.
-- **Wildcard Remote Dashboard CORS (`dashboard/mod.rs`, `dashboard/router.rs`)**: Tracked the actual listener bind via `active_dashboard_bind()` and allowed same-origin remote browser requests when bound to `0.0.0.0` / `::` (keeping loopback DNS-rebinding blocked, cross-origin requests rejected with `403`, and Bearer auth enforced on remote `/api/*`).
+- **Wildcard Remote Dashboard CORS & LAN/VPN Access (`dashboard/mod.rs`, `dashboard/router.rs`)**: Tracked the actual listener bind via `active_dashboard_bind()` and allowed same-origin remote browser requests when bound to `0.0.0.0` / `::`. Allowed passwordless `/api/*` Dashboard access from private LAN/VPN IPs (loopback, RFC1918, link-local, RFC 6598 CGNAT/Tailscale, IPv6 ULA/link-local, IPv4-mapped IPv6) while keeping Bearer auth enforced for public IPs, DNS-rebinding and cross-origin requests rejected with `403`, and ML Worker (`11998`) Bearer auth unchanged.
 
 ### Tests Added
 - `src/ml/embeddings/gpu.rs` (`test_should_skip_eager_warmup_for_remote_and_disable_env`) and `src/ml/embeddings/cache.rs` (`test_unload_local_ml_models_is_idempotent`).
-- `src/dashboard/router.rs` (`test_wildcard_bind_remote_cors_and_loopback_dns_rebinding`).
+- `src/dashboard/router.rs` (`test_wildcard_bind_remote_cors_and_loopback_dns_rebinding`, `test_is_lan_or_vpn_ip_and_bearer_auth_gating`).
 - `src/mcp/state/locks.rs` (`test_auto_approved_parent_lease_handoff_and_explicit_lock_protection`) and `src/mcp/state/sessions.rs` (`test_approve_plan_auto_lease_hands_off_immediately_to_delegated_children`).
 - `src/mcp/tools_session_tests.rs` (synced `handoff` pending count `3` + compact Zero-Trust `load` resume summary).
 - `src/mcp/tools_context_tests.rs` (`test_project_context_implicit_symbol_and_target_symbol_aliases`).

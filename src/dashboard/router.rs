@@ -214,15 +214,36 @@ fn current_ml_status() -> MlRuntimeStatus {
     }
 }
 
+fn is_lan_or_vpn_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            let is_cgnat = octets[0] == 100 && (octets[1] & 0xC0) == 64;
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || is_cgnat
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_lan_or_vpn_ip(std::net::IpAddr::V4(mapped));
+            }
+            let first = v6.segments()[0];
+            let is_ula = (first & 0xfe00) == 0xfc00;
+            let is_link_local = (first & 0xffc0) == 0xfe80;
+            v6.is_loopback() || is_ula || is_link_local
+        }
+    }
+}
+
+fn requires_dashboard_bearer_auth(remote_ip: Option<std::net::IpAddr>, path: &str) -> bool {
+    path.starts_with("/api/") && remote_ip.is_some_and(|ip| !is_lan_or_vpn_ip(ip))
+}
+
 fn check_dashboard_access(request: &tiny_http::Request, path: &str) -> Option<(u16, &'static str)> {
     if !path.starts_with("/api/") && path != "/health" {
         return None;
     }
 
-    let is_remote_client = request
-        .remote_addr()
-        .map(|addr| !addr.ip().is_loopback())
-        .unwrap_or(false);
+    let remote_ip = request.remote_addr().map(|addr| addr.ip());
+    let is_remote_client = remote_ip.is_some_and(|ip| !ip.is_loopback());
 
     // Block DNS rebinding even without an Origin header: reject non-loopback Host
     // on loopback connections (unless it matches an explicitly configured bind host).
@@ -243,7 +264,7 @@ fn check_dashboard_access(request: &tiny_http::Request, path: &str) -> Option<(u
         return Some((403, "Forbidden: cross-origin request rejected"));
     }
 
-    if is_remote_client && path.starts_with("/api/") {
+    if requires_dashboard_bearer_auth(remote_ip, path) {
         let cfg_key = crate::config::current_config().server.api_key.clone();
         let expected_key = if !cfg_key.is_empty() {
             cfg_key
@@ -684,5 +705,49 @@ mod tests {
         // Concrete bind only allows matching host
         assert!(host_allowed_for_bind("192.0.2.10:11999", "192.0.2.10", true));
         assert!(!host_allowed_for_bind("192.0.2.11:11999", "192.0.2.10", true));
+    }
+
+    #[test]
+    fn test_is_lan_or_vpn_ip_and_bearer_auth_gating() {
+        use std::net::IpAddr;
+        let parse = |s: &str| s.parse::<IpAddr>().unwrap();
+
+        for ip in [
+            "127.0.0.1",
+            "::1",
+            "10.35.2.211",
+            "172.16.5.1",
+            "192.168.1.203",
+            "100.64.0.1",
+            "100.127.255.254",
+            "169.254.1.2",
+            "fe80::1",
+            "fd12::1",
+            "::ffff:192.168.1.2",
+        ] {
+            assert!(is_lan_or_vpn_ip(parse(ip)), "expected LAN/VPN IP: {ip}");
+            assert!(
+                !requires_dashboard_bearer_auth(Some(parse(ip)), "/api/ml/models"),
+                "expected no Bearer auth for LAN/VPN IP: {ip}"
+            );
+        }
+
+        for ip in [
+            "8.8.8.8",
+            "203.0.113.5",
+            "100.63.255.255",
+            "100.128.0.1",
+            "2606:4700:4700::1111",
+            "::ffff:8.8.8.8",
+        ] {
+            assert!(!is_lan_or_vpn_ip(parse(ip)), "expected public IP: {ip}");
+            assert!(
+                requires_dashboard_bearer_auth(Some(parse(ip)), "/api/ml/models"),
+                "expected Bearer auth for public IP: {ip}"
+            );
+            assert!(!requires_dashboard_bearer_auth(Some(parse(ip)), "/health"));
+        }
+
+        assert!(!requires_dashboard_bearer_auth(None, "/api/ml/models"));
     }
 }
