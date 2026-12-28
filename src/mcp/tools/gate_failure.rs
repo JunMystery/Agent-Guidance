@@ -96,21 +96,24 @@ fn extract_failing_tests(output: &str) -> BTreeSet<String> {
         }
         if let Some(rest) = trimmed.strip_prefix("FAILED ") {
             let id = rest.split(" - ").next().unwrap_or(rest).trim();
-            if !id.is_empty() {
-                tests.insert(id.to_string());
+            let norm = normalize_diagnostic_line(id);
+            if !norm.is_empty() {
+                tests.insert(norm);
             }
         } else if let Some(rest) = trimmed.strip_prefix("--- FAIL: ") {
             let id = rest.split_whitespace().next().unwrap_or(rest).trim();
-            if !id.is_empty() {
-                tests.insert(id.to_string());
+            let norm = normalize_diagnostic_line(id);
+            if !norm.is_empty() {
+                tests.insert(norm);
             }
         } else if let Some(rest) = trimmed
             .strip_prefix("FAIL ")
             .or_else(|| trimmed.strip_prefix("FAIL\t"))
         {
             let id = rest.split_whitespace().next().unwrap_or(rest).trim();
-            if !id.is_empty() {
-                tests.insert(id.to_string());
+            let norm = normalize_diagnostic_line(id);
+            if !norm.is_empty() {
+                tests.insert(norm);
             }
         } else if let Some(rest) = trimmed
             .strip_prefix("● ")
@@ -384,6 +387,14 @@ mod tests {
         assert_eq!(fp_ea.signature_hash, fp_eb.signature_hash);
         assert_ne!(fp_ea.signature_hash, fp_ec.signature_hash);
         assert!(fp_ea.summary.starts_with("error:"), "got {}", fp_ea.summary);
+
+        // FAIL <file>:<line> collapses different line numbers while pytest ::test IDs stay distinct
+        let fp_line1 = fingerprint_failure(Some("FAIL tests/foo.mjs:10"), Some(1), "f", &dir, &state);
+        let fp_line2 = fingerprint_failure(Some("FAIL tests/foo.mjs:42"), Some(1), "f", &dir, &state);
+        assert_eq!(fp_line1.signature_hash, fp_line2.signature_hash);
+        let fp_py1 = fingerprint_failure(Some("FAILED tests/test_api.py::test_timeout - err"), Some(1), "f", &dir, &state);
+        let fp_py2 = fingerprint_failure(Some("FAILED tests/test_api.py::test_auth - err"), Some(1), "f", &dir, &state);
+        assert_ne!(fp_py1.signature_hash, fp_py2.signature_hash);
 
         let _ = fs::remove_dir_all(&dir);
     }

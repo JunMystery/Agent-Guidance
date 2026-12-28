@@ -193,6 +193,19 @@ fn has_control_flow_keyword(code: &str) -> bool {
         .any(|tok| KEYWORDS.contains(&tok))
 }
 
+fn has_lock_guard_marker(code_low: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        ".lock(",
+        ".rlock(",
+        ".unlock(",
+        ".runlock(",
+        "defer ",
+        "lock_guard",
+        "scoped_lock",
+    ];
+    MARKERS.iter().any(|m| code_low.contains(m))
+}
+
 fn has_closure_marker(code: &str) -> bool {
     if code.contains("func(")
         || code.contains("func (")
@@ -344,7 +357,9 @@ pub(super) fn is_thin_same_name_passthrough(
         return false;
     }
     let closure_sig_and_body = format!("{}\n{}", slice.first().copied().unwrap_or(""), body);
-    (has_closure_marker(&closure_sig_and_body) && body_lines.len() <= 6) || body_lines.len() <= 3
+    body_lines.len() <= 3
+        || ((has_closure_marker(&closure_sig_and_body) || has_lock_guard_marker(&body_low))
+            && body_lines.len() <= 6)
 }
 
 pub(super) type ClonePairKey = ((String, String), (String, String));
@@ -390,6 +405,195 @@ fn token_score(tokens: &[String], fields: &[&str]) -> usize {
     tokens.iter().filter(|t| hay.contains(t.as_str())).count()
 }
 
+const MAX_UNFILTERED_CLONE_VECTORS: usize = 1500;
+
+struct CloneScanEntry {
+    id: String,
+    name: String,
+    file_path: String,
+    file_cmp: String,
+    is_type: bool,
+    unit_vec: Vec<f32>,
+    start_line: usize,
+    end_line: usize,
+    q_match: bool,
+    is_shared: bool,
+    fan_in: usize,
+}
+
+fn normalize_unit_vector(vec: Vec<f32>) -> Option<Vec<f32>> {
+    if vec.is_empty() {
+        return None;
+    }
+    let norm_sq: f32 = vec.iter().map(|v| v * v).sum();
+    if !norm_sq.is_finite() || norm_sq <= 1e-12 {
+        return None;
+    }
+    let inv_norm = norm_sq.sqrt().recip();
+    Some(vec.into_iter().map(|v| v * inv_norm).collect())
+}
+
+fn unit_dot_similarity(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() {
+        return 0.0;
+    }
+    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+}
+
+fn score_and_record_pair(
+    project_path: &Path,
+    a: &CloneScanEntry,
+    b: &CloneScanEntry,
+    direct_calls_from: &HashMap<String, HashSet<String>>,
+    broad_floor: f32,
+    file_cache: &mut HashMap<String, Option<Vec<String>>>,
+    best_pairs: &mut HashMap<ClonePairKey, SemanticClonePair>,
+) {
+    if a.file_cmp == b.file_cmp || a.is_type != b.is_type {
+        return;
+    }
+    if a.name.eq_ignore_ascii_case(&b.name)
+        && (direct_calls_from
+            .get(&a.id)
+            .is_some_and(|targets| targets.contains(&b.id))
+            || direct_calls_from
+                .get(&b.id)
+                .is_some_and(|targets| targets.contains(&a.id)))
+    {
+        return;
+    }
+    if is_os_build_sibling_pair(Some(project_path), &a.file_path, &b.file_path)
+        || is_role_mismatched_clone(&a.name, &b.name)
+    {
+        return;
+    }
+    let threshold = clone_similarity_threshold(&a.file_path, &b.file_path, a.is_type).max(broad_floor);
+    let sim = unit_dot_similarity(&a.unit_vec, &b.unit_vec);
+    if sim < threshold {
+        return;
+    }
+    if !a.is_type
+        && a.name.eq_ignore_ascii_case(&b.name)
+        && (is_thin_same_name_passthrough(
+            project_path,
+            &a.file_path,
+            &a.name,
+            a.start_line,
+            a.end_line,
+            file_cache,
+        ) || is_thin_same_name_passthrough(
+            project_path,
+            &b.file_path,
+            &b.name,
+            b.start_line,
+            b.end_line,
+            file_cache,
+        ))
+    {
+        return;
+    }
+    let (pair_key, swapped) = canonical_clone_key(&a.file_cmp, &a.name, &b.file_cmp, &b.name);
+    let (sym_a, f_a, sym_b, f_b) = if swapped {
+        (&b.name, &b.file_path, &a.name, &a.file_path)
+    } else {
+        (&a.name, &a.file_path, &b.name, &b.file_path)
+    };
+    if best_pairs
+        .get(&pair_key)
+        .is_none_or(|prev| sim > prev.similarity)
+    {
+        best_pairs.insert(
+            pair_key,
+            SemanticClonePair {
+                symbol_a: sym_a.clone(),
+                file_a: f_a.clone(),
+                symbol_b: sym_b.clone(),
+                file_b: f_b.clone(),
+                similarity: sim,
+                recommendation: "Review for shared helper or common abstraction".to_string(),
+            },
+        );
+    }
+}
+
+fn sort_clone_pairs(best_pairs: HashMap<ClonePairKey, SemanticClonePair>) -> Vec<SemanticClonePair> {
+    let mut clone_pairs: Vec<SemanticClonePair> = best_pairs.into_values().collect();
+    clone_pairs.sort_by(|a, b| {
+        b.similarity
+            .partial_cmp(&a.similarity)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.file_a.cmp(&b.file_a))
+            .then_with(|| a.symbol_a.cmp(&b.symbol_a))
+            .then_with(|| a.file_b.cmp(&b.file_b))
+            .then_with(|| a.symbol_b.cmp(&b.symbol_b))
+    });
+    clone_pairs
+}
+
+fn detect_semantic_clones(
+    project_path: &Path,
+    entries: &[CloneScanEntry],
+    direct_calls_from: &HashMap<String, HashSet<String>>,
+    q_tokens: &[String],
+    broad_floor: f32,
+) -> Vec<SemanticClonePair> {
+    let mut file_cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    let mut best_pairs: HashMap<ClonePairKey, SemanticClonePair> = HashMap::new();
+
+    if !q_tokens.is_empty() {
+        let matched_indices: Vec<usize> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| e.q_match.then_some(i))
+            .collect();
+        for &i in &matched_indices {
+            for j in 0..entries.len() {
+                if j == i || (entries[j].q_match && j < i) {
+                    continue;
+                }
+                score_and_record_pair(
+                    project_path,
+                    &entries[i],
+                    &entries[j],
+                    direct_calls_from,
+                    broad_floor,
+                    &mut file_cache,
+                    &mut best_pairs,
+                );
+            }
+        }
+        return sort_clone_pairs(best_pairs);
+    }
+
+    let mut indices: Vec<usize> = (0..entries.len()).collect();
+    if indices.len() > MAX_UNFILTERED_CLONE_VECTORS {
+        indices.sort_by(|&a, &b| {
+            entries[b]
+                .is_shared
+                .cmp(&entries[a].is_shared)
+                .then_with(|| entries[b].fan_in.cmp(&entries[a].fan_in))
+                .then_with(|| entries[a].file_path.cmp(&entries[b].file_path))
+                .then_with(|| entries[a].name.cmp(&entries[b].name))
+        });
+        indices.truncate(MAX_UNFILTERED_CLONE_VECTORS);
+    }
+    for pos in 0..indices.len() {
+        let i = indices[pos];
+        for &j in &indices[(pos + 1)..] {
+            score_and_record_pair(
+                project_path,
+                &entries[i],
+                &entries[j],
+                direct_calls_from,
+                broad_floor,
+                &mut file_cache,
+                &mut best_pairs,
+            );
+        }
+    }
+    sort_clone_pairs(best_pairs)
+}
+
 pub fn analyze_project_reusability_for_query(
     project_path: &Path,
     query: Option<&str>,
@@ -419,14 +623,17 @@ pub fn analyze_project_reusability_for_query(
     // 2. Fetch edges to calculate fan-in (callers only) and implementor counts
     let mut edge_stmt = db.conn.prepare("SELECT target_id, source_id, edge_type FROM symbol_edges")?;
     let mut callers_map: HashMap<String, HashSet<String>> = HashMap::new();
-    let mut direct_calls: HashSet<(String, String)> = HashSet::new();
+    let mut direct_calls_from: HashMap<String, HashSet<String>> = HashMap::new();
     let mut impl_counts: HashMap<String, usize> = HashMap::new();
     let edge_rows = edge_stmt.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
     })?;
     for (target, source, etype) in edge_rows.flatten() {
         if etype == "calls" {
-            direct_calls.insert((source.clone(), target.clone()));
+            direct_calls_from
+                .entry(source.clone())
+                .or_default()
+                .insert(target.clone());
         }
         if matches!(etype.as_str(), "calls" | "dynamic_dispatch") {
             callers_map.entry(target.clone()).or_default().insert(source);
@@ -519,99 +726,45 @@ pub fn analyze_project_reusability_for_query(
         ))
     })?;
 
-    let mut symbol_vectors = Vec::new();
-    for row in vec_rows.flatten() {
-        if !row.5.is_empty()
-            && !is_test_file_path(&row.3)
-            && (row.2 != "type" || is_go_struct_sig(&row.4.to_ascii_lowercase()))
-        {
-            symbol_vectors.push(row);
-        }
-    }
-
     let q_tokens = query_tokens(query);
     let broad_floor: f32 = if q_tokens.len() >= 2 { 0.92 } else { 0.0 };
-    let mut file_cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
-    let mut best_pairs: HashMap<ClonePairKey, SemanticClonePair> = HashMap::new();
-    let count = symbol_vectors.len();
-    for i in 0..count {
-        for j in (i + 1)..count {
-            let (_id_a, name_a, kind_a, file_a, sig_a, vec_a, start_a, end_a) = &symbol_vectors[i];
-            let (_id_b, name_b, kind_b, file_b, sig_b, vec_b, start_b, end_b) = &symbol_vectors[j];
-            if name_a.eq_ignore_ascii_case(name_b)
-                && (direct_calls.contains(&(_id_a.clone(), _id_b.clone()))
-                    || direct_calls.contains(&(_id_b.clone(), _id_a.clone())))
-            {
-                continue;
-            }
-            let is_type_a = is_concrete_type_sym(kind_a, sig_a);
-            let same_group = is_type_a == is_concrete_type_sym(kind_b, sig_b);
-            let cmp_a = normalize_cmp(file_a);
-            let cmp_b = normalize_cmp(file_b);
-            if cmp_a != cmp_b
-                && same_group
-                && !is_os_build_sibling_pair(Some(project_path), file_a, file_b)
-                && !is_role_mismatched_clone(name_a, name_b)
-            {
-                let threshold = clone_similarity_threshold(file_a, file_b, is_type_a).max(broad_floor);
-                let sim = compute_cosine_similarity(vec_a, vec_b);
-                if sim >= threshold {
-                    if !is_type_a
-                        && name_a.eq_ignore_ascii_case(name_b)
-                        && (is_thin_same_name_passthrough(
-                            project_path,
-                            file_a,
-                            name_a,
-                            *start_a,
-                            *end_a,
-                            &mut file_cache,
-                        ) || is_thin_same_name_passthrough(
-                            project_path,
-                            file_b,
-                            name_b,
-                            *start_b,
-                            *end_b,
-                            &mut file_cache,
-                        ))
-                    {
-                        continue;
-                    }
-                    let (pair_key, swapped) = canonical_clone_key(&cmp_a, name_a, &cmp_b, name_b);
-                    let (sym_a, f_a, sym_b, f_b) = if swapped {
-                        (name_b, file_b, name_a, file_a)
-                    } else {
-                        (name_a, file_a, name_b, file_b)
-                    };
-                    if best_pairs
-                        .get(&pair_key)
-                        .is_none_or(|prev| sim > prev.similarity)
-                    {
-                        best_pairs.insert(
-                            pair_key,
-                            SemanticClonePair {
-                                symbol_a: sym_a.clone(),
-                                file_a: f_a.clone(),
-                                symbol_b: sym_b.clone(),
-                                file_b: f_b.clone(),
-                                similarity: sim,
-                                recommendation: "Review for shared helper or common abstraction".to_string(),
-                            },
-                        );
-                    }
-                }
-            }
+    let mut scan_entries = Vec::new();
+    for row in vec_rows.flatten() {
+        if is_test_file_path(&row.3)
+            || (row.2 == "type" && !is_go_struct_sig(&row.4.to_ascii_lowercase()))
+        {
+            continue;
         }
+        let Some(unit_vec) = normalize_unit_vector(row.5) else {
+            continue;
+        };
+        let q_match = token_score(&q_tokens, &[&row.1, &row.3]) > 0;
+        let file_cmp = normalize_cmp(&row.3);
+        let is_type = is_concrete_type_sym(&row.2, &row.4);
+        let is_shared = is_shared_path(&row.3);
+        let fan_in = callers_map.get(&row.0).map_or(0, HashSet::len);
+        scan_entries.push(CloneScanEntry {
+            id: row.0,
+            name: row.1,
+            file_path: row.3,
+            file_cmp,
+            is_type,
+            unit_vec,
+            start_line: row.6,
+            end_line: row.7,
+            q_match,
+            is_shared,
+            fan_in,
+        });
     }
-    let mut clone_pairs: Vec<SemanticClonePair> = best_pairs.into_values().collect();
-    clone_pairs.sort_by(|a, b| {
-        b.similarity
-            .partial_cmp(&a.similarity)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.file_a.cmp(&b.file_a))
-            .then_with(|| a.symbol_a.cmp(&b.symbol_a))
-            .then_with(|| a.file_b.cmp(&b.file_b))
-            .then_with(|| a.symbol_b.cmp(&b.symbol_b))
-    });
+
+    let clone_pairs = detect_semantic_clones(
+        project_path,
+        &scan_entries,
+        &direct_calls_from,
+        &q_tokens,
+        broad_floor,
+    );
 
     if !q_tokens.is_empty() {
         let mut f_abs: Vec<BaseAbstractionEntry> = base_abstractions
@@ -656,11 +809,18 @@ pub fn analyze_project_reusability_for_query(
             out.push_str(&format_reusable_report(&f_abs, &f_syms, &f_clones));
             return Ok(out);
         }
+        let global_clones = detect_semantic_clones(
+            project_path,
+            &scan_entries,
+            &direct_calls_from,
+            &[],
+            broad_floor,
+        );
         let mut out = format!(
             "> No direct matches for query `{}` — showing top global reusable candidates:\n\n",
             q_label
         );
-        out.push_str(&format_reusable_report(&base_abstractions, &reusable_symbols, &clone_pairs));
+        out.push_str(&format_reusable_report(&base_abstractions, &reusable_symbols, &global_clones));
         return Ok(out);
     }
 
@@ -1069,6 +1229,116 @@ func ComputeTax(amount float64, region string) float64 {
             1,
             &mut cache
         ));
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_mutex_guarded_passthrough_excluded_and_branching_kept() {
+        let temp = std::env::temp_dir().join(format!("ag_reus_lockguard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join("pkg")).unwrap();
+        std::fs::write(
+            temp.join("pkg/gateway.go"),
+            "\
+func (e *GatewayEngine) ConnectedTerminalCount() int {
+    e.mu.RLock()
+    tr := e.transport
+    e.mu.RUnlock()
+    return tr.ConnectedTerminalCount()
+}
+",
+        )
+        .unwrap();
+        std::fs::write(
+            temp.join("pkg/branch.go"),
+            "\
+func (e *GatewayEngine) ConnectedTerminalCount() int {
+    e.mu.RLock()
+    defer e.mu.RUnlock()
+    if e.transport == nil {
+        return 0
+    }
+    return e.transport.ConnectedTerminalCount()
+}
+",
+        )
+        .unwrap();
+        let mut cache = HashMap::new();
+        assert!(is_thin_same_name_passthrough(
+            &temp,
+            "pkg/gateway.go",
+            "ConnectedTerminalCount",
+            1,
+            6,
+            &mut cache
+        ));
+        assert!(!is_thin_same_name_passthrough(
+            &temp,
+            "pkg/branch.go",
+            "ConnectedTerminalCount",
+            1,
+            8,
+            &mut cache
+        ));
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_query_scoped_clone_scan_skips_unrelated_and_caps_unfiltered() {
+        let temp = std::env::temp_dir().join(format!("ag_reus_qscope_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).unwrap();
+        let mk = |id: &str, name: &str, file: &str, q_match: bool, unit: Vec<f32>| CloneScanEntry {
+            id: id.to_string(),
+            name: name.to_string(),
+            file_path: file.to_string(),
+            file_cmp: normalize_cmp(file),
+            is_type: false,
+            unit_vec: unit,
+            start_line: 1,
+            end_line: 1,
+            q_match,
+            is_shared: false,
+            fan_in: 0,
+        };
+        let entries = vec![
+            mk("a1", "unrelatedOne", "src/x/a.rs", false, vec![0.0, 1.0, 0.0]),
+            mk("a2", "unrelatedTwo", "src/y/b.rs", false, vec![0.0, 1.0, 0.0]),
+            mk("b1", "taxCalc", "src/billing/a.rs", true, vec![1.0, 0.0, 0.0]),
+            mk("b2", "taxCalc", "src/orders/b.rs", true, vec![1.0, 0.0, 0.0]),
+        ];
+        let calls = HashMap::new();
+        let q = vec!["tax".to_string()];
+        let scoped = detect_semantic_clones(&temp, &entries, &calls, &q, 0.0);
+        // Query-matched taxCalc pair is found; identical unrelated pair is skipped.
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].symbol_a, "taxCalc");
+        assert_eq!(scoped[0].symbol_b, "taxCalc");
+
+        let mut no_match = entries;
+        for e in &mut no_match {
+            e.q_match = false;
+        }
+        assert!(detect_semantic_clones(&temp, &no_match, &calls, &q, 0.0).is_empty());
+
+        // Unfiltered cap handles > MAX_UNFILTERED_CLONE_VECTORS deterministically
+        let many: Vec<CloneScanEntry> = (0..(MAX_UNFILTERED_CLONE_VECTORS + 50))
+            .map(|i| CloneScanEntry {
+                id: format!("id_{i}"),
+                name: format!("fn_{i}"),
+                file_path: format!("src/d_{i}/m.rs"),
+                file_cmp: format!("src/d_{i}/m.rs"),
+                is_type: false,
+                unit_vec: if i < 2 { vec![1.0, 0.0] } else { vec![(i as f32).cos(), (i as f32).sin()] },
+                start_line: 1,
+                end_line: 1,
+                q_match: false,
+                is_shared: i < 2,
+                fan_in: if i < 2 { 10 } else { 0 },
+            })
+            .collect();
+        let unfiltered = detect_semantic_clones(&temp, &many, &calls, &[], 0.0);
+        assert!(unfiltered.iter().any(|p| p.symbol_a == "fn_0" && p.symbol_b == "fn_1"));
         let _ = std::fs::remove_dir_all(&temp);
     }
 }

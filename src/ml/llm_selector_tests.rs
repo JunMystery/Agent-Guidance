@@ -58,10 +58,16 @@
         let readme_cand = vec![(0.95, mk_skill("token-card", "token-card/SKILL.md", "---\nname: token-card\ndescription: Render a token-usage stat card from local session logs and reference it in a README.\n---\nWrite a usage figure into README."))];
         assert!(selector.keyword_fallback("Fix typo in README", readme_cand, 5).is_empty());
 
-        // Strict Cross-Encoder blend rejects low CE probability even with max cosine similarity
-        assert!(blend_ce_and_cosine(0.24, 1.0).is_none());
+        // Cross-Encoder blend rejects low CE unless rescued by strong vector cosine
+        assert!(blend_ce_and_cosine(0.24, 0.61).is_none());
+        assert!(blend_ce_and_cosine(0.11, 1.0).is_none());
         assert!(blend_ce_and_cosine(0.01, 0.99).is_none());
         assert!(blend_ce_and_cosine(f32::NAN, 0.99).is_none());
+        assert!(blend_ce_and_cosine(0.15, f32::NAN).is_none());
+        assert!(blend_ce_and_cosine(0.15, 0.45).is_none());
+        assert!((blend_ce_and_cosine(0.15, 0.65).unwrap() - 0.30).abs() < 1e-5);
+        assert!((blend_ce_and_cosine(0.24, 1.0).unwrap() - 0.468).abs() < 1e-5);
+        assert!((blend_ce_and_cosine(0.30, 0.10).unwrap() - 0.24).abs() < 1e-5);
         assert!((blend_ce_and_cosine(0.50, 0.80).unwrap() - 0.59).abs() < 1e-5);
         assert!((blend_ce_and_cosine(0.80, 0.90).unwrap() - 0.83).abs() < 1e-5);
 

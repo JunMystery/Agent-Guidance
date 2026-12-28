@@ -7,18 +7,26 @@ pub use super::cross_encoder::cached_cross_encoder;
 const MAX_CROSS_ENCODER_CANDIDATES: usize = 20;
 const CROSS_ENCODER_BATCH_SIZE: usize = 8;
 pub(crate) const MIN_CE_PROBABILITY: f32 = 0.25;
+pub(crate) const RESCUE_MIN_RAW_COSINE: f32 = 0.62;
+pub(crate) const RESCUE_MIN_CE_PROBABILITY: f32 = 0.12;
 
-/// Strict calibrated blend shared by local `LLMSelector` and remote ML Worker.
-/// Rejects candidates when Cross-Encoder probability is below `MIN_CE_PROBABILITY`.
+/// Calibrated blend shared by local `LLMSelector` and remote ML Worker.
+/// Accepts candidates with `ce_prob >= MIN_CE_PROBABILITY`, or rescues strong
+/// vector matches (`raw_cosine >= RESCUE_MIN_RAW_COSINE && ce_prob >= RESCUE_MIN_CE_PROBABILITY`).
 pub(crate) fn blend_ce_and_cosine(ce_prob: f32, raw_cosine: f32) -> Option<f32> {
-    if !ce_prob.is_finite() || ce_prob < MIN_CE_PROBABILITY {
+    if !ce_prob.is_finite() {
         return None;
     }
-    let cos = if raw_cosine.is_finite() {
+    let cos_finite = raw_cosine.is_finite();
+    let cos = if cos_finite {
         raw_cosine.clamp(0.0, 1.0)
     } else {
         0.0
     };
+    let rescued = cos_finite && cos >= RESCUE_MIN_RAW_COSINE && ce_prob >= RESCUE_MIN_CE_PROBABILITY;
+    if ce_prob < MIN_CE_PROBABILITY && !rescued {
+        return None;
+    }
     Some((0.7 * ce_prob + 0.3 * cos).min(1.0))
 }
 

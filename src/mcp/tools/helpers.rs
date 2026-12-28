@@ -151,6 +151,7 @@ pub fn truncate_chars(s: &str, max_chars: usize) -> &str {
     }
 }
 
+pub const EDGE_LIST_MAX_BYTES: usize = 8 * 1024;
 pub const MULTI_ITEM_MAX_BYTES: usize = 12 * 1024;
 pub const SINGLE_READ_MAX_BYTES: usize = 16 * 1024;
 
@@ -220,6 +221,7 @@ mod byte_cap_tests {
         let capped_vn = cap_output_bytes_preserving_footer(&vn, footer, 400, "narrow query");
         assert!(capped_vn.ends_with(footer));
         assert!(capped_vn.len() <= 400);
+        assert_eq!(EDGE_LIST_MAX_BYTES, 8 * 1024);
         assert_eq!(MULTI_ITEM_MAX_BYTES, 12 * 1024);
         assert_eq!(SINGLE_READ_MAX_BYTES, 16 * 1024);
     }

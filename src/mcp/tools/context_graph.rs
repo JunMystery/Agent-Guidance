@@ -268,7 +268,7 @@ pub(crate) fn handle_callers(proj_path: &Path, query: &str, rel_path: Option<&st
     super::helpers::cap_output_bytes_preserving_footer(
         &body,
         "",
-        super::helpers::MULTI_ITEM_MAX_BYTES,
+        super::helpers::EDGE_LIST_MAX_BYTES,
         "narrow query, pass relative_path, or lower limit",
     )
 }
@@ -351,7 +351,7 @@ pub(crate) fn handle_callees(proj_path: &Path, query: &str, rel_path: Option<&st
     super::helpers::cap_output_bytes_preserving_footer(
         &body,
         "",
-        super::helpers::MULTI_ITEM_MAX_BYTES,
+        super::helpers::EDGE_LIST_MAX_BYTES,
         "narrow query, pass relative_path, or lower limit",
     )
 }

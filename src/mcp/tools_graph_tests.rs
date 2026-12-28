@@ -251,3 +251,65 @@ fn test_callers_and_references_default_top_20_with_summary() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_edge_list_limit_200_capped_at_8kb() {
+    let temp_dir = std::env::temp_dir().join(format!("ag_edge_cap_8kb_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let long_dir = "src/very_deep_feature_module/submodule_with_long_name/handlers_layer";
+    std::fs::create_dir_all(temp_dir.join(long_dir)).unwrap();
+    std::fs::write(temp_dir.join("src/core.rs"), "pub fn hot_target_helper() {}\n").unwrap();
+    let db = CodeGraphDb::open_for_project(&temp_dir).unwrap();
+    db.conn.execute(
+        "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES ('src/core.rs', 'h', 10, 1, 1)",
+        [],
+    ).unwrap();
+    db.insert_symbol("src/core.rs::fn::hot_target_helper", "hot_target_helper", "function", "src/core.rs", None, 1, 1, None).unwrap();
+    for i in 0..180 {
+        let f = format!("{long_dir}/caller_service_implementation_file_{i}.rs");
+        let sym = format!("invoke_hot_target_helper_from_handler_{i}");
+        let id = format!("{f}::fn::{sym}");
+        db.conn.execute(
+            "INSERT INTO files (path, content_hash, size, modified_at, indexed_at) VALUES (?1, 'h', 10, 1, 1)",
+            rusqlite::params![&f],
+        ).unwrap();
+        db.insert_symbol(&id, &sym, "function", &f, None, 10, 20, None).unwrap();
+        db.insert_edge(&id, "src/core.rs::fn::hot_target_helper", "calls", 1.0).unwrap();
+        db.conn.execute(
+            "INSERT INTO content_chunks (file_path, start_line, end_line, content_hash, chunk_text) VALUES (?1, 10, 12, 'h', ?2)",
+            rusqlite::params![&f, format!("pub fn {sym}() {{ hot_target_helper(); }}")],
+        ).unwrap();
+        std::fs::write(temp_dir.join(&f), format!("pub fn {sym}() {{ hot_target_helper(); }}\n")).unwrap();
+    }
+    drop(db);
+
+    let mut state = ServerState::new();
+    state.plan_approved = true;
+    state.set_stage("Build").unwrap();
+    let p = temp_dir.to_str().unwrap();
+
+    // Deliver the one-time project_context micro-rule banner beforehand so steady-state
+    // tool responses reflect the handler's exact 8 KB cap.
+    let _ = handle_tool_call("project_context", json!({ "operation": "tree", "project_path": p }), &mut state).unwrap();
+
+    let callers = handle_tool_call(
+        "project_context",
+        json!({ "operation": "callers", "query": "hot_target_helper", "project_path": p, "limit": 200 }),
+        &mut state,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(callers.len() <= crate::mcp::tools::EDGE_LIST_MAX_BYTES, "callers len={}", callers.len());
+    assert!(callers.contains("[ag: Output capped at 8 KB"), "got: {callers}");
+    assert!(callers.contains("# Callers of 'hot_target_helper'"), "header missing");
+
+    let refs = handle_tool_call(
+        "project_context",
+        json!({ "operation": "references", "query": "hot_target_helper", "project_path": p, "limit": 200 }),
+        &mut state,
+    ).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    assert!(refs.len() <= crate::mcp::tools::EDGE_LIST_MAX_BYTES, "refs len={}", refs.len());
+    assert!(refs.contains("[ag: Output capped at 8 KB"), "got: {refs}");
+    assert!(refs.contains("# Symbol References for 'hot_target_helper'"), "header missing");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

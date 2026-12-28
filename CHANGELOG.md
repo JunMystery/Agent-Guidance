@@ -2,6 +2,22 @@
 
 All notable changes to Agent Guidance Rust MCP Server will be documented in this file.
 
+## [2.2.3] - 2026-12-28
+
+### Performance & Accuracy Fixes
+- **Query-Scoped Semantic Clone Scan & Mutex-Guarded Pass-Through Filter (`src/context/graph_rag/reusability.rs`)**: Pre-normalized symbol vectors and metadata once before pairwise comparison, switched direct-call lookup to `HashMap<String, HashSet<String>>`, restricted queried clone scans to matching pairs (`O(K * N)` instead of `O(N^2)`), capped unfiltered/fallback scans at `MAX_UNFILTERED_CLONE_VECTORS = 1500` prioritized by `(is_shared, fan_in, file_path, name)`, and extended `is_thin_same_name_passthrough` with `has_lock_guard_marker` (`.lock(`, `.rlock(`, `.unlock(`, `.runlock(`, `defer `, `lock_guard`, `scoped_lock`) allowing `<= 6` body lines with zero control-flow keywords.
+- **Line-Number-Immune Failing-Test Fingerprinting (`src/mcp/tools/gate_failure.rs`)**: Normalized `FAILED `, `--- FAIL: `, and `FAIL ` / `FAIL\t` test IDs through `normalize_diagnostic_line` in `extract_failing_tests` so `FAIL file:10` and `FAIL file:42` hash identically for circuit-breaker oscillation detection while preserving distinct `pytest` `::test` identifiers.
+- **High-Cosine Cross-Encoder Rescue (`src/ml/llm_selector.rs`)**: Preserved `MIN_CE_PROBABILITY = 0.25` while adding a narrow rescue path (`raw_cosine >= 0.62 && ce_prob >= 0.12`) in `blend_ce_and_cosine` (rejecting non-finite `ce_prob` or non-finite `raw_cosine` on rescue) to recover valid matches scored conservatively by FP32 `bge-reranker-large`.
+- **Accurate GPU Provider Labels (`src/ml/embeddings/providers.rs`)**: Removed hardcoded `"(Int8 Quantized)"` suffix from `ExecutionProvider::name()` for DirectML and CUDA backends (`"Microsoft DirectML"`, `"NVIDIA CUDA"`).
+- **`8 KB` Edge-List Output Cap (`src/mcp/tools/helpers.rs`, `context_graph.rs`, `context_symbols.rs`)**: Added `EDGE_LIST_MAX_BYTES = 8 * 1024` and applied it to `handle_callers`, `handle_callees`, and `handle_references` to prevent `limit=200` IDE spills while keeping `MULTI_ITEM_MAX_BYTES = 12 KB` and `SINGLE_READ_MAX_BYTES = 16 KB` unchanged.
+
+### Tests Added
+- `src/context/graph_rag/reusability.rs` (`test_mutex_guarded_passthrough_excluded_and_branching_kept`, `test_query_scoped_clone_scan_skips_unrelated_and_caps_unfiltered`).
+- `src/mcp/tools/gate_failure.rs` (extended `test_fingerprint_extracts_distinct_tests_and_tracks_file_hash` for `FAIL file:line` normalization and `pytest` `::` distinction).
+- `src/ml/llm_selector_tests.rs` (updated `blend_ce_and_cosine` boundary tests for the high-cosine rescue path and `NaN` guards).
+- `src/ml/embeddings/providers.rs` (`test_execution_provider_names_omit_quantization_label`).
+- `src/mcp/tools/helpers.rs` (`EDGE_LIST_MAX_BYTES == 8 * 1024`) and `src/mcp/tools_graph_tests.rs` (`test_edge_list_limit_200_capped_at_8kb`).
+
 ## [2.2.2] - 2026-12-28
 
 ### Multi-Agent Fan-Out Lease Handoff (`src/mcp/state/locks.rs`, `src/mcp/tools/gate_edit_*.rs`, `gate_approval.rs`)

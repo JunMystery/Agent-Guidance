@@ -112,8 +112,8 @@ pub enum ExecutionProvider {
 impl ExecutionProvider {
     pub fn name(&self) -> &'static str {
         match self {
-            Self::DirectML { .. } => "Microsoft DirectML (Int8 Quantized)",
-            Self::Cuda { .. } => "NVIDIA CUDA (Int8 Quantized)",
+            Self::DirectML { .. } => "Microsoft DirectML",
+            Self::Cuda { .. } => "NVIDIA CUDA",
             Self::Cpu => "CPU (AVX2/SIMD Baseline)",
         }
     }
@@ -330,5 +330,14 @@ mod tests {
         assert_eq!(resolve_onnx_intra_threads_for_override(Some("12"), 16), 12);
         assert_eq!(resolve_onnx_intra_threads_for_override(Some("99"), 16), 32);
         assert_eq!(resolve_onnx_intra_threads_for_override(Some("bad"), 12), 6);
+    }
+
+    #[test]
+    fn test_execution_provider_names_omit_quantization_label() {
+        let dml = super::ExecutionProvider::DirectML { device_id: 0 }.name();
+        let cuda = super::ExecutionProvider::Cuda { device_id: 0 }.name();
+        assert_eq!(dml, "Microsoft DirectML");
+        assert_eq!(cuda, "NVIDIA CUDA");
+        assert!(!dml.contains("Int8 Quantized") && !cuda.contains("Int8 Quantized"));
     }
 }

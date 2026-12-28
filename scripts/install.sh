@@ -100,7 +100,7 @@ try_download() {
     elif command -v wget &>/dev/null; then
         version="$(wget -qO- "https://api.github.com/repos/${repo}/releases/latest" | grep '"tag_name"' | head -1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')"
     fi
-    version="${version:-v2.2.2}"
+    version="${version:-v2.2.3}"
     local tmp_dir; tmp_dir="$(mktemp -d 2>/dev/null || echo "/tmp/ag-download-$$")"
     mkdir -p "$tmp_dir"
 
@@ -153,8 +153,8 @@ build_source() {
         sdir="$(cd "$(dirname "$0")/.." && pwd)"
     else
         sdir="$HOME/.agent-guidance/src"
-        if [ -f "$sdir/Cargo.toml" ]; then (cd "$sdir" && git fetch --depth 1 origin tag v2.2.2 &>/dev/null && git checkout -f FETCH_HEAD &>/dev/null) || true;
-        else rm -rf "$sdir"; mkdir -p "$sdir"; git clone --depth 1 --branch v2.2.2 https://github.com/JunMystery/Agent-Guidance.git "$sdir" &>/dev/null; fi
+        if [ -f "$sdir/Cargo.toml" ]; then (cd "$sdir" && git fetch --depth 1 origin tag v2.2.3 &>/dev/null && git checkout -f FETCH_HEAD &>/dev/null) || true;
+        else rm -rf "$sdir"; mkdir -p "$sdir"; git clone --depth 1 --branch v2.2.3 https://github.com/JunMystery/Agent-Guidance.git "$sdir" &>/dev/null; fi
     fi
     echo -e "  ${CYAN}Compiling release binary...${NC}"
     (cd "$sdir" && RUSTFLAGS='-A warnings' cargo build --release --quiet)
