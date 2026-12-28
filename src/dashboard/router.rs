@@ -214,7 +214,7 @@ fn current_ml_status() -> MlRuntimeStatus {
     }
 }
 
-fn is_lan_or_vpn_ip(ip: std::net::IpAddr) -> bool {
+pub(crate) fn is_lan_or_vpn_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
             let octets = v4.octets();

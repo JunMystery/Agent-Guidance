@@ -19,6 +19,19 @@ fn allowed_cors_origin(request: &Request) -> Option<String> {
     }
 }
 
+pub(crate) fn requires_worker_bearer_auth(
+    api_key: &str,
+    remote_ip: Option<std::net::IpAddr>,
+) -> bool {
+    if api_key.is_empty() {
+        return false;
+    }
+    match remote_ip {
+        Some(ip) => !crate::dashboard::router::is_lan_or_vpn_ip(ip),
+        None => true,
+    }
+}
+
 pub fn route_request(mut request: Request, state: &WorkerState, api_key: &str) {
     let has_origin = request.headers().iter().any(|h| h.field.equiv("Origin"));
     let cors_origin = allowed_cors_origin(&request);
@@ -36,8 +49,9 @@ pub fn route_request(mut request: Request, state: &WorkerState, api_key: &str) {
         return;
     }
 
-    // Bearer token check
-    if !api_key.is_empty() {
+    // Bearer token check (private LAN/VPN clients bypass auth; public IPs require Bearer token)
+    let remote_ip = request.remote_addr().map(|a| a.ip());
+    if requires_worker_bearer_auth(api_key, remote_ip) {
         let auth_hdr = request
             .headers()
             .iter()

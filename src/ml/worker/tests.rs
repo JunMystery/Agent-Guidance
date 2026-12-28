@@ -226,3 +226,21 @@ fn test_worker_embed_and_rerank_validation() {
     });
     assert!(over_rerank.is_err());
 }
+
+#[test]
+fn test_worker_requires_bearer_auth_skips_lan_vpn_and_enforces_public() {
+    use super::router::requires_worker_bearer_auth;
+    use std::net::IpAddr;
+
+    let parse = |s: &str| s.parse::<IpAddr>().unwrap();
+    for ip in ["127.0.0.1", "::1", "192.168.1.203", "10.35.2.211", "172.16.0.5", "100.64.0.1", "fe80::1", "fd12::1", "::ffff:192.168.1.2"] {
+        assert!(!requires_worker_bearer_auth("secret", Some(parse(ip))), "LAN/VPN should bypass worker auth: {ip}");
+        assert!(!requires_worker_bearer_auth("", Some(parse(ip))));
+    }
+    for ip in ["8.8.8.8", "203.0.113.5", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
+        assert!(requires_worker_bearer_auth("secret", Some(parse(ip))), "Public IP must require worker auth: {ip}");
+        assert!(!requires_worker_bearer_auth("", Some(parse(ip))));
+    }
+    assert!(requires_worker_bearer_auth("secret", None));
+    assert!(!requires_worker_bearer_auth("", None));
+}
