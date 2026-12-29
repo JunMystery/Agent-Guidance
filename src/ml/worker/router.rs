@@ -19,20 +19,7 @@ fn allowed_cors_origin(request: &Request) -> Option<String> {
     }
 }
 
-pub(crate) fn requires_worker_bearer_auth(
-    api_key: &str,
-    remote_ip: Option<std::net::IpAddr>,
-) -> bool {
-    if api_key.is_empty() {
-        return false;
-    }
-    match remote_ip {
-        Some(ip) => !crate::dashboard::router::is_lan_or_vpn_ip(ip),
-        None => true,
-    }
-}
-
-pub fn route_request(mut request: Request, state: &WorkerState, api_key: &str) {
+pub fn route_request(mut request: Request, state: &WorkerState) {
     let has_origin = request.headers().iter().any(|h| h.field.equiv("Origin"));
     let cors_origin = allowed_cors_origin(&request);
 
@@ -47,23 +34,6 @@ pub fn route_request(mut request: Request, state: &WorkerState, api_key: &str) {
     if has_origin && cors_origin.is_none() {
         send_error(request, 403, "Forbidden: cross-origin request rejected", "");
         return;
-    }
-
-    // Bearer token check (private LAN/VPN clients bypass auth; public IPs require Bearer token)
-    let remote_ip = request.remote_addr().map(|a| a.ip());
-    if requires_worker_bearer_auth(api_key, remote_ip) {
-        let auth_hdr = request
-            .headers()
-            .iter()
-            .find(|h| h.field.equiv("authorization"))
-            .map(|h| h.value.as_str());
-
-        let expected = format!("Bearer {}", api_key);
-        if auth_hdr != Some(&expected) {
-            let json = serde_json::json!({ "error": "Unauthorized: invalid or missing Bearer token" });
-            send_json(request, 401, &json.to_string(), "");
-            return;
-        }
     }
 
     let url = request.url().to_string();
@@ -166,6 +136,13 @@ pub fn route_request(mut request: Request, state: &WorkerState, api_key: &str) {
                 Err(e) => send_error(request, 400, &e.to_string(), &cat_hash),
             }
         }
+        (_, "/api/ml/models") => crate::dashboard::ml_api::handle_api_ml_models_direct(request),
+        (_, "/api/ml/apply") => crate::dashboard::ml_api::handle_api_ml_apply_direct(request),
+        (_, "/api/ml/quick-score") => crate::dashboard::ml_api::handle_api_ml_quick_score_direct(request),
+        ("POST", "/api/engine/refresh") => {
+            let res = handle_engine_refresh();
+            send_json(request, 200, &res.to_string(), &cat_hash);
+        }
         _ => {
             send_error(request, 404, "Endpoint not found", &cat_hash);
         }
@@ -215,7 +192,7 @@ fn add_cors_headers<R: std::io::Read>(resp: &mut Response<R>, cors_origin: Optio
             resp.add_header(hdr);
             resp.add_header(Header::from_bytes(&b"Vary"[..], &b"Origin"[..]).unwrap());
             resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Methods"[..], &b"GET, POST, OPTIONS"[..]).unwrap());
-            resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"Content-Type, Authorization"[..]).unwrap());
+            resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"Content-Type"[..]).unwrap());
         }
     if !cat_hash.is_empty()
         && let Ok(hdr) = Header::from_bytes(&b"ETag"[..], format!("\"{}\"", cat_hash).as_bytes()) {

@@ -402,6 +402,8 @@ where
     let mut top_raw_vector_score: Option<f32> = None;
 
     if should_vector_search && let Some(qv) = embed_fn(query) {
+        let q_logged: String = query.chars().take(200).collect();
+        crate::mcp::db::log_embed_query(&q_logged);
         let mut sym_vec_count = 0;
         if let Ok(vec_syms) = db.vector_search_symbols_for_model(&qv, limit * 2, 0.45, model_version) {
             sym_vec_count = vec_syms.len();

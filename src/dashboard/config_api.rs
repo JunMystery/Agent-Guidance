@@ -14,10 +14,6 @@ struct UpdateServerConfigRequest {
     #[serde(default)]
     mode: Option<String>,
     #[serde(default)]
-    api_key: Option<String>,
-    #[serde(default)]
-    clear_api_key: Option<bool>,
-    #[serde(default)]
     timeout_ms: Option<u64>,
     #[serde(default)]
     dashboard_port: Option<u16>,
@@ -31,15 +27,7 @@ struct UpdateServerConfigRequest {
 struct TestConnectionRequest {
     url: String,
     #[serde(default)]
-    api_key: Option<String>,
-    #[serde(default)]
     timeout_ms: Option<u64>,
-}
-
-fn redacted_config(mut cfg: crate::config::AppConfig) -> (bool, crate::config::AppConfig) {
-    let api_key_configured = !cfg.server.api_key.is_empty();
-    cfg.server.api_key.clear();
-    (api_key_configured, cfg)
 }
 
 fn split_http_scheme(url: &str) -> Option<(&'static str, &str, u16)> {
@@ -128,7 +116,7 @@ fn is_allowed_test_target(url: &str, cfg_server: &ServerConfig, is_remote_client
         && is_private_or_metadata_ip(ip) {
             return Err("Target address is not permitted");
         }
-    // Remote authenticated callers may only probe the configured server URL (or a loopback-free non-internal check).
+    // Remote callers may only probe the configured server URL (or a loopback-free non-internal check).
     if is_remote_client {
         let same_origin = canonical_url_origin(url) == canonical_url_origin(&cfg_server.url);
         if !same_origin && is_loopback_remote_url(url) {
@@ -138,30 +126,12 @@ fn is_allowed_test_target(url: &str, cfg_server: &ServerConfig, is_remote_client
     Ok(())
 }
 
-fn resolve_test_api_key(
-    req_url: &str,
-    req_key: Option<String>,
-    cfg_server: &ServerConfig,
-) -> String {
-    if let Some(key) = req_key.filter(|k| !k.trim().is_empty()) {
-        return key.trim().to_string();
-    }
-    if let (Some(req_origin), Some(cfg_origin)) = (
-        canonical_url_origin(req_url),
-        canonical_url_origin(&cfg_server.url),
-    ) && req_origin == cfg_origin {
-        return cfg_server.api_key.clone();
-    }
-    String::new()
-}
-
 pub fn handle_api_server_config(mut request: Request) {
     match request.method() {
         tiny_http::Method::Get => {
-            let (api_key_configured, safe_cfg) = redacted_config((*current_config()).clone());
+            let safe_cfg = (*current_config()).clone();
             let payload = json!({
                 "status": "ok",
-                "api_key_configured": api_key_configured,
                 "config": safe_cfg
             });
             super::router::json_response(request, 200, &payload);
@@ -211,11 +181,6 @@ pub fn handle_api_server_config(mut request: Request) {
             if let Some(m) = req_data.mode {
                 cfg.server.mode = m.trim().to_ascii_lowercase();
             }
-            if req_data.clear_api_key == Some(true) {
-                cfg.server.api_key.clear();
-            } else if let Some(key) = req_data.api_key.filter(|k| !k.trim().is_empty()) {
-                cfg.server.api_key = key.trim().to_string();
-            }
             if let Some(t) = req_data.timeout_ms {
                 cfg.server.timeout_ms = t;
             }
@@ -232,6 +197,7 @@ pub fn handle_api_server_config(mut request: Request) {
                 super::router::json_response(request, 500, &err);
                 return;
             }
+            crate::client::invalidate_remote_health_cache();
 
             let mut ide_status = "Skipped".to_string();
             if req_data.auto_configure_ide.unwrap_or(true)
@@ -242,13 +208,11 @@ pub fn handle_api_server_config(mut request: Request) {
                     }
                 }
 
-            let (api_key_configured, safe_cfg) = redacted_config(cfg);
             let payload = json!({
                 "status": "ok",
                 "message": "Configuration saved successfully",
                 "ide_configuration": ide_status,
-                "api_key_configured": api_key_configured,
-                "config": safe_cfg
+                "config": cfg
             });
             super::router::json_response(request, 200, &payload);
         }
@@ -302,11 +266,6 @@ pub fn handle_api_test_connection(mut request: Request) {
 
     let mut test_server = ServerConfig {
         url: req_data.url.trim().to_string(),
-        api_key: resolve_test_api_key(
-            &req_data.url,
-            req_data.api_key,
-            &current_server,
-        ),
         ..Default::default()
     };
     if let Some(t) = req_data.timeout_ms {
@@ -339,20 +298,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_config_api_key_mode_bind_and_ssrf_guards() {
+    fn test_config_mode_bind_and_ssrf_guards() {
         let cfg = ServerConfig {
             url: "http://10.0.0.5:11998".to_string(),
-            api_key: "stored_secret".to_string(),
             ..Default::default()
         };
 
-        assert_eq!(resolve_test_api_key("http://10.0.0.5:11998/", None, &cfg), "stored_secret");
-        assert_eq!(resolve_test_api_key("http://10.0.0.5:11998", Some("  ".into()), &cfg), "stored_secret");
-        assert_eq!(resolve_test_api_key("http://10.0.0.5:11998", Some("override".into()), &cfg), "override");
-        assert_eq!(resolve_test_api_key("http://other-host:11998", None, &cfg), "");
-        assert_eq!(resolve_test_api_key("https://10.0.0.5:11998", None, &cfg), "");
-        assert_eq!(resolve_test_api_key("http://10.0.0.5:11998@evil.com", None, &cfg), "");
-        assert_eq!(resolve_test_api_key("HTTP://10.0.0.5:11998/health", None, &cfg), "stored_secret");
         assert!(is_valid_http_url("HTTP://10.0.0.5:11998/health"));
         assert!(is_valid_http_url("Https://10.0.0.5:11998"));
         assert!(!is_valid_http_url("ftp://10.0.0.5:11998"));

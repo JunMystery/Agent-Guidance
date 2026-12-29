@@ -108,8 +108,10 @@ The visualizer offers 3 specialized modes to explore and analyze codebase archit
 - **Skill Selection Policy & Tool Micro-Rules**: Toggle **Auto Skill Selection** ON/OFF (ON by default, Global + Project override with instant auto-save) and customize MCP tool micro-rules while automatically upgrading legacy hard-cap defaults to project-adaptive cohesion, AST complexity, and Reusability-First guidance rules.
 
 ### 7. Server, Connection & Search Models Settings (`#settings`)
-- **Remote ML Worker Configuration**: Switch between local standalone and Remote ML Worker modes, test server latency/health (automatically reusing the stored server key when testing the saved URL), configure Bearer keys (`api_key_configured` status flag without exposing raw secrets), and clear saved keys cleanly (`clear_api_key`).
-- **Search & Ranking Models**: Choose curated embedding presets (`minilm-l6-int8` 22 MB to `jina-code-fp32` 612 MB) and reranker presets (`minilm-l6-ce-int8` 22 MB to `bge-large-fp32` 2.14 GB), or configure custom Hugging Face (`owner/model`) and local `.onnx` paths. Shows Quality/Speed/Memory ratings, tradeoff warnings, environment-override notices, background download + smoke-test + live hot-swap with rollback, and a 5-case local **Quick Test** benchmark.
+- **Instant HUD `Local | Remote` Toggle**: A segmented `Local | Remote` toggle with connection indicator dot in the top Command Bar switches modes in one click (`auto_configure_ide: false`), unloads local ONNX weights when moving to Remote, invalidates cached remote health, and stays synced with `#settings`.
+- **Remote ML Worker Configuration (Trusted LAN/VPN)**: Configure the single `:11998` worker URL, request timeout, dashboard bind address/port, and test server latency/health directly. API key / Bearer fields have been removed; legacy `config.toml` files containing `api_key` still parse silently without errors.
+- **Full Remote Telemetry & ML Control (`v2.2.4+`)**: In Remote mode, `/health` reports live remote model, precision, GPU device, uptime, and `Remote Offline` status; Skill Registry displays `[Remote]` / `[Remote Offline]` binary stats (`vectors_dim`, `catalog_hash`, `tombstones_count`); and `GET /api/ml/models`, `POST /api/ml/apply`, `POST /api/ml/quick-score`, and `POST /api/engine/refresh` proxy cleanly through `:11998` without warming local ONNX weights (showing an upgrade hint on older `v2.2.3` workers returning `404`).
+- **Search & Ranking Models**: Choose curated embedding presets (`minilm-l6-int8` 22 MB to `jina-code-fp32` 612 MB) and reranker presets (`minilm-l6-ce-int8` 22 MB to `bge-large-fp32` 2.14 GB), or configure custom Hugging Face (`owner/model`) and local `.onnx` paths. Shows Quality/Speed/Memory ratings, tradeoff warnings, environment-override notices, background download + smoke-test + live hot-swap with rollback, and a 5-case **Quick Test** benchmark.
 
 ---
 
@@ -123,8 +125,8 @@ The visualizer offers 3 specialized modes to explore and analyze codebase archit
 
 ## Security Policy
 
-- **Origin & CORS Enforcement**: Cross-origin requests to `/api/*` and `/health` from non-loopback, non-same-host `Origin` headers are rejected with `403 Forbidden`.
-- **Remote Bearer Authentication**: Non-loopback clients calling `/api/*` must present `Authorization: Bearer <api_key>` matching `server.api_key` or `AGENT_GUIDANCE_API_KEY`.
+- **Host & Origin Enforcement**: Non-loopback `Host` headers on loopback listeners (DNS rebinding) and cross-origin requests to `/api/*` and `/health` from disallowed `Origin` headers are rejected with `403 Forbidden`.
+- **Trusted Private LAN/VPN Model**: Bearer API key authentication has been removed across the Dashboard and ML Worker for zero-friction private LAN/VPN setups. Do not expose port `11997` or `11998` directly to the public internet.
 - **Bounded API Payloads**: Request bodies are capped at 1 MB (`413 Payload Too Large`), and `/api/graph` rejects invalid project path traversals (`..` or NUL bytes).
 - **Read-Only Telemetry Reads & Safe Pruning**: `GET /api/stats` opens `usage.db` read-only after one-time schema initialization (with 5s `busy_timeout`) to avoid write contention with the MCP daemon, and `POST /api/projects/prune` uses exact OS temp directory / test prefix checks so legitimate project paths containing substrings like `template` are never deleted.
 
@@ -144,14 +146,16 @@ The embedded HTTP server exposes a complete REST API for programmatic telemetry 
 | `POST` | `/api/cleanup` | Trigger database vacuuming, expired log pruning, and dead project cleanup. |
 | `GET` | `/api/logs` | Paginated action logs (`page`, `limit`, `search`, `level`). |
 | `POST` | `/api/logs/clear` | Clear diagnostic or execution action logs from the database. |
-| `GET` / `POST` | `/api/config/server` | Read sanitized server settings (`api_key_configured` flag) or update configuration (`clear_api_key` supported). |
-| `POST` | `/api/config/test` | Test Remote ML Worker health & latency (falls back to saved `server.api_key` when URL matches saved config). |
-| `GET` | `/api/ml/models` | List curated embedding/reranker presets with `cached` status, active model/precision runtime info, `env_overridden` vars, and background switch progress. |
-| `POST` | `/api/ml/apply` | Download, smoke-test, persist, and hot-swap embedding and/or reranker models in background (`409` if another switch is in flight). |
-| `POST` | `/api/ml/quick-score` | Run a 5-case local micro-benchmark against the active embedding and reranker models (`overall_score` 0-100, Top-1 hits, latency ms). |
+| `GET` | `/health` | Runtime health (`mode`, `model_loaded`, `engine`, `backend`, model precisions, `remote_connected`, `uptime_seconds`, `last_embed_time`, `db_size_bytes`, `clients`). |
+| `GET` / `POST` | `/api/config/server` | Read or update server/dashboard settings (`mode`, `url`, `timeout_ms`, `dashboard_bind`, `dashboard_port`, `auto_configure_ide`). |
+| `POST` | `/api/config/test` | Test Remote ML Worker health & latency (retains SSRF metadata/loopback guards). |
+| `GET` | `/api/ml/models` | List curated embedding/reranker presets with `cached` status, active model/precision runtime info, `env_overridden` vars, and background switch progress (proxied to `:11998` in Remote mode). |
+| `POST` | `/api/ml/apply` | Download, smoke-test, persist, and hot-swap embedding and/or reranker models in background (`409` if another switch is in flight; proxied in Remote mode). |
+| `POST` | `/api/ml/quick-score` | Run a 5-case micro-benchmark against the active embedding and reranker models (`overall_score` 0-100, Top-1 hits, latency ms; proxied in Remote mode). |
+| `GET` | `/api/skills/binary_stats` | Local skill bundle byte sizes plus remote catalog summary stats (`total_skills`, `vectors_dim`, `catalog_hash`, `tombstones_count`) when in Remote mode. |
 | `GET` / `POST` | `/api/skills/*` | List, read, save staged overrides, revert, delete (with tombstones), and reindex skill catalog entries. |
 | `GET` / `POST` | `/api/tool-rules` | Read, update, and auto-migrate tool micro-rules per project or globally. |
-| `POST` | `/api/engine/refresh` | Reload active embedding/reranker models from config and refresh the passage vector cache in background. |
+| `POST` | `/api/engine/refresh` | Reload active embedding/reranker models from config and refresh the passage vector cache in background (proxied to `:11998` in Remote mode without warming local weights). |
 
 ### Example API Request
 

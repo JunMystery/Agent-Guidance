@@ -7,6 +7,30 @@ use tiny_http::{Header, Response, StatusCode};
 
 const MAX_API_BODY_BYTES: u64 = 1024 * 1024;
 static ENGINE_REFRESH_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static DASHBOARD_START_TIME: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+fn dashboard_uptime_seconds() -> u64 {
+    DASHBOARD_START_TIME
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs()
+}
+
+fn latest_embed_query_time() -> Option<i64> {
+    let db_path = crate::mcp::db::get_db_path();
+    if !db_path.exists() {
+        return None;
+    }
+    let conn = rusqlite::Connection::open_with_flags(
+        &db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_FULL_MUTEX,
+    )
+    .ok()?;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(500));
+    conn.query_row("SELECT MAX(queried_at) FROM embed_queries", [], |r| r.get::<_, Option<i64>>(0))
+        .ok()
+        .flatten()
+}
 
 pub(crate) fn read_bounded_body(request: &mut tiny_http::Request) -> Result<String, (u16, String)> {
     let mut buf = Vec::new();
@@ -93,8 +117,7 @@ fn host_allowed_for_bind(host: &str, bind: &str, is_remote_client: bool) -> bool
         return false;
     }
     if is_wildcard_bind(&b) {
-        // Only remote peers (always gated by Bearer auth on /api/*) may use wildcard Host;
-        // loopback DNS-rebinding remains blocked.
+        // Only remote peers may use wildcard Host; loopback DNS-rebinding remains blocked.
         return is_remote_client;
     }
     host_only == b.trim_matches(|c| c == '[' || c == ']')
@@ -148,37 +171,64 @@ fn allowed_cors_origin(request: &tiny_http::Request) -> Option<String> {
     allowed_cors_origin_with_bind(request, &effective_dashboard_bind(), is_remote_client)
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
 struct MlRuntimeStatus {
+    mode: &'static str,
     model_loaded: bool,
     engine: String,
-    backend: &'static str,
+    backend: String,
     embedding_model: Option<String>,
     embedding_precision: Option<String>,
     reranker_model: Option<String>,
     reranker_precision: Option<String>,
+    remote_url: Option<String>,
+    remote_connected: Option<bool>,
+    remote_uptime_seconds: Option<u64>,
+    remote_skills: Option<usize>,
 }
 
 fn current_ml_status() -> MlRuntimeStatus {
-    if crate::config::current_config().server.is_remote() {
+    let cfg = crate::config::current_config();
+    if cfg.server.is_remote() {
+        let url = cfg.server.url.clone();
+        if let Some(h) = crate::client::RemoteMlClient::new(&cfg.server).check_health_cached() {
+            let engine = if h.engine.is_empty() {
+                "remote-worker".to_string()
+            } else {
+                h.engine
+            };
+            let backend = if !h.backend.is_empty() && h.backend != "none" {
+                format!("{} (Remote)", h.backend)
+            } else {
+                "Remote".to_string()
+            };
+            return MlRuntimeStatus {
+                mode: "remote",
+                model_loaded: h.model_loaded,
+                engine,
+                backend,
+                embedding_model: (!h.embedding_model.is_empty()).then_some(h.embedding_model),
+                embedding_precision: h.embedding_precision,
+                reranker_model: (!h.reranker_model.is_empty()).then_some(h.reranker_model),
+                reranker_precision: h.reranker_precision,
+                remote_url: Some(url),
+                remote_connected: Some(true),
+                remote_uptime_seconds: Some(h.uptime_secs),
+                remote_skills: Some(h.total_skills),
+            };
+        }
         return MlRuntimeStatus {
+            mode: "remote",
             model_loaded: false,
-            engine: "remote-worker".to_string(),
-            backend: "remote",
+            engine: "remote-offline".to_string(),
+            backend: "Remote Offline".to_string(),
             embedding_model: None,
             embedding_precision: None,
             reranker_model: None,
             reranker_precision: None,
+            remote_url: Some(url),
+            remote_connected: Some(false),
+            remote_uptime_seconds: None,
+            remote_skills: None,
         };
     }
     let ce = crate::ml::cross_encoder::try_cached_cross_encoder();
@@ -194,47 +244,34 @@ fn current_ml_status() -> MlRuntimeStatus {
             }
         };
         return MlRuntimeStatus {
+            mode: "local",
             model_loaded: true,
             engine,
-            backend: model.backend.device_name(),
+            backend: model.backend.device_name().to_string(),
             embedding_model: Some(model.model_id().to_string()),
             embedding_precision: Some(model.precision().to_string()),
             reranker_model,
             reranker_precision,
+            remote_url: None,
+            remote_connected: None,
+            remote_uptime_seconds: None,
+            remote_skills: None,
         };
     }
     MlRuntimeStatus {
+        mode: "local",
         model_loaded: false,
         engine: "keyword-fallback".to_string(),
-        backend: "none",
+        backend: "none".to_string(),
         embedding_model: None,
         embedding_precision: None,
         reranker_model,
         reranker_precision,
+        remote_url: None,
+        remote_connected: None,
+        remote_uptime_seconds: None,
+        remote_skills: None,
     }
-}
-
-pub(crate) fn is_lan_or_vpn_ip(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => {
-            let octets = v4.octets();
-            let is_cgnat = octets[0] == 100 && (octets[1] & 0xC0) == 64;
-            v4.is_loopback() || v4.is_private() || v4.is_link_local() || is_cgnat
-        }
-        std::net::IpAddr::V6(v6) => {
-            if let Some(mapped) = v6.to_ipv4_mapped() {
-                return is_lan_or_vpn_ip(std::net::IpAddr::V4(mapped));
-            }
-            let first = v6.segments()[0];
-            let is_ula = (first & 0xfe00) == 0xfc00;
-            let is_link_local = (first & 0xffc0) == 0xfe80;
-            v6.is_loopback() || is_ula || is_link_local
-        }
-    }
-}
-
-fn requires_dashboard_bearer_auth(remote_ip: Option<std::net::IpAddr>, path: &str) -> bool {
-    path.starts_with("/api/") && remote_ip.is_some_and(|ip| !is_lan_or_vpn_ip(ip))
 }
 
 fn check_dashboard_access(request: &tiny_http::Request, path: &str) -> Option<(u16, &'static str)> {
@@ -264,27 +301,6 @@ fn check_dashboard_access(request: &tiny_http::Request, path: &str) -> Option<(u
         return Some((403, "Forbidden: cross-origin request rejected"));
     }
 
-    if requires_dashboard_bearer_auth(remote_ip, path) {
-        let cfg_key = crate::config::current_config().server.api_key.clone();
-        let expected_key = if !cfg_key.is_empty() {
-            cfg_key
-        } else {
-            std::env::var("AGENT_GUIDANCE_API_KEY").unwrap_or_default()
-        };
-        if expected_key.is_empty() {
-            return Some((403, "Forbidden: remote API access requires configured api_key"));
-        }
-        let auth_hdr = request
-            .headers()
-            .iter()
-            .find(|h| h.field.equiv("Authorization"))
-            .map(|h| h.value.as_str());
-        let expected = format!("Bearer {}", expected_key);
-        if auth_hdr.is_none_or(|hdr| !constant_time_eq(hdr.as_bytes(), expected.as_bytes())) {
-            return Some((401, "Unauthorized: invalid or missing Bearer token"));
-        }
-    }
-
     None
 }
 
@@ -309,7 +325,7 @@ pub(crate) fn handle_dashboard_request(
             }
             resp.add_header(Header::from_bytes(&b"Vary"[..], &b"Origin"[..]).unwrap());
             resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Methods"[..], &b"GET, POST, OPTIONS"[..]).unwrap());
-            resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"Content-Type, Authorization"[..]).unwrap());
+            resp.add_header(Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"Content-Type"[..]).unwrap());
         }
         let _ = request.respond(resp);
         return;
@@ -372,6 +388,7 @@ pub(crate) fn handle_dashboard_request(
                 "status": "ok",
                 "server": "agent-guidance-dashboard",
                 "version": env!("CARGO_PKG_VERSION"),
+                "mode": ml.mode,
                 "model_loaded": ml.model_loaded,
                 "engine": ml.engine,
                 "backend": ml.backend,
@@ -379,6 +396,12 @@ pub(crate) fn handle_dashboard_request(
                 "embedding_precision": ml.embedding_precision,
                 "reranker_model": ml.reranker_model,
                 "reranker_precision": ml.reranker_precision,
+                "remote_url": ml.remote_url,
+                "remote_connected": ml.remote_connected,
+                "remote_uptime_seconds": ml.remote_uptime_seconds,
+                "remote_skills": ml.remote_skills,
+                "uptime_seconds": dashboard_uptime_seconds(),
+                "last_embed_time": latest_embed_query_time(),
                 "db_size_bytes": db_bytes,
                 "clients": crate::daemon::active_clients_count()
             });
@@ -465,7 +488,7 @@ pub(crate) fn json_response(request: tiny_http::Request, status_code: u16, data:
             response.add_header(hdr);
             response.add_header(Header::from_bytes(&b"Vary"[..], &b"Origin"[..]).unwrap());
             response.add_header(Header::from_bytes(&b"Access-Control-Allow-Methods"[..], &b"GET, POST, OPTIONS"[..]).unwrap());
-            response.add_header(Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"Content-Type, Authorization"[..]).unwrap());
+            response.add_header(Header::from_bytes(&b"Access-Control-Allow-Headers"[..], &b"Content-Type"[..]).unwrap());
         }
     let _ = request.respond(response);
 }
@@ -520,39 +543,74 @@ fn handle_api_engine_refresh(request: tiny_http::Request, cache: &Arc<Mutex<Stat
         return;
     }
 
-    crate::ml::embeddings::cache::clear_passage_cache();
     if let Ok(mut guard) = cache.lock() {
         guard.data = None;
     }
-    if !ENGINE_REFRESH_IN_FLIGHT.swap(true, Ordering::SeqCst)
-        && std::thread::Builder::new()
-            .name("ag-dash-refresh".to_string())
-            .spawn(|| {
-                let _ = crate::ml::embeddings::cache::reload_cached_model();
-                let _ = crate::ml::cross_encoder::reload_cached_cross_encoder();
-                crate::ml::embeddings::cache::warmup_cache();
-                ENGINE_REFRESH_IN_FLIGHT.store(false, Ordering::SeqCst);
-            })
-            .is_err()
+
+    let cfg = crate::config::current_config();
+    let (success, message) = if cfg.server.is_remote() {
+        // Zero-ML Client Invariant: never warm local ONNX weights when in Remote mode.
+        crate::client::invalidate_remote_health_cache();
+        match crate::client::RemoteMlClient::new(&cfg.server).proxy_engine_refresh() {
+            Ok((200..=299, val)) => (
+                true,
+                val.get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Remote ML server refresh triggered")
+                    .to_string(),
+            ),
+            Ok((status, val)) => (
+                false,
+                val.get("message")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("Remote server returned HTTP {status}")),
+            ),
+            Err(e) => (false, format!("Remote ML server unreachable: {e}")),
+        }
+    } else {
+        crate::ml::embeddings::cache::clear_passage_cache();
+        if !ENGINE_REFRESH_IN_FLIGHT.swap(true, Ordering::SeqCst)
+            && std::thread::Builder::new()
+                .name("ag-dash-refresh".to_string())
+                .spawn(|| {
+                    let _ = crate::ml::embeddings::cache::reload_cached_model();
+                    let _ = crate::ml::cross_encoder::reload_cached_cross_encoder();
+                    crate::ml::embeddings::cache::warmup_cache();
+                    ENGINE_REFRESH_IN_FLIGHT.store(false, Ordering::SeqCst);
+                })
+                .is_err()
         {
             ENGINE_REFRESH_IN_FLIGHT.store(false, Ordering::SeqCst);
         }
+        (
+            true,
+            "Neural model reload and vector cache refresh scheduled in background".to_string(),
+        )
+    };
+
     let db_bytes = crate::mcp::db::get_db_size_bytes();
     let ml = current_ml_status();
     json_response(
         request,
-        200,
+        if success { 200 } else { 502 },
         &json!({
-            "success": true,
-            "message": "Neural model reload and vector cache refresh scheduled in background",
-            "status": "ok",
+            "success": success,
+            "message": message,
+            "status": if success { "ok" } else { "error" },
+            "mode": ml.mode,
             "engine": ml.engine,
             "backend": ml.backend,
             "embedding_model": ml.embedding_model,
             "embedding_precision": ml.embedding_precision,
             "reranker_model": ml.reranker_model,
             "reranker_precision": ml.reranker_precision,
+            "remote_url": ml.remote_url,
+            "remote_connected": ml.remote_connected,
+            "remote_uptime_seconds": ml.remote_uptime_seconds,
             "model_loaded": ml.model_loaded,
+            "uptime_seconds": dashboard_uptime_seconds(),
+            "last_embed_time": latest_embed_query_time(),
             "db_size_bytes": db_bytes,
             "clients": crate::daemon::active_clients_count()
         }),
@@ -591,12 +649,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_router_helpers_url_decode_constant_time_and_safe_asset() {
+    fn test_router_helpers_url_decode_and_safe_asset() {
         assert_eq!(url_decode("t%E1%BA%A3o+code"), "tảo code");
         assert_eq!(url_decode("agent-guidance"), "agent-guidance");
-        assert!(constant_time_eq(b"Bearer abc", b"Bearer abc"));
-        assert!(!constant_time_eq(b"Bearer abc", b"Bearer abd"));
-        assert!(!constant_time_eq(b"Bearer ab", b"Bearer abc"));
         assert!(is_safe_asset_rel("main.js"));
         assert!(is_safe_asset_rel("render/health.js"));
         assert!(!is_safe_asset_rel(""));
@@ -708,46 +763,11 @@ mod tests {
     }
 
     #[test]
-    fn test_is_lan_or_vpn_ip_and_bearer_auth_gating() {
-        use std::net::IpAddr;
-        let parse = |s: &str| s.parse::<IpAddr>().unwrap();
-
-        for ip in [
-            "127.0.0.1",
-            "::1",
-            "10.35.2.211",
-            "172.16.5.1",
-            "192.168.1.203",
-            "100.64.0.1",
-            "100.127.255.254",
-            "169.254.1.2",
-            "fe80::1",
-            "fd12::1",
-            "::ffff:192.168.1.2",
-        ] {
-            assert!(is_lan_or_vpn_ip(parse(ip)), "expected LAN/VPN IP: {ip}");
-            assert!(
-                !requires_dashboard_bearer_auth(Some(parse(ip)), "/api/ml/models"),
-                "expected no Bearer auth for LAN/VPN IP: {ip}"
-            );
-        }
-
-        for ip in [
-            "8.8.8.8",
-            "203.0.113.5",
-            "100.63.255.255",
-            "100.128.0.1",
-            "2606:4700:4700::1111",
-            "::ffff:8.8.8.8",
-        ] {
-            assert!(!is_lan_or_vpn_ip(parse(ip)), "expected public IP: {ip}");
-            assert!(
-                requires_dashboard_bearer_auth(Some(parse(ip)), "/api/ml/models"),
-                "expected Bearer auth for public IP: {ip}"
-            );
-            assert!(!requires_dashboard_bearer_auth(Some(parse(ip)), "/health"));
-        }
-
-        assert!(!requires_dashboard_bearer_auth(None, "/api/ml/models"));
+    fn test_dashboard_api_allows_direct_request_without_bearer_auth() {
+        let direct_req: tiny_http::Request = tiny_http::TestRequest::new()
+            .with_method(tiny_http::Method::Get)
+            .with_path("/api/ml/models")
+            .into();
+        assert!(check_dashboard_access(&direct_req, "/api/ml/models").is_none());
     }
 }

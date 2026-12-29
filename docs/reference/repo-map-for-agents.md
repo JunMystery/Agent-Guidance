@@ -15,7 +15,7 @@ Use this map before changing the repository. Prefer the smallest relevant source
 
 | Path | Description |
 |---|---|
-| `src/` | Rust 2024 source code for the MCP server (v2.2.3) |
+| `src/` | Rust 2024 source code for the MCP server (v2.2.4) |
 | `src/main.rs` | Binary entrypoint — daemon/proxy auto-detection, CLI flags |
 | `src/cli/` | CLI handlers (`cleanup.rs`, `check.rs`, `benchmark.rs`, `sync_rules.rs`, `setup_runtime.rs`, `setup_server.rs`, server/stats/delete-skill commands) |
 | `src/client/` | Remote ML worker HTTP client (`ureq`) and SQLite cache |
@@ -26,10 +26,10 @@ Use this map before changing the repository. Prefer the smallest relevant source
 | `src/catalog/` | 623 embedded skills (`rust_embed`), blueprints, language rules, section slicer |
 | `src/context/` | Workspace scanner, 10-language Tier-1 Tree-sitter AST engine, complexity/test-safety analyzers, SQLite FTS5/GraphRAG, `db/vectors/{mod,simd,cache,queries}.rs` (Rayon flat-table vector search, SQ8 shortlist & RRF), persistent LSP pool, OS `notify` watcher |
 | `src/optimizer/` | Language-aware token compressor, AST skeletonizer, heuristic zoom slicer |
-| `src/dashboard/` | Embedded `tiny_http` dashboard backend, strict loopback `Host`/Origin/Bearer auth, security headers, REST APIs |
+| `src/dashboard/` | Embedded `tiny_http` dashboard backend, Host/Origin checks, security headers, REST APIs, and Remote ML `:11998` proxy |
 | `src/dashboard_src/` | Dashboard SPA frontend (HTML5, Vanilla ES Modules, CSS) |
 | `packaging/npm/` | Cross-platform NPX/NPM runner and launcher tests |
-| `Cargo.toml` | Rust package metadata (v2.2.3; pure `candle`/`ort` tensors, no `ndarray`) |
+| `Cargo.toml` | Rust package metadata (v2.2.4; pure `candle`/`ort` tensors, no `ndarray`) |
 | `skills/` | 623 embedded on-demand skill capsules (`skills/<name>/SKILL.md`) |
 | `scripts/` | Installers (with uninstall support), binary signing, and `sync-version.py` |
 | `docs/` | User, setup, architecture, and maintainer documentation |

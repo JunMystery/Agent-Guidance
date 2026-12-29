@@ -72,7 +72,7 @@ src/
 │   ├── projects_prune.rs# Safe auto-prune and stale project cleaner (exact OS temp / test prefix checks)
 │   ├── rules_api.rs   # Micro-rules REST API with legacy default auto-migration
 │   ├── logs_api.rs    # GET /api/logs paginated diagnostic log query & clear endpoint
-│   └── mod.rs         # tiny_http worker pool, Origin/Bearer auth, 1 MB body cap, port allocator (11997)
+│   └── mod.rs         # tiny_http worker pool, Host/Origin checks, 1 MB body cap, port allocator (11997)
 ├── dashboard_src/     # Dashboard Frontend SPA (HTML5, Vanilla ES Modules, CSS, SVG)
 ├── mcp/               # Model Context Protocol Engine
 │   ├── router/        # MCP JSON-RPC protocol router & tool schema definitions
@@ -85,7 +85,7 @@ src/
 ├── ml/                # Machine Learning & Vector Search Engine
 │   ├── presets.rs     # Verified embedding/reranker preset catalog (22 MB Int8 to 2.14 GB FP32) & HF repo/path validation
 │   ├── embeddings/    # ONNX Int8/FP16/FP32 (jina-embeddings-v2-base-code 768-dim default), optional code_model.rs & legacy Arctic fallback
-│   ├── worker/        # Remote ML worker HTTP daemon (vectors.bin, AGENT_GUIDANCE_API_KEY, non-loopback key enforcement, 1 MB body cap)
+│   ├── worker/        # Remote ML worker HTTP daemon (:11998, vectors.bin, /api/ml/* & /api/engine/refresh, Origin checks, 1 MB body cap)
 │   ├── cross_encoder/ # BGE reranker base default (Int8/FP16/FP32 ONNX + legacy MiniLM Candle BERT fallback, non-ASCII safety guard)
 │   └── mod.rs
 └── optimizer/         # Token Optimization Engine
@@ -416,14 +416,13 @@ agent-guidance --setup
 | `--verify-setup` | Verify MCP configuration paths across all IDE clients |
 | `--upgrade`, `--self-update` | Download & install latest release package from GitHub with mandatory `.sha256` verification |
 | `--fingerprint`, `--verify-signature` | Print binary provenance, SHA-256 hash, and signature report |
-| `--dashboard` | Start real-time HTTP usage dashboard (default: http://127.0.0.1:11997; Origin-protected & Bearer-authenticated for non-loopback requests) |
+| `--dashboard` | Start real-time HTTP usage dashboard (default: http://127.0.0.1:11997; Host/Origin-protected for trusted private LAN/VPN use) |
 | `--port`, `--dashboard-port <PORT>` | Custom dashboard port (default: 11997) |
 | `--project <PATH>` | Filter dashboard or operations to a specific project path or name |
 | `--server` | Start remote ML worker daemon (default: http://127.0.0.1:11998) |
 | `--worker-port <PORT>` | Custom ML worker port (default: 11998) |
-| `--bind <ADDR>` | Network bind address for remote worker (non-loopback binds require an API key via `AGENT_GUIDANCE_API_KEY` or `--api-key`) |
-| `--api-key <KEY>` | Bearer authentication token for remote ML worker (prefer `AGENT_GUIDANCE_API_KEY` env var in service files) |
-| `--setup-server` | Interactive CLI setup wizard generating `AGENT_GUIDANCE_API_KEY` service configs |
+| `--bind <ADDR>` | Network bind address for remote worker (e.g. `127.0.0.1` or `0.0.0.0`; trusted private LAN/VPN) |
+| `--setup-server` | Interactive CLI setup wizard generating OS service configs for remote ML worker |
 | `--set-server <URL>` | Configure remote ML worker endpoint (or 'local' for standalone) |
 | `--test-server` | Test connection and ping latency to remote ML worker |
 | `--stats`, `--status` | Display client mode, system telemetry, and remote skill stats |

@@ -16,15 +16,8 @@ pub fn run_setup_server_wizard() -> Result<bool> {
     let dashboard_port_str = prompt_default("Admin Dashboard Port", "11997");
     let dashboard_port: u16 = dashboard_port_str.parse().unwrap_or(11997);
 
-    let api_key = prompt_default("Bearer API Key (required for non-loopback bind)", "");
-    if !is_safe_arg_token(&api_key) {
-        anyhow::bail!("Invalid API key: contains whitespace or unsafe shell characters");
-    }
-    if !crate::ml::worker::is_loopback_bind(&bind) && api_key.is_empty() {
-        anyhow::bail!("Refusing to generate config for non-loopback bind '{}' without an API key", bind);
-    }
-
     println!();
+    println!("Note: Server mode runs without API key auth (intended for trusted private LAN/VPN networks).");
     println!("Generating service configuration scripts for your OS...");
 
     let exe = std::env::current_exe()
@@ -32,7 +25,7 @@ pub fn run_setup_server_wizard() -> Result<bool> {
         .unwrap_or_else(|_| "agent-guidance".to_string());
 
     if cfg!(target_os = "linux") {
-        let systemd_content = generate_linux_systemd(&exe, &bind, worker_port, dashboard_port, &api_key);
+        let systemd_content = generate_linux_systemd(&exe, &bind, worker_port, dashboard_port, "");
         if let Some(home) = dirs::home_dir() {
             let user_unit = home.join(".config").join("systemd").join("user").join("agent-guidance.service");
             if let Some(parent) = user_unit.parent() {
@@ -45,7 +38,7 @@ pub fn run_setup_server_wizard() -> Result<bool> {
             }
         }
     } else if cfg!(target_os = "macos") {
-        let launchd_content = generate_macos_launchd(&exe, &bind, worker_port, dashboard_port, &api_key);
+        let launchd_content = generate_macos_launchd(&exe, &bind, worker_port, dashboard_port, "");
         if let Some(home) = dirs::home_dir() {
             let plist = home.join("Library").join("LaunchAgents").join("com.junmystery.agent-guidance.plist");
             if let Some(parent) = plist.parent() {
@@ -58,11 +51,7 @@ pub fn run_setup_server_wizard() -> Result<bool> {
             }
         }
     } else if cfg!(target_os = "windows") {
-        let sch_cmd = generate_windows_task_cmd(&exe, &bind, worker_port, dashboard_port, &api_key);
-        if !api_key.is_empty() {
-            println!("  [IMPORTANT] Persist AGENT_GUIDANCE_API_KEY in user env before creating the scheduled task:");
-            println!("    setx AGENT_GUIDANCE_API_KEY \"<YOUR_API_KEY>\"");
-        }
+        let sch_cmd = generate_windows_task_cmd(&exe, &bind, worker_port, dashboard_port, "");
         println!("[OK] Windows Task Scheduler command:");
         println!("  {}", sch_cmd);
     }

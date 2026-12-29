@@ -354,15 +354,12 @@ fn active_models_json() -> Value {
     json!({ "embedding": emb, "reranker": ce })
 }
 
-pub fn handle_api_ml_models(request: Request) {
-    if request.method() != &tiny_http::Method::Get {
-        super::router::json_response(request, 405, &json!({ "status": "error", "message": "GET required" }));
-        return;
-    }
+fn local_models_payload(remote_mode: bool, remote_extra: Option<(bool, bool, String, Option<String>)>) -> Value {
     let cfg = current_config();
-    let payload = json!({
+    let mut payload = json!({
         "status": "ok",
-        "remote_mode": cfg.server.is_remote(),
+        "remote_mode": remote_mode,
+        "remote_managed": false,
         "onnx_runtime_ready": ensure_onnx_runtime_ready(),
         "env_overridden": crate::config::store::active_ml_env_overrides(),
         "config": cfg.ml,
@@ -371,21 +368,124 @@ pub fn handle_api_ml_models(request: Request) {
         "embedding_presets": embedding_presets().iter().map(preset_to_json).collect::<Vec<_>>(),
         "reranker_presets": reranker_presets().iter().map(preset_to_json).collect::<Vec<_>>(),
     });
+    if let Some((managed, connected, url, err)) = remote_extra
+        && let Some(obj) = payload.as_object_mut()
+    {
+        obj.insert("remote_managed".to_string(), Value::Bool(managed));
+        obj.insert("remote_connected".to_string(), Value::Bool(connected));
+        obj.insert("remote_url".to_string(), Value::String(url));
+        if let Some(msg) = err {
+            obj.insert("remote_error".to_string(), Value::String(msg));
+        }
+    }
+    payload
+}
+
+pub fn handle_api_ml_models(request: Request) {
+    handle_api_ml_models_inner(request, true);
+}
+
+pub fn handle_api_ml_models_direct(request: Request) {
+    handle_api_ml_models_inner(request, false);
+}
+
+fn handle_api_ml_models_inner(request: Request, allow_remote_proxy: bool) {
+    if request.method() != &tiny_http::Method::Get {
+        super::router::json_response(request, 405, &json!({ "status": "error", "message": "GET required" }));
+        return;
+    }
+    let cfg = current_config();
+    if allow_remote_proxy && cfg.server.is_remote() {
+        let remote_url = cfg.server.url.clone();
+        match crate::client::RemoteMlClient::new(&cfg.server).proxy_ml_models() {
+            Ok((200..=299, mut val)) => {
+                if val
+                    .get("apply_status")
+                    .and_then(|s| s.get("state"))
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|st| st != "idle")
+                {
+                    crate::client::invalidate_remote_health_cache();
+                }
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("remote_mode".to_string(), Value::Bool(true));
+                    obj.insert("remote_managed".to_string(), Value::Bool(true));
+                    obj.insert("remote_connected".to_string(), Value::Bool(true));
+                    obj.insert("remote_url".to_string(), Value::String(remote_url));
+                }
+                super::router::json_response(request, 200, &val);
+            }
+            Ok((404, _)) => {
+                let payload = local_models_payload(
+                    true,
+                    Some((
+                        false,
+                        true,
+                        remote_url,
+                        Some("Remote ML server needs v2.2.4+ to manage models remotely.".to_string()),
+                    )),
+                );
+                super::router::json_response(request, 200, &payload);
+            }
+            Ok((status, val)) => {
+                let msg = val
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("Remote ML server returned HTTP {status}."));
+                let payload = local_models_payload(true, Some((false, false, remote_url, Some(msg))));
+                super::router::json_response(request, 200, &payload);
+            }
+            Err(e) => {
+                let payload = local_models_payload(
+                    true,
+                    Some((
+                        false,
+                        false,
+                        remote_url,
+                        Some(format!("Remote ML server unreachable: {e}")),
+                    )),
+                );
+                super::router::json_response(request, 200, &payload);
+            }
+        }
+        return;
+    }
+    let payload = local_models_payload(false, None);
     super::router::json_response(request, 200, &payload);
 }
 
-pub fn handle_api_ml_apply(mut request: Request) {
+pub fn handle_api_ml_apply(request: Request) {
+    handle_api_ml_apply_inner(request, true);
+}
+
+pub fn handle_api_ml_apply_direct(request: Request) {
+    handle_api_ml_apply_inner(request, false);
+}
+
+fn handle_api_ml_apply_inner(mut request: Request, allow_remote_proxy: bool) {
     if request.method() != &tiny_http::Method::Post {
         super::router::json_response(request, 405, &json!({ "status": "error", "message": "POST required" }));
         return;
     }
     let current = (*current_config()).clone();
-    if current.server.is_remote() {
-        super::router::json_response(
-            request,
-            400,
-            &json!({ "status": "error", "message": "Models are managed on the remote server while in Remote mode." }),
-        );
+    if allow_remote_proxy && current.server.is_remote() {
+        let body = match super::router::read_bounded_body(&mut request) {
+            Ok(b) => b,
+            Err((status, msg)) => {
+                super::router::json_response(request, status, &json!({ "status": "error", "message": msg }));
+                return;
+            }
+        };
+        crate::client::invalidate_remote_health_cache();
+        match crate::client::RemoteMlClient::new(&current.server).proxy_ml_apply(&body) {
+            Ok((status, val)) => super::router::json_response(request, status, &val),
+            Err(e) => super::router::json_response(
+                request,
+                502,
+                &json!({ "status": "error", "message": format!("Remote ML server unreachable: {e}") }),
+            ),
+        }
         return;
     }
     if !ensure_onnx_runtime_ready() {
@@ -662,16 +762,28 @@ pub(crate) fn compute_quick_overall_score(
 }
 
 pub fn handle_api_ml_quick_score(request: Request) {
+    handle_api_ml_quick_score_inner(request, true);
+}
+
+pub fn handle_api_ml_quick_score_direct(request: Request) {
+    handle_api_ml_quick_score_inner(request, false);
+}
+
+fn handle_api_ml_quick_score_inner(request: Request, allow_remote_proxy: bool) {
     if request.method() != &tiny_http::Method::Post {
         super::router::json_response(request, 405, &json!({ "status": "error", "message": "POST required" }));
         return;
     }
-    if current_config().server.is_remote() {
-        super::router::json_response(
-            request,
-            400,
-            &json!({ "status": "error", "message": "Quick test runs locally only. Switch to Local mode to benchmark models." }),
-        );
+    let cfg = current_config();
+    if allow_remote_proxy && cfg.server.is_remote() {
+        match crate::client::RemoteMlClient::new(&cfg.server).proxy_ml_quick_score() {
+            Ok((status, val)) => super::router::json_response(request, status, &val),
+            Err(e) => super::router::json_response(
+                request,
+                502,
+                &json!({ "status": "error", "message": format!("Remote ML server unreachable: {e}") }),
+            ),
+        }
         return;
     }
 

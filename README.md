@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.2.3"><img src="https://img.shields.io/badge/Version-v2.2.3-blue.svg?style=flat-square" alt="Version v2.2.3" /></a>
+  <a href="https://github.com/JunMystery/Agent-Guidance/releases/tag/v2.2.4"><img src="https://img.shields.io/badge/Version-v2.2.4-blue.svg?style=flat-square" alt="Version v2.2.4" /></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024_Edition-0D9488.svg?style=flat-square" alt="Rust 2024" /></a>
   <a href="docs/reference/mcp-surface.md"><img src="https://img.shields.io/badge/Protocol-MCP-1E242B.svg?style=flat-square" alt="MCP Protocol" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B.svg?style=flat-square" alt="License MIT" /></a>
@@ -67,7 +67,7 @@ Every repository gets an isolated `.agent-context/code_graph.db` powered by:
 ### NPX (Windows, macOS, Linux)
 
 ```bash
-npx -y github:JunMystery/Agent-Guidance#v2.2.3 --setup
+npx -y github:JunMystery/Agent-Guidance#v2.2.4 --setup
 ```
 
 ### Native Installers
@@ -75,19 +75,19 @@ npx -y github:JunMystery/Agent-Guidance#v2.2.3 --setup
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.3/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.4/scripts/install.ps1 | iex
 ```
 
 **macOS / Linux:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.3/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/JunMystery/Agent-Guidance/v2.2.4/scripts/install.sh | sh
 ```
 
 ### Build From Source
 
 ```bash
-git clone --branch v2.2.3 https://github.com/JunMystery/Agent-Guidance.git
+git clone --branch v2.2.4 https://github.com/JunMystery/Agent-Guidance.git
 cd Agent-Guidance
 cargo build --release
 ./target/release/agent-guidance --setup
@@ -112,7 +112,7 @@ Launch at **`http://127.0.0.1:11997`** with `agent-guidance --dashboard`:
 ![Embedded HTML Command Deck (:11997) and ML Settings](docs/images/html-dashboard-3-graphs.png)
 
 - **3 interactive graphs**: File Dependencies (`3D Globes / 2D Islands`), Function Drill-Down (`2D Pods / 3D Satellites`), and Symbol Graph (`Radial Edge Bundling`).
-- **Command Deck**: **4-bucket telemetry** with auto-scaling `K`/`M`/`B`/`T` token counters, Actions Log, `#rules` Auto Skill toggle, **623-skill** manager, **ML Model Selector + Quick Test**, English/Vietnamese `i18n`, loopback Origin checks, and optional Bearer auth.
+- **Command Deck**: **4-bucket telemetry** with auto-scaling `K`/`M`/`B`/`T` token counters, instant HUD **`Local | Remote`** mode toggle, full Remote ML telemetry and model control over single port `:11998`, `Remote Offline` status badge, Actions Log, `#rules` Auto Skill toggle, **623-skill** manager, **ML Model Selector + Quick Test**, English/Vietnamese `i18n`, and Host/Origin checks.
 
 ---
 
@@ -120,10 +120,9 @@ Launch at **`http://127.0.0.1:11997`** with `agent-guidance --dashboard`:
 
 ![Singleton Local Daemon and Optional Shared ML Worker](docs/images/dual-role-ml-topology.png)
 
-One singleton daemon (`~15 MB` thin client, idle auto-sleep) serves all open IDE windows. Offload ONNX inference to a shared LAN host anytime:
+One singleton daemon (`~15 MB` thin client, idle auto-sleep) serves all open IDE windows. Offload ONNX inference to a trusted private LAN/VPN host anytime (no API key required):
 
 ```bash
-export AGENT_GUIDANCE_API_KEY="your-secret-token"
 agent-guidance --server --bind 0.0.0.0 --worker-port 11998
 
 # Client machines:
@@ -133,7 +132,7 @@ agent-guidance --test-server
 agent-guidance --set-server local
 ```
 
-When the remote worker is unreachable, clients enter a `15s` outage cooldown and fall back cleanly to local SQLite FTS5 + RRF (while strictly propagating `401`/`403` auth errors). Full remote GPU offload serves both `POST /api/embed` (`batch=64`, validated length/dim/finite floats, `model_id`) and `POST /api/rerank` (non-ASCII skip guard for non-multilingual models) without acquiring local ML locks or loading local ONNX weights.
+When the remote worker is unreachable, clients enter a `15s` outage cooldown and fall back cleanly to local SQLite FTS5 + RRF. Full remote GPU offload serves `POST /api/embed` (`batch=64`, validated length/dim/finite floats, `model_id`), `POST /api/rerank` (non-ASCII skip guard for non-multilingual models), `/api/ml/{models,apply,quick-score}`, and `POST /api/engine/refresh` over `:11998` without acquiring local ML locks or loading local ONNX weights.
 
 ---
 

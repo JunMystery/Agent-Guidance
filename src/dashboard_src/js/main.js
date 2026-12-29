@@ -3,7 +3,7 @@ import { fetchData, refreshEmbedStatus, fetchGraphData } from './api.js';
 import { renderGraphView } from './render/graphView.js';
 import { renderLogsView } from './render/logsView.js';
 import { renderSkillsView } from './render/skillsView.js';
-import { initSettingsView } from './render/settingsView.js';
+import { initSettingsView, initModeToggles, syncActiveMode } from './render/settingsView.js';
 import { renderRulesView } from './render/rulesView.js';
 import { startPoll, stopPoll } from './poll.js';
 import { initI18n, getLanguage, setLanguage, onLanguageChange } from './i18n/index.js';
@@ -134,6 +134,15 @@ document.addEventListener('DOMContentLoaded', () => {
   initLanguageSelector();
   initA11y();
   initSidebar();
+  initModeToggles();
+  window.addEventListener('ag:health-mode', (e) => {
+    const detail = e && e.detail;
+    if (detail) syncActiveMode(detail.mode, detail.remote_url);
+  });
+  window.addEventListener('ag:mode-changed', () => {
+    const current = location.hash.slice(1) || 'dashboard';
+    if (current === 'skills') renderSkillsView();
+  });
   initRouter();
   initProjectSelector();
   initEngineControl();

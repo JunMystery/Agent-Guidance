@@ -119,10 +119,6 @@ fn handle_server_command(args: &[String]) -> Result<bool> {
 
     let dashboard_port = dashboard_port_flag(args)?;
 
-    let api_key = flag_value(args, &["--api-key"])?
-        .or_else(|| std::env::var("AGENT_GUIDANCE_API_KEY").ok())
-        .unwrap_or_default();
-
     let proj_arg = flag_value(args, &["--project", "-p"])?;
 
     if !args.contains(&"--no-dashboard".to_string()) {
@@ -130,7 +126,7 @@ fn handle_server_command(args: &[String]) -> Result<bool> {
     }
 
     println!("[Server Mode] ML Worker daemon starting on http://{}:{} (dashboard: http://127.0.0.1:{})...", bind_addr, worker_port, dashboard_port);
-    crate::ml::worker::run_worker_server(&bind_addr, worker_port, api_key)?;
+    crate::ml::worker::run_worker_server(&bind_addr, worker_port, String::new())?;
     Ok(true)
 }
 

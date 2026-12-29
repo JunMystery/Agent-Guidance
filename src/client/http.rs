@@ -16,9 +16,19 @@ use crate::optimizer::compressor::estimate_tokens;
 const REMOTE_EMBED_CHUNK_SIZE: usize = 64;
 const REMOTE_RERANK_MAX_CANDIDATES: usize = 256;
 const REMOTE_OUTAGE_COOLDOWN: Duration = Duration::from_secs(15);
+const REMOTE_HEALTH_CACHE_TTL: Duration = Duration::from_secs(5);
+const REMOTE_HEALTH_FAST_TIMEOUT_MS: u64 = 1500;
 
 static REMOTE_OUTAGE: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
 static REMOTE_MODEL_ID: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
+type RemoteHealthCacheEntry = (String, Instant, Option<ServerHealthResponse>);
+static REMOTE_HEALTH_CACHE: OnceLock<Mutex<Option<RemoteHealthCacheEntry>>> = OnceLock::new();
+
+pub fn invalidate_remote_health_cache() {
+    if let Some(lock) = REMOTE_HEALTH_CACHE.get() {
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
 
 pub fn is_remote_in_cooldown(server_url: &str) -> bool {
     let lock = REMOTE_OUTAGE.get_or_init(|| Mutex::new(None));
@@ -71,6 +81,7 @@ pub fn reset_remote_state_for_tests() {
     if let Some(lock) = REMOTE_MODEL_ID.get() {
         *lock.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
+    invalidate_remote_health_cache();
 }
 
 #[derive(Clone)]
@@ -91,11 +102,90 @@ impl RemoteMlClient {
     }
 
     fn prepare_request(&self, req: ureq::Request) -> ureq::Request {
-        if !self.config.api_key.is_empty() {
-            req.set("Authorization", &format!("Bearer {}", self.config.api_key))
-        } else {
-            req
+        req
+    }
+
+    pub fn with_timeout_ms(&self, timeout_ms: u64) -> Self {
+        let agent = AgentBuilder::new()
+            .timeout(Duration::from_millis(timeout_ms.max(100)))
+            .build();
+        Self {
+            config: self.config.clone(),
+            agent,
         }
+    }
+
+    /// Fast `1.5s` health probe cached for `5s` per server URL so dashboard polling never stalls.
+    pub fn check_health_cached(&self) -> Option<ServerHealthResponse> {
+        let server_url = self.config.url.trim().trim_end_matches('/').to_string();
+        if server_url.is_empty() {
+            return None;
+        }
+        let cache = REMOTE_HEALTH_CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(guard) = cache.lock()
+            && let Some((cached_url, ts, resp)) = &*guard
+            && cached_url == &server_url
+            && ts.elapsed() < REMOTE_HEALTH_CACHE_TTL
+        {
+            return resp.clone();
+        }
+        let fetched = self.with_timeout_ms(REMOTE_HEALTH_FAST_TIMEOUT_MS).check_health().ok().map(|(h, _)| h);
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((server_url, Instant::now(), fetched.clone()));
+        }
+        fetched
+    }
+
+    fn parse_proxy_response(resp: Result<ureq::Response, ureq::Error>, url: &str) -> Result<(u16, serde_json::Value)> {
+        match resp {
+            Ok(r) => {
+                let status = r.status();
+                let val = r
+                    .into_json::<serde_json::Value>()
+                    .unwrap_or_else(|_| serde_json::json!({ "status": "ok" }));
+                Ok((status, val))
+            }
+            Err(ureq::Error::Status(status, r)) => {
+                let text = r.into_string().unwrap_or_default();
+                let val = serde_json::from_str::<serde_json::Value>(&text)
+                    .unwrap_or_else(|_| serde_json::json!({ "status": "error", "message": text }));
+                Ok((status, val))
+            }
+            Err(e) => Err(anyhow!("Remote request failed for {}: {}", url, e)),
+        }
+    }
+
+    pub fn proxy_ml_models(&self) -> Result<(u16, serde_json::Value)> {
+        let url = self.config.endpoint_url("/api/ml/models");
+        let agent = self.with_timeout_ms(5000);
+        Self::parse_proxy_response(agent.prepare_request(agent.agent.get(&url)).call(), &url)
+    }
+
+    pub fn proxy_ml_apply(&self, body: &str) -> Result<(u16, serde_json::Value)> {
+        let url = self.config.endpoint_url("/api/ml/apply");
+        let agent = self.with_timeout_ms(15000);
+        let req = agent
+            .prepare_request(agent.agent.post(&url))
+            .set("Content-Type", "application/json");
+        Self::parse_proxy_response(req.send_string(body), &url)
+    }
+
+    pub fn proxy_ml_quick_score(&self) -> Result<(u16, serde_json::Value)> {
+        let url = self.config.endpoint_url("/api/ml/quick-score");
+        let agent = self.with_timeout_ms(180_000);
+        let req = agent
+            .prepare_request(agent.agent.post(&url))
+            .set("Content-Type", "application/json");
+        Self::parse_proxy_response(req.send_string("{}"), &url)
+    }
+
+    pub fn proxy_engine_refresh(&self) -> Result<(u16, serde_json::Value)> {
+        let url = self.config.endpoint_url("/api/engine/refresh");
+        let agent = self.with_timeout_ms(5000);
+        let req = agent
+            .prepare_request(agent.agent.post(&url))
+            .set("Content-Type", "application/json");
+        Self::parse_proxy_response(req.send_string("{}"), &url)
     }
 
     pub fn check_health(&self) -> Result<(ServerHealthResponse, Duration)> {
@@ -381,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn test_remote_embed_chunking_validation_rerank_auth_and_cooldown() {
+    fn test_remote_embed_chunking_validation_rerank_proxy_and_cooldown() {
         reset_remote_state_for_tests();
 
         let embed_calls = Arc::new(AtomicUsize::new(0));
@@ -393,8 +483,10 @@ mod tests {
                 .iter()
                 .find(|h| h.field.equiv("authorization"))
                 .map(|h| h.value.as_str().to_string());
-            if auth.as_deref() != Some("Bearer test-secret") {
-                let _ = req.respond(Response::from_string("unauthorized").with_status_code(401));
+            if auth.is_some() {
+                let _ = req.respond(
+                    Response::from_string("unexpected authorization header").with_status_code(400),
+                );
                 return;
             }
             let mut body = String::new();
@@ -446,6 +538,12 @@ mod tests {
                     .unwrap();
                     let _ = req.respond(Response::from_string(resp));
                 }
+            } else if path == "/api/ml/models" {
+                let _ = req.respond(Response::from_string(r#"{"status":"ok","active":{"embedding":{"loaded":true}}}"#));
+            } else if path == "/api/ml/apply" {
+                let _ = req.respond(Response::from_string(r#"{"status":"error","message":"busy"}"#).with_status_code(409));
+            } else if path == "/health" {
+                let _ = req.respond(Response::from_string(r#"{"status":"ok","version":"2.2.4","model_loaded":true,"engine":"ort-fp32","backend":"Microsoft DirectML","embedding_model":"jina-embeddings-v2-base-code","embedding_precision":"fp32"}"#));
             } else {
                 let _ = req.respond(Response::from_string("not found").with_status_code(404));
             }
@@ -454,7 +552,6 @@ mod tests {
         let cfg = ServerConfig {
             mode: "remote".to_string(),
             url: url.clone(),
-            api_key: "test-secret".to_string(),
             timeout_ms: 2000,
             ..Default::default()
         };
@@ -472,21 +569,22 @@ mod tests {
         assert!(client.embed_texts(&["BAD_LEN"], "passage").is_err());
         assert!(client.embed_texts(&["BAD_NAN"], "passage").is_err());
 
-        // Rerank honors Bearer auth, > 256 limit, and skipped non-ASCII response.
+        // Rerank honors > 256 limit and skipped non-ASCII response.
         assert_eq!(client.rerank("auth flow", &["a", "b"]).unwrap(), vec![0.9, 0.9]);
         assert!(client.rerank("xác thực", &["a"]).unwrap().is_empty());
         let too_many: Vec<&str> = vec!["c"; 257];
         assert!(client.rerank("q", &too_many).is_err());
 
-        // 401 propagates directly without triggering outage cooldown.
-        let bad_cfg = ServerConfig {
-            api_key: "wrong".to_string(),
-            ..cfg.clone()
-        };
-        let bad_client = RemoteMlClient::new(&bad_cfg);
-        let auth_err = bad_client.embed_texts(&["ok"], "query").unwrap_err();
-        assert!(auth_err.to_string().contains("401"), "got: {auth_err}");
-        assert!(!is_remote_in_cooldown(&url));
+        // Cached health probe and ML proxy endpoints pass status/JSON through cleanly.
+        let cached = client.check_health_cached().expect("health should cache");
+        assert!(cached.model_loaded && cached.embedding_precision.as_deref() == Some("fp32"));
+        invalidate_remote_health_cache();
+        let (m_status, m_json) = client.proxy_ml_models().unwrap();
+        assert_eq!(m_status, 200);
+        assert_eq!(m_json["status"], "ok");
+        let (a_status, a_json) = client.proxy_ml_apply("{}").unwrap();
+        assert_eq!(a_status, 409);
+        assert_eq!(a_json["message"], "busy");
 
         // 500 triggers 15s outage cooldown.
         assert!(client.embed_texts(&["FORCE_500"], "query").is_err());

@@ -130,12 +130,33 @@ export function renderPresetCardHtml(preset, selected) {
     </button>`;
 }
 
+export function canControlMlModels(state) {
+  if (!state) return { canApply: false, canScore: false, remoteManaged: false };
+  if (state.remote_mode) {
+    const remoteOk = Boolean(state.remote_managed && state.remote_connected);
+    return {
+      canApply: remoteOk && Boolean(state.onnx_runtime_ready),
+      canScore: remoteOk,
+      remoteManaged: remoteOk,
+    };
+  }
+  return {
+    canApply: Boolean(state.onnx_runtime_ready),
+    canScore: true,
+    remoteManaged: false,
+  };
+}
+
 export async function initMlSettingsView() {
   if (!initialized) {
     initialized = true;
     bindEvents();
   }
   await loadModels();
+}
+
+export async function reloadMlModels() {
+  await loadModels({ hydrate: true });
 }
 
 function bindEvents() {
@@ -260,9 +281,16 @@ function renderAll() {
       <span><strong>Active Reranker:</strong> ${escapeHtml(ceText)}</span>`;
   }
 
+  const perms = canControlMlModels(catalogState);
   const notices = [];
   if (catalogState.remote_mode) {
-    notices.push('Remote mode is active. Model selection is controlled on the remote server machine.');
+    if (perms.remoteManaged) {
+      notices.push(`Remote ML Server connected (${catalogState.remote_url || 'remote'}): model switching and Quick Test execute on the remote server.`);
+    } else if (catalogState.remote_error) {
+      notices.push(catalogState.remote_error);
+    } else {
+      notices.push('Remote mode is active. Model selection is controlled on the remote server machine.');
+    }
   } else if (!catalogState.onnx_runtime_ready) {
     notices.push("ONNX Runtime is not installed on this machine. Run 'agent-guidance --setup-runtime' to switch models.");
   }
@@ -271,7 +299,8 @@ function renderAll() {
   }
   if (noticeEl) {
     if (notices.length) {
-      noticeEl.className = 'ml-warning-banner ml-warn-caution';
+      const cls = (catalogState.remote_mode && perms.remoteManaged) ? 'ml-warn-info' : 'ml-warn-caution';
+      noticeEl.className = `ml-warning-banner ${cls}`;
       noticeEl.innerHTML = notices.map(t => `<div>${escapeHtml(t)}</div>`).join('');
     } else {
       noticeEl.className = 'ml-warning-banner hidden';
@@ -279,9 +308,8 @@ function renderAll() {
     }
   }
 
-  const disabled = Boolean(catalogState.remote_mode || !catalogState.onnx_runtime_ready);
-  if (btnApply) btnApply.disabled = disabled;
-  if (btnScore) btnScore.disabled = Boolean(catalogState.remote_mode);
+  if (btnApply) btnApply.disabled = !perms.canApply;
+  if (btnScore) btnScore.disabled = !perms.canScore;
 
   if (embGrid) {
     embGrid.classList.toggle('hidden', selection.embMode === 'custom');
@@ -404,7 +432,8 @@ function renderApplyStatus(status) {
     return;
   }
   const busy = status.state === 'downloading' || status.state === 'loading';
-  if (btn) btn.disabled = busy || catalogState.remote_mode || !catalogState.onnx_runtime_ready;
+  const perms = canControlMlModels(catalogState);
+  if (btn) btn.disabled = busy || !perms.canApply;
   const cls = status.state === 'error'
     ? 'ml-status-err'
     : (status.state === 'ready' ? 'ml-status-ok' : 'ml-status-busy');
@@ -429,7 +458,9 @@ async function onRunQuickScore() {
   if (btn) btn.disabled = true;
   if (box) {
     box.className = 'ml-quick-results';
-    box.textContent = 'Running 5 local sample queries...';
+    box.textContent = catalogState.remote_mode
+      ? 'Running 5 sample queries on remote ML server...'
+      : 'Running 5 local sample queries...';
   }
   try {
     const res = await runMlQuickScore();
@@ -468,6 +499,6 @@ async function onRunQuickScore() {
       box.textContent = `Quick test failed: ${e.message}`;
     }
   } finally {
-    if (btn) btn.disabled = Boolean(catalogState.remote_mode);
+    if (btn) btn.disabled = !canControlMlModels(catalogState).canScore;
   }
 }

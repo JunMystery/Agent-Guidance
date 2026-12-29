@@ -89,9 +89,35 @@ pub fn handle_api_skills_binary_stats(request: Request) {
     let tombstones_bytes = get_len(tombstones_path());
     let manifest = load_manifest();
 
-    let total_skills = manifest.as_ref().map(|m| m.count).unwrap_or(0);
-    let catalog_hash = manifest.as_ref().map(|m| m.catalog_hash.clone()).unwrap_or_default();
-    let tombstones_count = load_tombstones().len();
+    let mut total_skills = manifest.as_ref().map(|m| m.count).unwrap_or(0);
+    let mut catalog_hash = manifest.as_ref().map(|m| m.catalog_hash.clone()).unwrap_or_default();
+    let mut tombstones_count = load_tombstones().len();
+    let mut total_sections = 0usize;
+    let mut vectors_dim = 0usize;
+    let mut last_reindex_at = 0u64;
+
+    let cfg = crate::config::current_config();
+    let remote_mode = cfg.server.is_remote();
+    let mut remote_connected: Option<bool> = None;
+    if remote_mode {
+        match crate::client::RemoteMlClient::new(&cfg.server)
+            .with_timeout_ms(1500)
+            .get_skill_stats()
+        {
+            Ok(rs) => {
+                remote_connected = Some(true);
+                total_skills = rs.total_skills;
+                total_sections = rs.total_sections;
+                vectors_dim = rs.vectors_dim;
+                catalog_hash = rs.catalog_hash;
+                tombstones_count = rs.tombstones_count;
+                last_reindex_at = rs.last_reindex_at;
+            }
+            Err(_) => {
+                remote_connected = Some(false);
+            }
+        }
+    }
 
     let payload = json!({
         "status": "ok",
@@ -100,8 +126,13 @@ pub fn handle_api_skills_binary_stats(request: Request) {
         "manifest_bytes": manifest_bytes,
         "tombstones_bytes": tombstones_bytes,
         "total_skills": total_skills,
+        "total_sections": total_sections,
+        "vectors_dim": vectors_dim,
         "catalog_hash": catalog_hash,
         "tombstones_count": tombstones_count,
+        "last_reindex_at": last_reindex_at,
+        "remote_mode": remote_mode,
+        "remote_connected": remote_connected,
         "staging_dir": staging_dir().to_string_lossy()
     });
     super::router::json_response(request, 200, &payload);

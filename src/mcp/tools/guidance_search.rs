@@ -200,6 +200,8 @@ pub(crate) fn handle_search(
         super::micro_rules::resolve_auto_select_skills(proj_path.to_str());
     let cfg = current_config();
     if cfg.server.is_remote() {
+        let q_logged: String = search_query.chars().take(200).collect();
+        crate::mcp::db::log_embed_query(&q_logged);
         let client = crate::client::default_client();
         let remote_candidate_k = max_results.saturating_mul(3).clamp(max_results, 30);
         match client.search_skills(&search_query, remote_candidate_k) {

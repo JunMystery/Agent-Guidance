@@ -61,14 +61,11 @@ fn test_worker_state_hot_swap_and_search() {
 }
 
 #[test]
-fn test_worker_loopback_bind_and_auth_requirement() {
+fn test_worker_loopback_bind_detection() {
     assert!(super::is_loopback_bind("127.0.0.1"));
     assert!(super::is_loopback_bind("localhost"));
     assert!(super::is_loopback_bind("[::1]"));
     assert!(!super::is_loopback_bind("0.0.0.0"));
-
-    let err = super::run_worker_server("0.0.0.0", 0, String::new()).unwrap_err();
-    assert!(err.to_string().contains("non-loopback"));
 }
 
 #[test]
@@ -228,19 +225,40 @@ fn test_worker_embed_and_rerank_validation() {
 }
 
 #[test]
-fn test_worker_requires_bearer_auth_skips_lan_vpn_and_enforces_public() {
-    use super::router::requires_worker_bearer_auth;
-    use std::net::IpAddr;
+fn test_worker_health_reports_status_fields_without_bearer_auth() {
+    let state = WorkerState::new_empty();
+    let health = handle_health(&state);
+    assert_eq!(health.status, "ok");
+    assert_eq!(health.version, env!("CARGO_PKG_VERSION"));
+    if crate::ml::embeddings::try_cached_model().is_some() {
+        assert!(health.model_loaded);
+        assert!(!health.embedding_model.is_empty());
+        assert!(health.embedding_precision.is_some());
+    } else {
+        assert!(!health.model_loaded);
+        assert_eq!(health.engine, "keyword-fallback");
+        assert_eq!(health.backend, "none");
+    }
 
-    let parse = |s: &str| s.parse::<IpAddr>().unwrap();
-    for ip in ["127.0.0.1", "::1", "192.168.1.203", "10.35.2.211", "172.16.0.5", "100.64.0.1", "fe80::1", "fd12::1", "::ffff:192.168.1.2"] {
-        assert!(!requires_worker_bearer_auth("secret", Some(parse(ip))), "LAN/VPN should bypass worker auth: {ip}");
-        assert!(!requires_worker_bearer_auth("", Some(parse(ip))));
-    }
-    for ip in ["8.8.8.8", "203.0.113.5", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
-        assert!(requires_worker_bearer_auth("secret", Some(parse(ip))), "Public IP must require worker auth: {ip}");
-        assert!(!requires_worker_bearer_auth("", Some(parse(ip))));
-    }
-    assert!(requires_worker_bearer_auth("secret", None));
-    assert!(!requires_worker_bearer_auth("", None));
+    // Verify route_request serves /health and /api/ml/models without Bearer auth and still blocks bad Origin.
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let addr = server.server_addr().to_ip().unwrap();
+    let url = format!("http://{addr}");
+    let st_clone = state.clone();
+    std::thread::spawn(move || {
+        for _ in 0..2 {
+            if let Ok(req) = server.recv() {
+                super::router::route_request(req, &st_clone);
+            }
+        }
+    });
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(3)).build();
+    let h_resp: serde_json::Value = agent.get(&format!("{url}/health")).call().unwrap().into_json().unwrap();
+    assert_eq!(h_resp["status"], "ok");
+    assert!(h_resp.get("model_loaded").is_some());
+    let cors_err = agent
+        .get(&format!("{url}/health"))
+        .set("Origin", "https://evil.example")
+        .call();
+    assert!(matches!(cors_err, Err(ureq::Error::Status(403, _))));
 }

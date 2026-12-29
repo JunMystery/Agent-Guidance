@@ -340,7 +340,7 @@ Outputs a structured provenance report:
 
 ### 100% Local-First Privacy
 
-- **Zero cloud code uploads**: `.agent-context/code_graph.db`, skill vectors, Int8 ONNX inference, and `~/.agent-guidance/usage.db` stay strictly on your local machine (or your private LAN ML worker protected by Bearer authentication).
+- **Zero cloud code uploads**: `.agent-context/code_graph.db`, skill vectors, Int8 ONNX inference, and `~/.agent-guidance/usage.db` stay strictly on your local machine (or your trusted private LAN/VPN ML worker).
 - **No external telemetry**: Usage metrics and session snapshots are written solely to local SQLite/JSON files; nothing phones home to third-party SaaS services.
 
 ---

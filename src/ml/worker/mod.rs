@@ -25,10 +25,10 @@ pub fn is_loopback_bind(bind_addr: &str) -> bool {
     matches!(norm.as_str(), "127.0.0.1" | "::1" | "localhost")
 }
 
-pub fn run_worker_server(bind_addr: &str, port: u16, api_key: String) -> Result<()> {
-    if !is_loopback_bind(bind_addr) && api_key.trim().is_empty() {
-        anyhow::bail!(
-            "Refusing to bind ML Worker to non-loopback address '{}' without --api-key or AGENT_GUIDANCE_API_KEY",
+pub fn run_worker_server(bind_addr: &str, port: u16, _api_key: String) -> Result<()> {
+    if !is_loopback_bind(bind_addr) {
+        info!(
+            "[ML Worker Daemon] Binding to {} without API key auth (intended for trusted private LAN/VPN).",
             bind_addr
         );
     }
@@ -49,12 +49,11 @@ pub fn run_worker_server(bind_addr: &str, port: u16, api_key: String) -> Result<
     for thread_id in 0..WORKER_THREADS {
         let s = Arc::clone(&server);
         let st = state.clone();
-        let key = api_key.clone();
         let handle = std::thread::Builder::new()
             .name(format!("ml-worker-thread-{}", thread_id))
             .spawn(move || {
                 for req in s.incoming_requests() {
-                    router::route_request(req, &st, &key);
+                    router::route_request(req, &st);
                 }
             })
             .context("Failed to spawn ML worker thread")?;

@@ -19,14 +19,19 @@ fn test_config_url_roundtrip_and_env_overrides() {
     let mut cfg = AppConfig::default();
     cfg.server.mode = "remote".to_string();
     cfg.server.url = "http://10.0.0.5:11998".to_string();
-    cfg.server.api_key = "secret-token".to_string();
     cfg.server.timeout_ms = 5000;
     cfg.dashboard.port = 8080;
 
     let serialized = toml::to_string(&cfg).expect("Serialize toml");
+    assert!(!serialized.contains("api_key"), "api_key must not be serialized to config.toml");
     let deserialized: AppConfig = toml::from_str(&serialized).expect("Deserialize toml");
     assert_eq!(cfg, deserialized);
     assert!(deserialized.server.is_remote());
+
+    // Legacy config.toml containing api_key still deserializes silently.
+    let legacy = "[server]\nmode = \"remote\"\nurl = \"http://10.0.0.5:11998\"\napi_key = \"legacy-key\"\n";
+    let legacy_cfg: AppConfig = toml::from_str(legacy).expect("Deserialize legacy toml");
+    assert_eq!(legacy_cfg.server.api_key, "legacy-key");
 
     let mut env_cfg = AppConfig::default();
     apply_env_overrides_with(&mut env_cfg, |key| match key {

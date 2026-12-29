@@ -58,7 +58,6 @@ async fn main() -> Result<()> {
         println!("  --server            Start remote ML worker daemon (default: http://127.0.0.1:11998)");
         println!("  --worker-port <PORT> Custom ML worker port (default: 11998)");
         println!("  --bind <ADDR>       Network bind address (e.g. 0.0.0.0 or 127.0.0.1)");
-        println!("  --api-key <KEY>     Bearer authentication token for remote worker");
         println!("  --setup-server      Interactive CLI setup wizard for remote ML worker");
         println!("  --project <PATH>    Filter dashboard to a specific project path or name");
         println!("  --set-server <URL>  Configure remote ML worker endpoint (or 'local' for standalone)");

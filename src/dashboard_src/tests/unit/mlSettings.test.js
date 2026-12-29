@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  canControlMlModels,
   validateCustomInput,
   buildApplyPayload,
   formatTradeoffWarnings,
@@ -72,4 +73,23 @@ test('renderPresetCardHtml escapes dynamic text and renders score bars', () => {
   assert.ok(html.includes('Heavy RAM'));
   assert.ok(html.includes('5/5'));
   assert.ok(html.includes('2.09 GB'));
+});
+
+test('canControlMlModels enables controls for connected remote v2.2.4+ server and disables offline/legacy', () => {
+  assert.deepEqual(
+    canControlMlModels({ remote_mode: true, remote_managed: true, remote_connected: true, onnx_runtime_ready: true }),
+    { canApply: true, canScore: true, remoteManaged: true },
+  );
+  assert.deepEqual(
+    canControlMlModels({ remote_mode: true, remote_managed: true, remote_connected: true, onnx_runtime_ready: false }),
+    { canApply: false, canScore: true, remoteManaged: true },
+  );
+  assert.deepEqual(
+    canControlMlModels({ remote_mode: true, remote_managed: false, remote_connected: false, onnx_runtime_ready: true }),
+    { canApply: false, canScore: false, remoteManaged: false },
+  );
+  assert.deepEqual(
+    canControlMlModels({ remote_mode: false, onnx_runtime_ready: false }),
+    { canApply: false, canScore: true, remoteManaged: false },
+  );
 });

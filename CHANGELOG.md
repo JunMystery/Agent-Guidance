@@ -2,6 +2,23 @@
 
 All notable changes to Agent Guidance Rust MCP Server will be documented in this file.
 
+## [2.2.4] - 2026-12-29
+
+### Dashboard Remote ML Parity, HUD Mode Toggle & API Key Removal
+- **Single-Port `:11998` ML Worker Status & Control (`src/ml/worker/{types,handlers,router,mod}.rs`)**: Enriched `/health` with real `model_loaded`, `engine`, `backend` (GPU device name), `embedding_precision`, and `reranker_precision`; mounted `/api/ml/models`, `/api/ml/apply`, `/api/ml/quick-score` (using direct non-proxying handlers so the server never self-proxies), and `POST /api/engine/refresh` on `:11998`.
+- **Fast Cached Client Probe & Proxy (`src/client/{types,http}.rs`)**: Added `check_health_cached` (`1.5s` timeout, `5s` TTL, invalidated on config changes and refreshes) and pass-through JSON proxies (`proxy_ml_models`, `proxy_ml_apply`, `proxy_ml_quick_score`, `proxy_engine_refresh`).
+- **Full Remote Dashboard Telemetry & `embed_queries` Logging (`src/dashboard/{router,ml_api,skills_api}.rs`, `src/context/search/mod.rs`, `src/mcp/tools/guidance_search.rs`)**: Wired live remote ML status, `uptime_seconds`, and `last_embed_time` into `/health`, proxied ML management/refresh in Remote mode without warming local ONNX weights, synced Skill Registry binary stats (`total_skills`, `vectors_dim`, `catalog_hash`, `tombstones_count`) from `:11998`, and logged semantic code and remote skill queries into `embed_queries`.
+- **Instant HUD `Local | Remote` Toggle & Remote Controls (`src/dashboard_src/`)**: Added a segmented `Local | Remote` toggle with connection status dot in the top HUD Command Bar (1-click save with `auto_configure_ide: false`, synced with Settings & Server), unlocked remote model selection & Quick Test when connected to a `v2.2.4+` worker, added `Remote Offline` badges and `en`/`vi` i18n strings.
+- **Complete API Key / Bearer Auth Removal (`src/dashboard_src/index.html`, `js/api.js`, `js/render/settingsView.js`, `src/dashboard/{config_api,router}.rs`, `src/ml/worker/router.rs`, `src/cli/{mod,setup_server}.rs`, `src/config/schema.rs`, `src/main.rs`)**: Removed Bearer API key fields, token generator/clear buttons, `window.prompt` dialogs, `--api-key` help text, `Authorization` CORS headers, CLI prompts, and Bearer auth enforcement for trusted LAN/VPN usage while keeping `ServerConfig.api_key` `#[serde(default, skip_serializing)]` so legacy `config.toml` files still parse cleanly. Retained Host DNS-rebinding, Origin CORS, and SSRF protections.
+- **Audit Fixes & Docs Sync**: Fixed HUD `Local | Remote` first-click toggle sync when opening directly in Remote mode (`settingsView.js`, `health.js`, `main.js`), refreshed Skill Registry on live mode switch, invalidated remote health cache during/after remote model switches (`ml_api.rs`), updated Quick Test loading text for remote mode (`mlSettingsView.js`), and removed stale Bearer/API-key references across `README.md` and `docs/`.
+
+### Tests Added / Updated
+- `src/ml/worker/tests.rs` (`test_worker_health_reports_status_fields_without_bearer_auth`).
+- `src/client/http.rs` (`test_remote_embed_chunking_validation_rerank_proxy_and_cooldown`).
+- `src/dashboard/router.rs` (`test_dashboard_api_allows_direct_request_without_bearer_auth`) and `src/dashboard/config_api.rs` (`test_config_mode_bind_and_ssrf_guards`).
+- `src/config/tests.rs` (asserts `api_key` is omitted on serialization and legacy TOML still deserializes).
+- `src/dashboard_src/tests/unit/domHealth.test.js` (Remote online/offline, toggle dot states, and active/`aria-pressed` sync) and `src/dashboard_src/tests/unit/mlSettings.test.js` (`canControlMlModels`).
+
 ## [2.2.3] - 2026-12-28
 
 ### Performance & Accuracy Fixes

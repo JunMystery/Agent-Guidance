@@ -121,7 +121,12 @@
       </div>
     </div>
 
-    <div class="hud-timeframe-wrap" id="timeframe-selector">
+    <div class="hud-right-controls">
+      <div class="hud-mode-toggle" id="hud-mode-toggle" role="group" aria-label="ML execution mode" data-i18n-aria-label="mode.toggle_aria">
+        <button type="button" class="mode-toggle-btn" data-mode="local" data-i18n="mode.local">Local</button>
+        <button type="button" class="mode-toggle-btn" data-mode="remote"><span class="mode-status-dot" id="hud-mode-dot" aria-hidden="true"></span><span data-i18n="mode.remote">Remote</span></button>
+      </div>
+      <div class="hud-timeframe-wrap" id="timeframe-selector">
       <button class="timeframe-tab active" data-timeframe="past_24h">24H</button>
       <button class="timeframe-tab" data-timeframe="last_7d">7D</button>
       <button class="timeframe-tab" data-timeframe="last_30d">30D</button>
@@ -130,6 +135,7 @@
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
         <span>Clean</span>
       </button>
+      </div>
     </div>
   </div>
 
@@ -508,26 +514,17 @@
         <div style="display:grid;gap:16px;margin-bottom:24px">
           <div>
             <label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Execution Mode:</label>
-            <select id="setting-server-mode" style="width:100%;max-width:400px;padding:8px 10px;border-radius:var(--border-radius-sm);background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);font-size:13px">
-              <option value="remote">Remote ML Worker (Ultra-lightweight ~15 MB RAM client)</option>
-              <option value="local">Local Standalone (In-process models ~600 MB RAM)</option>
-            </select>
+            <div class="hud-mode-toggle hud-mode-toggle-lg" id="settings-mode-toggle" role="group" aria-label="Execution mode">
+              <button type="button" class="mode-toggle-btn" data-mode="local" data-i18n="mode.local_long">Local Standalone</button>
+              <button type="button" class="mode-toggle-btn" data-mode="remote" data-i18n="mode.remote_long">Remote ML Worker</button>
+            </div>
+            <input type="hidden" id="setting-server-mode" value="local">
           </div>
 
           <div>
             <label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Server Endpoint URL / Hostname:</label>
             <input type="text" id="setting-server-url" placeholder="http://172.16.11.24:11998" style="width:100%;max-width:500px;padding:8px 10px;border-radius:var(--border-radius-sm);background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);font-size:13px;font-family:var(--font-mono)">
-            <span style="display:block;margin-top:4px;font-size:11px;color:var(--text-muted)">Accepts arbitrary IPs, hostnames, and custom ports. Default: http://127.0.0.1:11998</span>
-          </div>
-
-          <div>
-            <label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Bearer API Key / Secret Token (Optional):</label>
-            <div style="display:flex;gap:8px;max-width:500px">
-              <input type="password" id="setting-server-key" placeholder="Optional token if server binds to 0.0.0.0" style="flex:1;padding:8px 10px;border-radius:var(--border-radius-sm);background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);font-size:13px;font-family:var(--font-mono)">
-              <button id="btn-generate-token" type="button" class="btn-secondary" style="padding:6px 12px;font-size:12px;cursor:pointer" title="Generate random secure 256-bit token">Gen Token</button>
-              <button id="btn-clear-token" type="button" class="btn-secondary hidden" style="padding:6px 12px;font-size:12px;cursor:pointer;color:#ef4444" title="Remove stored API key on save">Clear Key</button>
-            </div>
-            <span id="setting-server-key-status" style="display:block;margin-top:4px;font-size:11px;color:var(--text-muted)"></span>
+            <span style="display:block;margin-top:4px;font-size:11px;color:var(--text-muted)">Accepts arbitrary IPs, hostnames, and custom ports. Default: http://127.0.0.1:11998 (trusted private LAN/VPN, no API key required).</span>
           </div>
 
           <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:16px;max-width:500px">

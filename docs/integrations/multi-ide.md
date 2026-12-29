@@ -77,7 +77,7 @@ MCP `initialize` returns immediately (< 2ms) while models warm up on a backgroun
 
 ## 100% Local-First Privacy
 
-- All IPC traffic (`\\.\pipe\agent-guidance-mcp` or `~/.cache/agent-guidance/mcp.sock`), per-project code graphs, Int8 ONNX inference, and `~/.agent-guidance/usage.db` telemetry remain strictly local — or on your private LAN ML worker protected by Bearer auth — with zero cloud source uploads.
+- All IPC traffic (`\\.\pipe\agent-guidance-mcp` or `~/.cache/agent-guidance/mcp.sock`), per-project code graphs, Int8 ONNX inference, and `~/.agent-guidance/usage.db` telemetry remain strictly local — or on your trusted private LAN/VPN ML worker — with zero cloud source uploads.
 
 ## RAM Usage Estimates (Local Standalone Mode)
 

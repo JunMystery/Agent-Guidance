@@ -38,24 +38,75 @@ pub fn handle_health(state: &WorkerState) -> HealthResponse {
         .map(|g| g.skills.iter().map(|s| s.content.matches("\n## ").count() + 1).sum())
         .unwrap_or(0);
 
-    let embedding_model = crate::ml::embeddings::try_cached_model()
-        .map(|m| m.model_id().to_string())
-        .unwrap_or_default();
-    let reranker_model = crate::ml::cross_encoder::try_cached_cross_encoder()
-        .map(|c| c.model_id().to_string())
-        .unwrap_or_default();
+    let ce = crate::ml::cross_encoder::try_cached_cross_encoder();
+    let reranker_model = ce.as_ref().map(|c| c.model_id().to_string()).unwrap_or_default();
+    let reranker_precision = ce.as_ref().map(|c| c.precision().to_string());
+
+    let (model_loaded, engine, backend, embedding_model, embedding_precision) =
+        if let Some(model) = crate::ml::embeddings::try_cached_model() {
+            let eng = match model.backend {
+                crate::ml::embeddings::backend::EmbeddingBackend::OnnxInt8(_) => {
+                    format!("ort-{}", model.precision())
+                }
+                crate::ml::embeddings::backend::EmbeddingBackend::CandleBert(_) => {
+                    "candle-bert".to_string()
+                }
+            };
+            (
+                true,
+                eng,
+                model.device_name().to_string(),
+                model.model_id().to_string(),
+                Some(model.precision().to_string()),
+            )
+        } else {
+            (
+                false,
+                "keyword-fallback".to_string(),
+                "none".to_string(),
+                String::new(),
+                None,
+            )
+        };
 
     HealthResponse {
         status: "ok".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         uptime_secs: state.start_time.elapsed().as_secs(),
-        engine: "ONNX Int8 / Candle BERT / In-Memory AGV1".to_string(),
-        backend: "Rust Native ThreadPool".to_string(),
+        model_loaded,
+        engine,
+        backend,
         total_skills,
         total_sections,
         embedding_model,
+        embedding_precision,
         reranker_model,
+        reranker_precision,
     }
+}
+
+pub fn handle_engine_refresh() -> serde_json::Value {
+    static WORKER_REFRESH_IN_FLIGHT: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    crate::ml::embeddings::cache::clear_passage_cache();
+    if !WORKER_REFRESH_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::SeqCst)
+        && std::thread::Builder::new()
+            .name("ag-worker-refresh".to_string())
+            .spawn(|| {
+                let _ = crate::ml::embeddings::cache::reload_cached_model();
+                let _ = crate::ml::cross_encoder::reload_cached_cross_encoder();
+                crate::ml::embeddings::cache::warmup_cache();
+                WORKER_REFRESH_IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+            })
+            .is_err()
+    {
+        WORKER_REFRESH_IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    serde_json::json!({
+        "success": true,
+        "status": "ok",
+        "message": "Remote ML model reload and vector cache refresh scheduled in background"
+    })
 }
 
 pub fn handle_stats(state: &WorkerState) -> SkillStats {

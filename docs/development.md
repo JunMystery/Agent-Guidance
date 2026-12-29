@@ -103,7 +103,7 @@ Agent-Guidance/
 │   ├── mcp/                 # MCP protocol engine (router/, tools/, state/, snapshots, db/, config/)
 │   ├── ml/                  # Candle BERT / ONNX embeddings (no ndarray), cross-encoder, remote worker
 │   └── optimizer/           # Token compressor, AST skeletonizer & zoom slicer
-├── Cargo.toml               # Rust package metadata (v2.2.3)
+├── Cargo.toml               # Rust package metadata (v2.2.4)
 ├── AGENTS.md                # Agent execution protocol (Codex / universal)
 ├── CLAUDE.md                # Agent execution protocol (Claude Code)
 ├── GEMINI.md                # Agent execution protocol (Gemini / Antigravity)
@@ -116,7 +116,7 @@ Agent-Guidance/
 | Module | Path | Role |
 |---|---|---|
 | Entrypoint | `src/main.rs` | CLI flags (`--setup`, `--upgrade`, `--cleanup`, `--dashboard`, `--server`, `--uninstall`), daemon/proxy dispatch |
-| CLI & Server Setup | `src/cli/` | `--cleanup --retention-days`, `--setup-runtime`, `--setup-server` (`AGENT_GUIDANCE_API_KEY` templates), `--set-server`, `--stats` |
+| CLI & Server Setup | `src/cli/` | `--cleanup --retention-days`, `--setup-runtime`, `--setup-server` (service templates), `--set-server`, `--stats` |
 | Daemon & Tray | `src/daemon/` | Named Pipe / Unix socket lifecycle, 26-IDE process detector, 60s `Instant`-based idle cooldown, cross-platform tray |
 | MCP Router | `src/mcp/router/` | JSON-RPC dispatcher, tool schemas (`tools.rs`), resource router (`resources.rs`), initialize handshake |
 | MCP Tools | `src/mcp/tools/` | 6 tool dispatchers (`task_pipeline`, `select_skills`, `guidance`, `project_context`, `workflow_gate`, `session_continuity`) |
@@ -124,7 +124,7 @@ Agent-Guidance/
 | Embeddings | `src/ml/embeddings/` | Candle BERT / ONNX embedding engine (pure `candle`/`ort` tensors, `ndarray` removed) + local warmup cache (`~/.agent-guidance/passage_vectors.bin`) |
 | Reranker & Presets | `src/ml/cross_encoder/`, `src/ml/presets.rs`, `src/ml/llm_selector.rs` | BGE / MiniLM ONNX cross-encoder reranker (configurable presets from 22 MB Int8 to 2.14 GB FP32) & candidate selector |
 | Dashboard API | `src/dashboard/` | HTTP telemetry server, GraphRAG API, and `#settings` ML selector (`ml_api.rs`) |
-| Remote ML Worker | `src/ml/worker/` | HTTP worker daemon (`vectors.bin`, `AGENT_GUIDANCE_API_KEY`, non-loopback key enforcement, 1 MB body cap) |
+| Remote ML Worker | `src/ml/worker/` | HTTP worker daemon (`:11998`, `vectors.bin`, `/api/ml/*` & `/api/engine/refresh`, Origin checks, 1 MB body cap) |
 | Context & GraphRAG | `src/context/` | Workspace scanner, AST complexity/test-safety checks, SQLite FTS5/GraphRAG, 2-phase vector cache & RRF hybrid search, LSP |
 | Optimizer | `src/optimizer/` | Language-aware token compressor, AST skeletonizer, heuristic zoom slicer |
 

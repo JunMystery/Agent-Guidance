@@ -22,7 +22,11 @@ pub struct ServerHealthResponse {
     #[serde(default)]
     pub embedding_model: String,
     #[serde(default)]
+    pub embedding_precision: Option<String>,
+    #[serde(default)]
     pub reranker_model: String,
+    #[serde(default)]
+    pub reranker_precision: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

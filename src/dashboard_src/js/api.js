@@ -7,29 +7,9 @@ import { t } from './i18n/index.js';
 
 let selectedProject = 'all';
 
-function isLoopbackHost() {
-  if (typeof window === 'undefined' || !window.location) return true;
-  const host = (window.location.hostname || '').toLowerCase();
-  return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
-}
-
 export async function apiFetch(url, options = {}) {
   const headers = new Headers(options.headers || {});
-  const token = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('ag_api_token') : null;
-  if (token && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-  let resp = await fetch(url, { ...options, headers });
-  if (resp.status === 401 && !isLoopbackHost() && typeof window !== 'undefined' && typeof window.prompt === 'function') {
-    const entered = window.prompt('Enter API Bearer token for remote dashboard access:');
-    if (entered && entered.trim()) {
-      const clean = entered.trim();
-      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('ag_api_token', clean);
-      headers.set('Authorization', `Bearer ${clean}`);
-      resp = await fetch(url, { ...options, headers });
-    }
-  }
-  return resp;
+  return fetch(url, { ...options, headers });
 }
 
 export function setSelectedProject(proj) {

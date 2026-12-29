@@ -154,7 +154,13 @@ function renderSkillsStats(stats, total) {
 
   if (sBin) sBin.textContent = fmtBytes(stats.skills_bin_bytes);
   if (vBin) vBin.textContent = fmtBytes(stats.vectors_bin_bytes);
-  if (sCount) sCount.textContent = `${total} skills (${stats.total_skills || total} compiled)`;
+  if (sCount) {
+    const dimTag = stats.vectors_dim ? ` · ${Number(stats.vectors_dim)}d` : '';
+    const modeTag = stats.remote_mode
+      ? (stats.remote_connected === false ? ' [Remote Offline]' : ' [Remote]')
+      : '';
+    sCount.textContent = `${total} skills (${stats.total_skills || total} compiled${dimTag})${modeTag}`;
+  }
   if (cHash) {
     const hash = stats.catalog_hash || 'none';
     const tombs = stats.tombstones_count || 0;

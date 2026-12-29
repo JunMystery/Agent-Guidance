@@ -83,6 +83,8 @@ pub struct HealthResponse {
     pub status: String,
     pub version: String,
     pub uptime_secs: u64,
+    #[serde(default)]
+    pub model_loaded: bool,
     pub engine: String,
     pub backend: String,
     pub total_skills: usize,
@@ -90,7 +92,11 @@ pub struct HealthResponse {
     #[serde(default)]
     pub embedding_model: String,
     #[serde(default)]
+    pub embedding_precision: Option<String>,
+    #[serde(default)]
     pub reranker_model: String,
+    #[serde(default)]
+    pub reranker_precision: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

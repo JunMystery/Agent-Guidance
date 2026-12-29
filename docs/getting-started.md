@@ -77,7 +77,7 @@ Before running verification, `TEST_SAFETY_VIOLATION` blocks destructive/prod tar
 - **Minor Task Fast-Path (`is_minor=true`)**: Trivial typo, doc, or small bug fixes skip planning and skill prompts while staying capped at 1 code file or 3 doc files.
 - **Live OS File Watcher & 1-Command Rollback**: An OS `notify` watcher keeps `.agent-context/code_graph.db` fresh automatically, while `session_continuity(operation="diff")` and `workflow_gate(action="rollback")` inspect or restore pre-edit snapshots in one command.
 - **Shared Multi-IDE Daemon & Cross-IDE Handoff**: One singleton daemon serves all open IDEs (auto-sleeps after 60s idle), and `session_continuity(operation="handoff")` transfers context cleanly between agents ([Multi-IDE Guide](integrations/multi-ide.md)).
-- **100% Local-First Privacy**: Code graphs, Int8 ONNX inference, and telemetry stay strictly local (or on your private LAN worker with Bearer auth) with zero cloud uploads and verifiable `--fingerprint` binary provenance.
+- **100% Local-First Privacy**: Code graphs, Int8 ONNX inference, and telemetry stay strictly local (or on your trusted private LAN/VPN worker) with zero cloud uploads and verifiable `--fingerprint` binary provenance.
 
 ### Embedded HTML Command Deck (`http://127.0.0.1:11997`)
 Run `agent-guidance --dashboard` to inspect telemetry and **3 interactive code graphs** (File Dependencies 3D/2D, File Functions Drill-Down Pods, and Symbol Graph Radial Edge Bundling), edit micro-rules, and manage all 623 skills.

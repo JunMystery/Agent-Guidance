@@ -56,7 +56,7 @@ pub struct ServerConfig {
     pub protocol: String,
     #[serde(default = "default_url")]
     pub url: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub api_key: String,
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
