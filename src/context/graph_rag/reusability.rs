@@ -2,8 +2,10 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::context::ast::metrics::is_test_file_path;
+use crate::context::db::vectors::dot_similarity;
 use crate::context::db::{bytes_to_f32_vec, CodeGraphDb};
 use super::reuse_guard::{
     is_abstraction_symbol, is_concrete_type_sym, is_go_struct_sig, normalize_cmp, normalize_rel,
@@ -142,10 +144,12 @@ fn has_go_build_constraint(project_path: &Path, rel_path: &str) -> Option<String
 }
 
 /// Returns true when two files are platform-specific build-tag siblings (e.g. `foo_unix.go` vs `foo_windows.go`).
-pub(super) fn is_os_build_sibling_pair(
+/// Caches Go build-constraint reads and skips disk I/O unless both files are `.go` files in the same directory.
+pub(super) fn is_os_build_sibling_pair_cached(
     project_path: Option<&Path>,
     file_a: &str,
     file_b: &str,
+    build_tag_cache: &mut HashMap<String, Option<String>>,
 ) -> bool {
     if let (Some((base_a, sfx_a)), Some((base_b, sfx_b))) =
         (split_os_build_stem(file_a), split_os_build_stem(file_b))
@@ -154,20 +158,43 @@ pub(super) fn is_os_build_sibling_pair(
     {
         return true;
     }
-    if let Some(root) = project_path
-        && let (Some(tag_a), Some(tag_b)) = (
-            has_go_build_constraint(root, file_a),
-            has_go_build_constraint(root, file_b),
-        )
-        && tag_a != tag_b
-    {
-        let dir_a = normalize_rel(file_a).rsplit_once('/').map(|(d, _)| d.to_ascii_lowercase());
-        let dir_b = normalize_rel(file_b).rsplit_once('/').map(|(d, _)| d.to_ascii_lowercase());
-        if dir_a == dir_b {
-            return true;
+    if let Some(root) = project_path {
+        let norm_a = normalize_rel(file_a);
+        let norm_b = normalize_rel(file_b);
+        if norm_a.to_ascii_lowercase().ends_with(".go")
+            && norm_b.to_ascii_lowercase().ends_with(".go")
+        {
+            let dir_a = norm_a.rsplit_once('/').map(|(d, _)| d.to_ascii_lowercase());
+            let dir_b = norm_b.rsplit_once('/').map(|(d, _)| d.to_ascii_lowercase());
+            if dir_a == dir_b {
+                let tag_a = build_tag_cache
+                    .entry(norm_a.clone())
+                    .or_insert_with(|| has_go_build_constraint(root, &norm_a))
+                    .clone();
+                let tag_b = build_tag_cache
+                    .entry(norm_b.clone())
+                    .or_insert_with(|| has_go_build_constraint(root, &norm_b))
+                    .clone();
+                if let (Some(ta), Some(tb)) = (tag_a, tag_b)
+                    && ta != tb
+                {
+                    return true;
+                }
+            }
         }
     }
     false
+}
+
+/// Convenience wrapper for single checks/tests; hot loops should use `is_os_build_sibling_pair_cached`.
+#[cfg(test)]
+pub(super) fn is_os_build_sibling_pair(
+    project_path: Option<&Path>,
+    file_a: &str,
+    file_b: &str,
+) -> bool {
+    let mut cache = HashMap::new();
+    is_os_build_sibling_pair_cached(project_path, file_a, file_b, &mut cache)
 }
 
 fn is_request_handler_name(name: &str) -> bool {
@@ -406,6 +433,8 @@ fn token_score(tokens: &[String], fields: &[&str]) -> usize {
 }
 
 const MAX_UNFILTERED_CLONE_VECTORS: usize = 1500;
+const MAX_QUERY_MATCHED_CLONE_VECTORS: usize = 400;
+const MAX_QUERY_CORPUS_CLONE_VECTORS: usize = 2500;
 
 struct CloneScanEntry {
     id: String,
@@ -416,7 +445,7 @@ struct CloneScanEntry {
     unit_vec: Vec<f32>,
     start_line: usize,
     end_line: usize,
-    q_match: bool,
+    q_score: usize,
     is_shared: bool,
     fan_in: usize,
 }
@@ -433,13 +462,14 @@ fn normalize_unit_vector(vec: Vec<f32>) -> Option<Vec<f32>> {
     Some(vec.into_iter().map(|v| v * inv_norm).collect())
 }
 
-fn unit_dot_similarity(a: &[f32], b: &[f32]) -> f32 {
-    if a.len() != b.len() {
-        return 0.0;
+fn check_cancelled(cancellation: Option<&AtomicBool>) -> Result<()> {
+    if cancellation.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        anyhow::bail!("Reusability analysis cancelled");
     }
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+    Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn score_and_record_pair(
     project_path: &Path,
     a: &CloneScanEntry,
@@ -447,9 +477,20 @@ fn score_and_record_pair(
     direct_calls_from: &HashMap<String, HashSet<String>>,
     broad_floor: f32,
     file_cache: &mut HashMap<String, Option<Vec<String>>>,
+    build_tag_cache: &mut HashMap<String, Option<String>>,
     best_pairs: &mut HashMap<ClonePairKey, SemanticClonePair>,
 ) {
     if a.file_cmp == b.file_cmp || a.is_type != b.is_type {
+        return;
+    }
+    // Cheap SIMD dot-product floor check FIRST before string allocations or disk I/O.
+    let min_floor = if a.is_type { 0.92_f32 } else { 0.88_f32 }.max(broad_floor);
+    let sim = dot_similarity(&a.unit_vec, &b.unit_vec);
+    if sim < min_floor {
+        return;
+    }
+    let threshold = clone_similarity_threshold(&a.file_path, &b.file_path, a.is_type).max(broad_floor);
+    if sim < threshold {
         return;
     }
     if a.name.eq_ignore_ascii_case(&b.name)
@@ -462,14 +503,14 @@ fn score_and_record_pair(
     {
         return;
     }
-    if is_os_build_sibling_pair(Some(project_path), &a.file_path, &b.file_path)
-        || is_role_mismatched_clone(&a.name, &b.name)
+    if is_role_mismatched_clone(&a.name, &b.name)
+        || is_os_build_sibling_pair_cached(
+            Some(project_path),
+            &a.file_path,
+            &b.file_path,
+            build_tag_cache,
+        )
     {
-        return;
-    }
-    let threshold = clone_similarity_threshold(&a.file_path, &b.file_path, a.is_type).max(broad_floor);
-    let sim = unit_dot_similarity(&a.unit_vec, &b.unit_vec);
-    if sim < threshold {
         return;
     }
     if !a.is_type
@@ -536,19 +577,56 @@ fn detect_semantic_clones(
     direct_calls_from: &HashMap<String, HashSet<String>>,
     q_tokens: &[String],
     broad_floor: f32,
-) -> Vec<SemanticClonePair> {
+    cancellation: Option<&AtomicBool>,
+) -> Result<Vec<SemanticClonePair>> {
     let mut file_cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    let mut build_tag_cache: HashMap<String, Option<String>> = HashMap::new();
     let mut best_pairs: HashMap<ClonePairKey, SemanticClonePair> = HashMap::new();
 
     if !q_tokens.is_empty() {
-        let matched_indices: Vec<usize> = entries
+        let mut matched_indices: Vec<usize> = entries
             .iter()
             .enumerate()
-            .filter_map(|(i, e)| e.q_match.then_some(i))
+            .filter_map(|(i, e)| (e.q_score > 0).then_some(i))
             .collect();
+        matched_indices.sort_by(|&a, &b| {
+            entries[b]
+                .q_score
+                .cmp(&entries[a].q_score)
+                .then_with(|| entries[b].is_shared.cmp(&entries[a].is_shared))
+                .then_with(|| entries[b].fan_in.cmp(&entries[a].fan_in))
+                .then_with(|| entries[a].file_path.cmp(&entries[b].file_path))
+                .then_with(|| entries[a].name.cmp(&entries[b].name))
+        });
+        matched_indices.truncate(MAX_QUERY_MATCHED_CLONE_VECTORS);
+        if matched_indices.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matched_set: HashSet<usize> = matched_indices.iter().copied().collect();
+        let corpus_indices: Vec<usize> = if entries.len() > MAX_QUERY_CORPUS_CLONE_VECTORS {
+            let mut rest: Vec<usize> = (0..entries.len())
+                .filter(|i| !matched_set.contains(i))
+                .collect();
+            rest.sort_by(|&a, &b| {
+                entries[b]
+                    .is_shared
+                    .cmp(&entries[a].is_shared)
+                    .then_with(|| entries[b].fan_in.cmp(&entries[a].fan_in))
+                    .then_with(|| entries[a].file_path.cmp(&entries[b].file_path))
+                    .then_with(|| entries[a].name.cmp(&entries[b].name))
+            });
+            let mut combined = matched_indices.clone();
+            let remain = MAX_QUERY_CORPUS_CLONE_VECTORS.saturating_sub(combined.len());
+            combined.extend(rest.into_iter().take(remain));
+            combined
+        } else {
+            (0..entries.len()).collect()
+        };
+
         for &i in &matched_indices {
-            for j in 0..entries.len() {
-                if j == i || (entries[j].q_match && j < i) {
+            check_cancelled(cancellation)?;
+            for &j in &corpus_indices {
+                if j == i || (matched_set.contains(&j) && j < i) {
                     continue;
                 }
                 score_and_record_pair(
@@ -558,11 +636,12 @@ fn detect_semantic_clones(
                     direct_calls_from,
                     broad_floor,
                     &mut file_cache,
+                    &mut build_tag_cache,
                     &mut best_pairs,
                 );
             }
         }
-        return sort_clone_pairs(best_pairs);
+        return Ok(sort_clone_pairs(best_pairs));
     }
 
     let mut indices: Vec<usize> = (0..entries.len()).collect();
@@ -578,6 +657,7 @@ fn detect_semantic_clones(
         indices.truncate(MAX_UNFILTERED_CLONE_VECTORS);
     }
     for pos in 0..indices.len() {
+        check_cancelled(cancellation)?;
         let i = indices[pos];
         for &j in &indices[(pos + 1)..] {
             score_and_record_pair(
@@ -587,17 +667,28 @@ fn detect_semantic_clones(
                 direct_calls_from,
                 broad_floor,
                 &mut file_cache,
+                &mut build_tag_cache,
                 &mut best_pairs,
             );
         }
     }
-    sort_clone_pairs(best_pairs)
+    Ok(sort_clone_pairs(best_pairs))
 }
 
+#[cfg(test)]
 pub fn analyze_project_reusability_for_query(
     project_path: &Path,
     query: Option<&str>,
 ) -> Result<String> {
+    analyze_project_reusability_for_query_cancellable(project_path, query, None)
+}
+
+pub fn analyze_project_reusability_for_query_cancellable(
+    project_path: &Path,
+    query: Option<&str>,
+    cancellation: Option<&AtomicBool>,
+) -> Result<String> {
+    check_cancelled(cancellation)?;
     let db = CodeGraphDb::open_for_project(project_path)?;
 
     // 1. Fetch symbols & compute fan-in / inheritance topology
@@ -738,7 +829,7 @@ pub fn analyze_project_reusability_for_query(
         let Some(unit_vec) = normalize_unit_vector(row.5) else {
             continue;
         };
-        let q_match = token_score(&q_tokens, &[&row.1, &row.3]) > 0;
+        let q_score = token_score(&q_tokens, &[&row.1, &row.3]);
         let file_cmp = normalize_cmp(&row.3);
         let is_type = is_concrete_type_sym(&row.2, &row.4);
         let is_shared = is_shared_path(&row.3);
@@ -752,7 +843,7 @@ pub fn analyze_project_reusability_for_query(
             unit_vec,
             start_line: row.6,
             end_line: row.7,
-            q_match,
+            q_score,
             is_shared,
             fan_in,
         });
@@ -764,7 +855,8 @@ pub fn analyze_project_reusability_for_query(
         &direct_calls_from,
         &q_tokens,
         broad_floor,
-    );
+        cancellation,
+    )?;
 
     if !q_tokens.is_empty() {
         let mut f_abs: Vec<BaseAbstractionEntry> = base_abstractions
@@ -809,13 +901,15 @@ pub fn analyze_project_reusability_for_query(
             out.push_str(&format_reusable_report(&f_abs, &f_syms, &f_clones));
             return Ok(out);
         }
+        check_cancelled(cancellation)?;
         let global_clones = detect_semantic_clones(
             project_path,
             &scan_entries,
             &direct_calls_from,
             &[],
             broad_floor,
-        );
+            cancellation,
+        )?;
         let mut out = format!(
             "> No direct matches for query `{}` — showing top global reusable candidates:\n\n",
             q_label
@@ -1288,7 +1382,7 @@ func (e *GatewayEngine) ConnectedTerminalCount() int {
         let temp = std::env::temp_dir().join(format!("ag_reus_qscope_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp);
         std::fs::create_dir_all(&temp).unwrap();
-        let mk = |id: &str, name: &str, file: &str, q_match: bool, unit: Vec<f32>| CloneScanEntry {
+        let mk = |id: &str, name: &str, file: &str, q_score: usize, unit: Vec<f32>| CloneScanEntry {
             id: id.to_string(),
             name: name.to_string(),
             file_path: file.to_string(),
@@ -1297,19 +1391,19 @@ func (e *GatewayEngine) ConnectedTerminalCount() int {
             unit_vec: unit,
             start_line: 1,
             end_line: 1,
-            q_match,
+            q_score,
             is_shared: false,
             fan_in: 0,
         };
         let entries = vec![
-            mk("a1", "unrelatedOne", "src/x/a.rs", false, vec![0.0, 1.0, 0.0]),
-            mk("a2", "unrelatedTwo", "src/y/b.rs", false, vec![0.0, 1.0, 0.0]),
-            mk("b1", "taxCalc", "src/billing/a.rs", true, vec![1.0, 0.0, 0.0]),
-            mk("b2", "taxCalc", "src/orders/b.rs", true, vec![1.0, 0.0, 0.0]),
+            mk("a1", "unrelatedOne", "src/x/a.rs", 0, vec![0.0, 1.0, 0.0]),
+            mk("a2", "unrelatedTwo", "src/y/b.rs", 0, vec![0.0, 1.0, 0.0]),
+            mk("b1", "taxCalc", "src/billing/a.rs", 1, vec![1.0, 0.0, 0.0]),
+            mk("b2", "taxCalc", "src/orders/b.rs", 1, vec![1.0, 0.0, 0.0]),
         ];
         let calls = HashMap::new();
         let q = vec!["tax".to_string()];
-        let scoped = detect_semantic_clones(&temp, &entries, &calls, &q, 0.0);
+        let scoped = detect_semantic_clones(&temp, &entries, &calls, &q, 0.0, None).unwrap();
         // Query-matched taxCalc pair is found; identical unrelated pair is skipped.
         assert_eq!(scoped.len(), 1);
         assert_eq!(scoped[0].symbol_a, "taxCalc");
@@ -1317,9 +1411,33 @@ func (e *GatewayEngine) ConnectedTerminalCount() int {
 
         let mut no_match = entries;
         for e in &mut no_match {
-            e.q_match = false;
+            e.q_score = 0;
         }
-        assert!(detect_semantic_clones(&temp, &no_match, &calls, &q, 0.0).is_empty());
+        assert!(detect_semantic_clones(&temp, &no_match, &calls, &q, 0.0, None).unwrap().is_empty());
+
+        // Cooperative cancellation aborts immediately before scanning.
+        let cancelled = AtomicBool::new(true);
+        assert!(detect_semantic_clones(&temp, &no_match, &calls, &[], 0.0, Some(&cancelled)).is_err());
+        assert!(analyze_project_reusability_for_query_cancellable(&temp, Some("tax"), Some(&cancelled)).is_err());
+
+        // Broad query cap prioritizes highest q_score / shared / fan_in pairs cleanly.
+        let q_many: Vec<CloneScanEntry> = (0..(MAX_QUERY_MATCHED_CLONE_VECTORS + 120))
+            .map(|i| CloneScanEntry {
+                id: format!("qid_{i}"),
+                name: format!("qfn_{i}"),
+                file_path: format!("src/qd_{i}/m.rs"),
+                file_cmp: format!("src/qd_{i}/m.rs"),
+                is_type: false,
+                unit_vec: if i < 2 { vec![1.0, 0.0] } else { vec![(i as f32).cos(), (i as f32).sin()] },
+                start_line: 1,
+                end_line: 1,
+                q_score: if i < 2 { 5 } else { 1 },
+                is_shared: i < 2,
+                fan_in: if i < 2 { 20 } else { 0 },
+            })
+            .collect();
+        let q_capped = detect_semantic_clones(&temp, &q_many, &calls, &q, 0.0, None).unwrap();
+        assert!(q_capped.iter().any(|p| p.symbol_a == "qfn_0" && p.symbol_b == "qfn_1"));
 
         // Unfiltered cap handles > MAX_UNFILTERED_CLONE_VECTORS deterministically
         let many: Vec<CloneScanEntry> = (0..(MAX_UNFILTERED_CLONE_VECTORS + 50))
@@ -1332,13 +1450,42 @@ func (e *GatewayEngine) ConnectedTerminalCount() int {
                 unit_vec: if i < 2 { vec![1.0, 0.0] } else { vec![(i as f32).cos(), (i as f32).sin()] },
                 start_line: 1,
                 end_line: 1,
-                q_match: false,
+                q_score: 0,
                 is_shared: i < 2,
                 fan_in: if i < 2 { 10 } else { 0 },
             })
             .collect();
-        let unfiltered = detect_semantic_clones(&temp, &many, &calls, &[], 0.0);
+        let unfiltered = detect_semantic_clones(&temp, &many, &calls, &[], 0.0, None).unwrap();
         assert!(unfiltered.iter().any(|p| p.symbol_a == "fn_0" && p.symbol_b == "fn_1"));
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_os_build_sibling_pair_cached_skips_cross_dir_disk_reads() {
+        let temp = std::env::temp_dir().join(format!(
+            "ag_build_tag_cache_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(temp.join("pkg/a")).unwrap();
+        std::fs::create_dir_all(temp.join("pkg/b")).unwrap();
+        std::fs::write(temp.join("pkg/a/x.go"), "//go:build linux\npackage a\n").unwrap();
+        std::fs::write(temp.join("pkg/a/y.go"), "//go:build windows\npackage a\n").unwrap();
+        std::fs::write(temp.join("pkg/b/z.go"), "//go:build darwin\npackage b\n").unwrap();
+
+        let mut cache = HashMap::new();
+        // Cross-dir .go files must NOT populate the cache or hit disk.
+        assert!(!is_os_build_sibling_pair_cached(Some(&temp), "pkg/a/x.go", "pkg/b/z.go", &mut cache));
+        assert!(cache.is_empty());
+
+        // Same-dir .go files populate cache once and detect differing build tags.
+        assert!(is_os_build_sibling_pair_cached(Some(&temp), "pkg/a/x.go", "pkg/a/y.go", &mut cache));
+        assert_eq!(cache.len(), 2);
+        assert!(is_os_build_sibling_pair_cached(Some(&temp), "pkg/a/x.go", "pkg/a/y.go", &mut cache));
+        assert_eq!(cache.len(), 2);
+
         let _ = std::fs::remove_dir_all(&temp);
     }
 }

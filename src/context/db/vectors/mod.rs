@@ -8,9 +8,9 @@ pub(crate) use cache::{
     invalidate_all_tables_for_conn, invalidate_if_empty,
     push_bounded, scan_top_k_rowids, FlatVectorTable, MinScoredId,
 };
-pub use simd::{bytes_to_f32_vec, cosine_similarity};
+pub use simd::{bytes_to_f32_vec, cosine_similarity, dot_similarity};
 #[cfg(test)]
-pub use simd::{dot_similarity, dot_similarity_bytes};
+pub use simd::dot_similarity_bytes;
 
 #[cfg(test)]
 pub type SymbolWithoutVectorRow = (String, String, String, String, Option<String>);

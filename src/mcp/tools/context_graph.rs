@@ -102,9 +102,13 @@ pub(crate) fn handle_graph_rag(
     )
 }
 
-pub(crate) fn handle_reusable(proj_path: &Path, query: Option<&str>) -> String {
+pub(crate) fn handle_reusable(
+    proj_path: &Path,
+    query: Option<&str>,
+    state: &crate::mcp::state::ServerState,
+) -> String {
     let engine = GraphRagEngine::new(proj_path);
-    let body = match engine.analyze_reusability_for_query(query) {
+    let body = match engine.analyze_reusability_for_query_cancellable(query, state.cancellation.as_deref()) {
         Ok(report) => report,
         Err(e) => format!("Reusability analysis error: {}", e),
     };

@@ -231,7 +231,7 @@ pub(crate) fn handle(
         "graph_rag" => handle_graph_rag(&arguments, query, &proj_path),
         "reusable" | "shared" | "reusable_candidates" | "detect_duplicates" => {
             let q_opt = (!query.trim().is_empty()).then_some(query);
-            handle_reusable(&proj_path, q_opt)
+            handle_reusable(&proj_path, q_opt, state)
         }
         "symbols" | "structure" => handle_symbols(&proj_path, rel_path, state),
         "references" => handle_references(&arguments, &proj_path, query, rel_path),

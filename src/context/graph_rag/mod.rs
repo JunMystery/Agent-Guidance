@@ -126,9 +126,17 @@ impl GraphRagEngine {
         }
     }
 
-    /// Analyzes codebase reusability optionally filtered and ranked by query tokens.
-    pub fn analyze_reusability_for_query(&self, query: Option<&str>) -> Result<String> {
-        reusability::analyze_project_reusability_for_query(&self.project_path, query)
+    /// Analyzes codebase reusability optionally filtered and ranked by query tokens, honoring cancellation.
+    pub fn analyze_reusability_for_query_cancellable(
+        &self,
+        query: Option<&str>,
+        cancellation: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<String> {
+        reusability::analyze_project_reusability_for_query_cancellable(
+            &self.project_path,
+            query,
+            cancellation,
+        )
     }
 
     /// Generates Mermaid architecture DAG for this project

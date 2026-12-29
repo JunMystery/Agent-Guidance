@@ -12,7 +12,7 @@ use crate::mcp::tools::gate_exemptions::is_exempt_from_loc_limit;
 
 use super::reusability::{
     ClonePairKey, canonical_clone_key, clone_similarity_threshold, compute_cosine_similarity,
-    is_os_build_sibling_pair, is_role_mismatched_clone, is_thin_same_name_passthrough,
+    is_os_build_sibling_pair_cached, is_role_mismatched_clone, is_thin_same_name_passthrough,
     strip_body_comments,
 };
 use super::reuse_guard::{
@@ -249,6 +249,7 @@ fn collect_vector_clone_advisories(
         })
         .collect();
     let mut file_cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    let mut build_tag_cache: HashMap<String, Option<String>> = HashMap::new();
     let mut best_pairs: HashMap<ClonePairKey, (f32, String)> = HashMap::new();
     for (name_a, kind_a, file_a, sig_a, vec_a, start_a, end_a) in &entries {
         let cmp_a = normalize_cmp(file_a);
@@ -256,18 +257,26 @@ fn collect_vector_clone_advisories(
             continue;
         }
         let is_type_a = is_concrete_type_sym(kind_a, sig_a);
+        let min_floor = if is_type_a { 0.92_f32 } else { 0.88_f32 };
         for (name_b, kind_b, file_b, sig_b, vec_b, start_b, end_b) in &entries {
             let cmp_b = normalize_cmp(file_b);
-            if cmp_a == cmp_b
-                || is_type_a != is_concrete_type_sym(kind_b, sig_b)
-                || is_os_build_sibling_pair(Some(proj_path), file_a, file_b)
-                || is_role_mismatched_clone(name_a, name_b)
-            {
+            if cmp_a == cmp_b || is_type_a != is_concrete_type_sym(kind_b, sig_b) {
+                continue;
+            }
+            let sim = compute_cosine_similarity(vec_a, vec_b);
+            if sim < min_floor {
                 continue;
             }
             let threshold = clone_similarity_threshold(file_a, file_b, is_type_a);
-            let sim = compute_cosine_similarity(vec_a, vec_b);
-            if sim >= threshold {
+            if sim >= threshold
+                && !is_role_mismatched_clone(name_a, name_b)
+                && !is_os_build_sibling_pair_cached(
+                    Some(proj_path),
+                    file_a,
+                    file_b,
+                    &mut build_tag_cache,
+                )
+            {
                 if !is_type_a
                     && name_a.eq_ignore_ascii_case(name_b)
                     && (is_thin_same_name_passthrough(
