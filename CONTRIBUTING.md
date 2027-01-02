@@ -27,7 +27,7 @@ This project adheres to the [Contributor Covenant Code of Conduct](CODE_OF_CONDU
 - Describe the motivation, concrete use-case, and architectural trade-offs.
 
 ### 3. Adding or Updating Skills
-Agent Guidance embeds a catalog of 623 domain skills under `skills/`:
+Agent Guidance embeds a catalog of 632 domain skills under `skills/`:
 - Each skill directory must contain a valid `SKILL.md` with YAML frontmatter:
   ```markdown
   ---

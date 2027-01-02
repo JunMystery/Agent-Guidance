@@ -154,6 +154,12 @@ Some suggestions of possible methods include:
 - Requiring the user contact the support team and having a rigorous process in place to verify their identity.
 - Requiring another trusted user to vouch for them.
 
+#### Saved Recovery Codes
+
+Generate each [saved recovery code](https://pages.nist.gov/800-63-4/sp800-63b/events/#savedrecovery) with at least 64 bits from an approved random bit generator. Ask users to keep their codes in a safe place offline. On the server, [salt and hash each code using a password hashing scheme](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver) and [limit failed attempts per account](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#throttle). Invalidate each code after use and issue a replacement. Notify the user whenever you issue a replacement.
+
+For accounts with a maximum Authenticator Assurance Level of 2 (AAL2), [one recovery option in NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery-at-aal2) requires two codes obtained by different methods. For example, pair a code saved at enrollment with an [issued recovery code](https://pages.nist.gov/800-63-4/sp800-63b/events/#issuedrecovery) sent to a verified recovery address. Two codes from the same printed list count as one method.
+
 ### Changing MFA Factors
 
 Users may need to update their authentication factors, such as changing a phone number, migrating to a new authenticator app, or replacing a lost hardware token. Because attackers can exploit this process to take over accounts, it must be strictly secured.
@@ -194,7 +200,7 @@ Passwords and PINs are the most common form of authentication due to the simplic
 
 ### Security Questions
 
-**Security questions are no longer recognized as an acceptable authentication factor** per [NIST SP 800-63](https://pages.nist.gov/800-63-3/sp800-63b.html). Account recovery is just an alternate way to authenticate so it should be no weaker than regular authentication.
+**Security questions are no longer recognized as an acceptable authentication factor** per [NIST SP 800-63-4](https://pages.nist.gov/800-63-4/sp800-63.html#authenticators). Account recovery is just an alternate way to authenticate so it should be no weaker than regular authentication.
 
 #### Pros
 
@@ -261,6 +267,8 @@ Hardware U2F tokens
 
 Universal Second Factor (U2F) is a standard for USB/NFC hardware tokens that  implement challenge-response based authentication, rather than requiring the user to manually enter the code. This would typically be done by the user pressing a button on the token, or tapping it against their NFC reader. The most common U2F token is the [YubiKey](https://www.yubico.com/products/yubikey-hardware/).
 
+[U2F (CTAP1) supports only ECDSA on P-256](https://fidoalliance.org/specs/mds/fido-metadata-statement-v3.1-ps-20250521.html#dom-metadatastatement-authenticationalgorithms), which this series treats as broken. [Register a replacement credential](Passkey_Security_Cheat_Sheet.md#secure-passkey-registration) and check its algorithm: FIDO2 can still select ES256. Test login with the approved replacement before revoking the old credential server-side. Where replacement is blocked, give the exception an owner and expiry.
+
 #### Pros
 
 - U2F tokens are resistant to phishing since the private key never leaves the token.
@@ -315,7 +323,7 @@ Smartcards are credit-card size cards with a chip containing a digital certifica
 > [!WARNING]
 > NIST SP 800-63B-4 designates SMS and PSTN-delivered codes as a *restricted* authenticator because of SS7 interception, SIM-swap, and number-porting attacks. Do not use SMS for high-value or PII-handling applications. Where it is the only available factor, document the risk acceptance, enforce per-account rate limits, monitor for SIM-swap signals, and plan migration to TOTP, push notifications, or WebAuthn/FIDO2.
 
-SMS messages or phone calls can be used to provide users with a single-use code that they must submit as an additional factor. Due to the risks posed by these methods, they should not be used to protect applications that hold Personally Identifiable Information (PII) or where there is financial risk. e.g. healthcare and banking. [NIST SP 800-63B](https://pages.nist.gov/800-63-3/sp800-63b.html) classifies these as restricted authenticators and discourages their use for applications containing PII.
+SMS messages or phone calls can be used to provide users with a single-use code that they must submit as an additional factor. Due to the risks posed by these methods, they should not be used to protect applications that hold Personally Identifiable Information (PII) or where there is financial risk. e.g. healthcare and banking. [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#restricted) classifies these as restricted authenticators.
 
 #### Pros
 

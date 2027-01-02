@@ -44,8 +44,7 @@ pub(crate) fn compute_skill_rerank_logit_shift(logits: &[f32], raw_cosines: &[f3
     let Some((best_logit, best_cosine)) = best else {
         return 0.0;
     };
-    if best_logit >= 0.0
-        || best_logit < SKILL_NEG_SHIFT_FLOOR_LOGIT
+    if !(SKILL_NEG_SHIFT_FLOOR_LOGIT..0.0).contains(&best_logit)
         || !best_cosine.is_finite()
         || best_cosine < SKILL_NEG_SHIFT_MIN_COSINE
     {

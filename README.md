@@ -47,7 +47,7 @@
 | **Blind retry loops & broken callers** | Hub risk scoring (`HIGH_RISK_JUSTIFICATION_REQUIRED` when `> 8` callers), file leases, pre-edit snapshots with **1-command `rollback`**, and line-number-immune failure fingerprinting tripping `CIRCUIT_BREAKER_TRIPPED` at `3` repeated failures or `5` distinct verification failures. |
 | **Unsafe or faked test runs** | `TEST_SAFETY_VIOLATION` blocks destructive/prod commands and rejects wildcard allow tags (`test-safety-allow: all`). `pass_verification` accepts inline `verification_command`/`expected_output_keyword`, requires `exit_code`, rejects zero-test output (`0 passed`), blocks newly added `.skip`/`#[ignore]` directives without justification (`TEST_INTEGRITY_VIOLATION`), and auto-advances to `Proposal` when all checks pass cleanly. |
 | **Oversized dumps & duplicate helpers** | Crisp Rule 2 Native-vs-MCP boundary (Native `read_file`/`rg` for known-path reads, MCP for discovery/impact/outlines), compact **`~7.1 KB` `tools/list` schema**, implicit `symbol`/`target_symbol` aliases, top-20 `callers`/`references` defaults, **`8 KB` `subgraph_bundle`** cap, **`12 KB` multi-item** cap, **`16 KB` single-read** guard, and `reusable` filtering closure-wrapped pass-through delegations. |
-| **Static mega-prompts & skill noise** | **623 embedded + workspace skills** routed by local or remote GPU **2-Model Int8 ONNX** (`/api/embed` + `/api/rerank`); Auto Skill Selection inline-loads up to 2 matched skills (`>= 0.75` or mention) in `task_pipeline` and clears proposals even on `0` hits, sliced to **`800` tokens/skill** and **`2,400` tokens/call**. |
+| **Static mega-prompts & skill noise** | **632 embedded + workspace skills** routed by local or remote GPU **2-Model Int8 ONNX** (`/api/embed` + `/api/rerank`); Auto Skill Selection inline-loads up to 2 matched skills (`>= 0.75` or mention) in `task_pipeline` and clears proposals even on `0` hits, sliced to **`800` tokens/skill** and **`2,400` tokens/call**. |
 
 ---
 
@@ -112,7 +112,7 @@ Launch at **`http://127.0.0.1:11997`** with `agent-guidance --dashboard`:
 ![Embedded HTML Command Deck (:11997) and ML Settings](docs/images/html-dashboard-3-graphs.png)
 
 - **3 interactive graphs**: File Dependencies (`3D Globes / 2D Islands`), Function Drill-Down (`2D Pods / 3D Satellites`), and Symbol Graph (`Radial Edge Bundling`).
-- **Command Deck**: **4-bucket telemetry** with auto-scaling `K`/`M`/`B`/`T` token counters, instant HUD **`Local | Remote`** mode toggle, full Remote ML telemetry and model control over single port `:11998`, `Remote Offline` status badge, Actions Log, `#rules` Auto Skill toggle, **623-skill** manager, **ML Model Selector + Quick Test**, English/Vietnamese `i18n`, and Host/Origin checks.
+- **Command Deck**: **4-bucket telemetry** with auto-scaling `K`/`M`/`B`/`T` token counters, instant HUD **`Local | Remote`** mode toggle, full Remote ML telemetry and model control over single port `:11998`, `Remote Offline` status badge, Actions Log, `#rules` Auto Skill toggle, **632-skill** manager, **ML Model Selector + Quick Test**, English/Vietnamese `i18n`, and Host/Origin checks.
 
 ---
 

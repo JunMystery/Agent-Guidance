@@ -87,7 +87,7 @@ select_skills(
 
 ### 3. `guidance` -- Standards & Skill Catalog
 
-Standards catalog, 2-stage vector search, 623 embedded skills, pre-code architecture blueprints, empirical verification contracts, and skill usage analytics. Supports 10 operations.
+Standards catalog, 2-stage vector search, 632 embedded skills, pre-code architecture blueprints, empirical verification contracts, and skill usage analytics. Supports 10 operations.
 
 ```python
 guidance(

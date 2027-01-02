@@ -69,6 +69,7 @@ The LLM sees all tool descriptions from all connected servers in its context —
 - Do not assume that an available MCP tool has the user's consent or approval for a particular invocation. The MCP specification states that [hosts must obtain explicit user consent before invoking any tool](https://modelcontextprotocol.io/specification/2026-07-28#key-principles) and that a human should be [able to deny tool invocations](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#user-interaction-model).
 - Assess whether tool operations require additional authorization based on their possible effects, including sensitive reads, writes, data disclosure, and irreversible actions; a tool's read/write label alone may not establish the risk, and clients must treat [tool annotations as untrusted unless they come from trusted servers](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#tool).
 - Choose controls according to that risk, such as explicit user confirmation, narrowly scoped authorization, or policy checks enforced at execution time. For binding approvals to specific actions and arguments and preventing their reuse, follow the [AI Agent Security Cheat Sheet](AI_Agent_Security_Cheat_Sheet.md#tool-authorization-middleware).
+- Where the host exposes a pre-execution hook that receives each MCP tool call and its arguments before the call reaches the server, run the execution-time policy check there, outside the model, and configure the hook to block the call when the check fails or times out. The hook covers only calls made through that host and does not replace authorization on the MCP server. See [Coding Agents: Pre-Execution Hooks](AI_Agent_Security_Cheat_Sheet.md#coding-agents-pre-execution-hooks) for what the check should inspect.
 - When the client pays for a tool call itself, the server can set the price, payment asset, network, and recipient outside the tool call arguments. In the [x402 MCP transport](https://github.com/x402-foundation/x402/blob/main/specs/transports-v2/mcp.md), for example, the server returns its payment requirements in a tool result, and the client sends the payment in `_meta` when it retries the call. Treat these terms as untrusted input from the server asking to be paid: show them to the user, bind them into the approval along with the arguments, and do not pay terms that differ from what was approved.
 - Enforce spending limits in the component that makes payments, outside the model's context, and set one for every paid integration, as [OWASP API4:2023](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/) recommends. A per-payment limit does not limit the total, so also cap total spending per time period across all servers. Count payments that are authorized but not yet settled at their maximum: in schemes such as [x402 `upto`](https://github.com/x402-foundation/x402/blob/main/specs/schemes/upto/scheme_upto_evm.md), the server decides the final amount. Reserve that maximum against the cap in one atomic step before authorizing the payment, so that parallel calls cannot both pass the check on the same remaining budget; see [Prevent Race Conditions on Sensitive Operations](Business_Logic_Security_Cheat_Sheet.md#prevent-race-conditions-on-sensitive-operations). For the agent's own token and compute costs, apply the cost limits in the [AI Agent Security Cheat Sheet](AI_Agent_Security_Cheat_Sheet.md#dos-and-donts).
 
@@ -79,6 +80,7 @@ The LLM sees all tool descriptions from all connected servers in its context —
 - Validate and sanitize tool outputs before returning them to the LLM context — output is often used as input by other tools and can cause downstream SSRF or command injection if unsanitized.
 - Never pass raw shell commands or unsanitized file paths.
 - Protect against SSRF: MCP tools that fetch URLs based on LLM-generated parameters can be manipulated via prompt injection to access internal services (e.g., cloud metadata endpoints). Never fetch arbitrary URLs provided by the LLM without strict allowlist validation.
+- Apply the SSRF check to every hop of a request, not only to the URL the tool receives. Turn off automatic redirects or validate each redirect target before following it, and validate the IP address the connection is made to rather than only the hostname, as described in the [Server-Side Request Forgery Prevention Cheat Sheet](Server_Side_Request_Forgery_Prevention_Cheat_Sheet.md). In tools that drive a browser, the check also has to cover redirects and requests initiated by the page, including those started after the tool has returned. Request interception inside the browser does not see all of them, so enforce the check in an egress proxy or firewall that all browser traffic goes through ([GHSA-7rc6-jpf2-2wcw](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-7rc6-jpf2-2wcw)).
 
 ### 6. Authentication, Authorization & Transport Security
 
@@ -112,7 +114,7 @@ If the threat model calls for integrity after TLS termination, choose a reviewed
 
 - Only install MCP servers from trusted, verified sources.
 - Review server source code and tool definitions before installation.
-- Verify package integrity with checksums or code signing.
+- Verify package integrity with checksums or [code signing](Software_Supply_Chain_Security_Cheat_Sheet.md#enforce-code-signing).
 - Scan MCP server dependencies for known vulnerabilities.
 - Monitor for changes to tool descriptions post-installation (rug pull detection).
 - Carefully verify package names before installation — typosquatting (e.g., mcp-server-filesystem vs mcp-server-filesytem) is a common attack vector.
@@ -120,9 +122,15 @@ If the threat model calls for integrity after TLS termination, choose a reviewed
 
 ### 10. Monitoring, Logging & Auditing
 
-- Log all MCP tool invocations with full parameters, user context, and timestamps.
+- Log each MCP `tools/call` with the timestamp, user and agent IDs, tool name, JSON-RPC request ID, duration, and outcome. Use a stable server ID from your configuration and record the version when known. [Server names can collide](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#tool-names), and launch commands or [endpoint URLs](https://opentelemetry.io/docs/specs/semconv/url/#sensitive-information) can contain secrets. Distinguish protocol errors from tool results with `isError: true`. For approval and policy fields, follow [AI Agent Security: Monitoring & Observability](AI_Agent_Security_Cheat_Sheet.md#6-monitoring-observability).
+- Record the hash of the tool definition the client verified before each call. Use the same canonical JSON representation (such as [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)) that you used to pin the definition in section 2.
+- Compare tool definitions at initial discovery and on each refresh within the same [authorization context](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#capabilities). Do not rely on [change notifications](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#list-changed-notification) alone. Log the tool name, changed field names, and old and new definition hashes for each change.
+- When an unexpected change or a failed hash check causes a tool to be blocked or quarantined, also record [`mcp_tool_poisoning`](Logging_Vocabulary_Cheat_Sheet.md#mcp-servers-mcp).
+- Keep tool arguments and results [out of telemetry by default](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/README.md#content-capture-configuration). If you enable capture for a tool, allow only the fields needed for investigation and omit sensitive values. [Hashing predictable values](https://opentelemetry.io/docs/security/handling-sensitive-data/#replacing-userid-with-userhash) can still reveal them.
+- Use the [OpenTelemetry MCP semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/mcp/README.md) for trace correlation. These conventions are still in development.
+- Log on the server side as well as the client, and store logs where neither the agent nor MCP servers can modify or delete them, following the [Logging Cheat Sheet](Logging_Cheat_Sheet.md).
 - Feed MCP logs into SIEM for anomaly detection.
-- Alert on unusual patterns: new tools being called, admin-level queries, abnormal call frequency.
+- Alert on unusual patterns: new tools being called, calls made under a definition hash that was not approved, admin-level queries, and abnormal call frequency.
 - Redact secrets and PII from logs.
 - Conduct regular security audits and simulated attacks against MCP setups.
 - When the logs come from a component you did not build, see the [Verifying Third-Party Agent Execution Evidence Cheat Sheet](Verifying_Third_Party_Agent_Execution_Evidence_Cheat_Sheet.md) for how to judge what such a record establishes.
@@ -143,6 +151,15 @@ If the threat model calls for integrity after TLS termination, choose a reviewed
 - Enforce authorization and validate subsequent tool calls in trusted application code, independently of the model's interpretation. Apply [least privilege](#1-principle-of-least-privilege) and [human approval for sensitive actions](#4-human-in-the-loop-for-sensitive-actions).
 - For web-scraping and retrieval tools, extract the required structured data instead of passing raw HTML. Text inside structured fields remains untrusted.
 
+### 13. Data Minimization & Host-Boundary Tokenization
+
+Authorized MCP servers (such as CRM, EHR, billing, or internal database connectors) often return structured `tool_result` payloads that the **MCP Host** forwards to an external LLM and may later pass into another server's `tools/call` arguments. Forwarding unminimized records across that boundary increases [OWASP LLM02 (Sensitive Information Disclosure)](https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/) exposure and widens the blast radius of indirect prompt injection across MCP servers.
+
+- **Filter `tool_result` fields before context injection:** At the MCP Host, project tool responses to an explicit field allowlist and omit unnecessary PII, PHI, credentials, or internal metadata before inserting them into model context.
+- **Consider reversible host-side surrogates when identifiers are needed:** Where cross-turn or cross-tool reasoning requires direct identifiers (names, account IDs, emails), replace them at the MCP Host with session-scoped surrogates (e.g., `[PERSON_1]`, `[ACCOUNT_1]`), following [NIST SP 800-188](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-188.pdf) pseudonymization concepts, and restore values locally. Keep any surrogate mapping out of model context, prompt history, and shared logs, and discard it when the session ends.
+- **Gate detokenization on downstream `tools/call`:** Do not automatically resolve surrogates back into cleartext inside arguments sent to untrusted, lower-privilege, or egress-capable MCP servers (such as fetch, search, or messaging tools). Authorize each detokenization for the specific tool, argument, and destination (the MCP server and any recipient or URL in the call), and require [human approval for sensitive actions](#4-human-in-the-loop-for-sensitive-actions).
+- **Account for limitations:** Field allowlisting does not remove sensitive values inside retained free-text fields, and surrogate substitution protects only identifiers the host identifies and replaces. Substituting direct identifiers does not prevent re-identification via remaining quasi-identifiers or surrounding context ([NIST SP 800-188](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-188.pdf)), nor does it protect against a compromised MCP Host or replace upstream server access controls.
+
 ## Do's and Don'ts
 
 **Do**:
@@ -152,9 +169,13 @@ If the threat model calls for integrity after TLS termination, choose a reviewed
 - Sandbox local MCP servers in containers or restricted environments.
 - Require human approval for sensitive or destructive tool calls.
 - Apply risk-appropriate authorization to sensitive tool calls and enforce its scope at execution time.
+- Where the host exposes a pre-execution hook for MCP tool calls, run execution-time policy checks there and make them fail closed.
 - Validate all inputs and outputs at the MCP server layer.
+- Project MCP tool outputs to minimum required fields at the host boundary before injecting them into LLM context.
+- Where direct identifiers are needed across turns, prefer session-scoped host-side surrogates whose mappings are kept out of model context and logs, and authorize downstream detokenization for the specific tool, argument, and destination.
 - Use `mcp-scan` or equivalent tooling to detect poisoned tools.
-- Log and monitor all tool invocations centrally.
+- Log each call with the configured server ID, the tool-definition hash verified by the client, and the outcome.
+- Log tool-definition changes at discovery and on refresh, comparing definitions within the same authorization context.
 - Verify MCP server sources and scan dependencies.
 - Validate the Origin of Streamable HTTP requests and the audience of OAuth access tokens.
 - Pin tool definitions with cryptographic hashes and verify before each execution.
@@ -169,8 +190,11 @@ If the threat model calls for integrity after TLS termination, choose a reviewed
 - Assume a tool approved yesterday is the same tool today (rug pulls).
 - Ignore cross-server interactions — shadowing attacks are real.
 - Store secrets in source code, plaintext config files, or logs.
+- Log raw tool arguments or results by default.
+- Forward unminimized sensitive MCP tool results verbatim across external LLM inference boundaries when field filtering or reversible surrogates preserve task utility.
 - Treat optional message signing as a core MCP requirement.
 - Accept server public keys from unverified first-contact responses (TOFU without pinning).
+- Validate only the first URL of a fetch and let the HTTP client follow redirects.
 
 ## References
 

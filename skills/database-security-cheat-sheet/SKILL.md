@@ -26,7 +26,7 @@ Most database default configurations start with unencrypted network connections,
 
 - Configure the database to only allow encrypted connections.
 - Install a trusted digital certificate on the server.
-- The client application should connect using TLSv1.2+ with modern ciphers (e.g, AES-GCM or ChaCha20).
+- The client application should connect using TLSv1.2+ with modern ciphers (e.g, AES-GCM or ChaCha20). Prefer [TLS 1.3 with `X25519MLKEM768`](Transport_Layer_Security_Cheat_Sheet.md#set-the-appropriate-diffie-hellman-groups).
 - The client application should verify that the digital certificate is correct.
 
 The [Transport Layer Security Cheat Sheet](Transport_Layer_Security_Cheat_Sheet.md) contains further guidance on securely configuring TLS.
@@ -46,7 +46,7 @@ As with any system that has its own user accounts, the usual account management 
 - Removing user accounts when an application is decommissioned.
 - Changing the passwords when staff leave, or there is reason to believe that they may have been compromised.
 
-For Microsoft SQL Server, consider the use of [Windows or Integrated-Authentication](https://learn.microsoft.com/en-us/dotnet/framework/data/adonet/sql/authentication-in-sql-server), which uses existing Windows accounts rather than SQL Server accounts. This also removes the requirement to store credentials in the application, as it will connect using the credentials of the Windows user it is running under. The [Windows Native Authentication Plugins](https://dev.mysql.com/doc/connector-net/en/connector-net-programming-authentication-windows-native.html) provides similar functionality for MySQL.
+For Microsoft SQL Server, use [Windows authentication](https://learn.microsoft.com/en-us/dotnet/framework/data/adonet/sql/authentication-in-sql-server) when possible so the application can connect with its Windows account without storing a database password. MySQL Enterprise Edition for Windows offers similar support through its [Windows authentication plugin](https://dev.mysql.com/doc/refman/8.4/en/windows-pluggable-authentication.html).
 
 ### Storing Database Credentials Securely
 
@@ -67,6 +67,7 @@ When developers are assigning permissions to database user accounts, they should
 - Make sure the account can only connect from allowed hosts. This would often be `localhost` or the address of the application server.
 - The account should only access the specific databases it needs. Development, UAT and Production environments should all use separate databases and accounts.
 - Only grant the required permissions on the databases. Most applications would only need `SELECT`, `UPDATE` and `DELETE` permissions. The account should not be the owner of the database as this can lead to privilege escalation vulnerabilities.
+- For read-only access, such as reporting tools or AI agents that run SQL, use a separate account that only has `SELECT` on the tables it needs. The read-only setting of a session or transaction ([PostgreSQL](https://www.postgresql.org/docs/current/sql-set-transaction.html), [MySQL](https://dev.mysql.com/doc/refman/8.4/en/set-transaction.html)) is useful against mistakes, but it does not replace these permissions, because an account that can write can change it on the same connection.
 - Avoid using database links or linked servers. Where they are required, use an account that has been granted access to only the minimum databases, tables, and system privileges required.
 
 Most security-critical applications, apply permissions at more granular levels, including:

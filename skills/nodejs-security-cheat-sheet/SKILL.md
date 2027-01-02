@@ -25,47 +25,27 @@ There are several recommendations to enhance security of your Node.js applicatio
 
 #### Set request size limits
 
-Buffering and parsing of request bodies can be a resource intensive task. If there is no limit on the size of requests, attackers can send requests with large request bodies that can exhaust server memory and/or fill disk space. You can limit the request body size for all requests using [raw-body](https://www.npmjs.com/package/raw-body).
+Buffering and parsing unconstrained incoming request bodies consumes server memory and CPU, which attackers can exploit to cause resource exhaustion and denial of service (DoS). In Node.js applications, configure request body parsers with explicit size limits tailored to the expected payload size and content type.
 
-```JavaScript
-const contentType = require('content-type')
-const express = require('express')
-const getRawBody = require('raw-body')
+In Express, configure size limits on specific routes using [Express API options](https://expressjs.com/en/5x/api/express/). Middleware runs in registration order: a global parser that reads the body first prevents a later route-specific parser from enforcing its limit. Remove or scope overlapping global parsers so the first parser handling each request enforces the intended endpoint limit:
 
-const app = express()
-
-app.use(function (req, res, next) {
-  if (!['POST', 'PUT', 'DELETE'].includes(req.method)) {
-    next()
-    return
-  }
-
-  getRawBody(req, {
-    length: req.headers['content-length'],
-    limit: '1kb',
-    encoding: contentType.parse(req).parameters.charset
-  }, function (err, string) {
-    if (err) return next(err)
-    req.text = string
-    next()
-  })
-})
+```javascript
+// Illustrative limits; configure thresholds appropriate for each route
+app.post('/json', express.json({ limit: '100kb' }), handler);
+app.post('/form', express.urlencoded({ extended: true, limit: '50kb' }), handler);
 ```
 
-However, fixing a request size limit for all requests may not be the correct behavior, since some requests may have a large payload in the request body, such as when uploading a file. Also, input with a JSON type is more dangerous than a multipart input, since parsing JSON is a blocking operation. Therefore, you should set request size limits for different content types. You can accomplish this very easily with express middleware as follows:
+When implementing request size limits, apply the following controls:
 
-```JavaScript
-app.use(express.urlencoded({ extended: true, limit: "1kb" }));
-app.use(express.json({ limit: "1kb" }));
-```
-
-It should be noted that attackers can change the `Content-Type` header of the request and bypass request size limits. Therefore, before processing the request, data contained in the request should be validated against the content type stated in the request headers. If content type validation for each request affects the performance severely, you can only validate specific content types or request larger than a predetermined size.
+- **Tailor limits per endpoint and payload type:** A single global limit may not suit all endpoints. Parsing JSON payloads blocks the event loop and requires conservative limits. File-upload or media endpoints may need larger limits; for multipart uploads, use streaming parsers rather than full in-memory buffering. Streaming alone does not prevent disk exhaustion, so configure explicit limits on file size and the number of files, fields, and parts.
+- **Enforce content-type validation and ingress limits:** Express body parsers only process requests whose declared `Content-Type` matches their configured type. If a request provides an unexpected media type, parsers skip it without error; reject unsupported media types rather than assuming a parser has bounded the body. In addition to application-level parser limits, enforce an overall request size limit at the reverse proxy or ingress layer to reject oversized payloads before they reach Node.js.
+- **Enforce limits on custom streams:** If parsing raw request streams directly (such as signature verification on webhooks), use maintained utilities such as [`raw-body`](https://github.com/stream-utils/raw-body) with an explicit `limit` parameter, which rejects a body once it exceeds the allowed size instead of buffering all of it. `raw-body` [leaves the stream open on error](https://github.com/stream-utils/raw-body#getrawbodystream-options-callback), so handle the error and close or drain the request.
 
 #### Do not block the event loop
 
 Node.js is very different from common application platforms that use threads. Node.js has a single-thread event-driven architecture. By means of this architecture, throughput becomes high and the programming model becomes simpler. Node.js is implemented around a non-blocking I/O event loop. With this event loop, there is no waiting on I/O or context switching. The event loop looks for events and dispatches them to handler functions. Because of this, when CPU intensive JavaScript operations are executed, the event loop waits for them to finish. This is why such operations are called "blocking". To overcome this problem, Node.js allows assigning callbacks to IO-blocked events. This way, the main application is not blocked and callbacks run asynchronously. Therefore, as a general principle, all blocking operations should be done asynchronously so that the event loop is not blocked.
 
-Even if you perform blocking operations asynchronously, your application may still not serve as expected. This happens if there is a code outside the callback that relies on the code within the callback to run first. For example, consider the following code:
+Even if you perform blocking operations asynchronously, your application may still not serve as expected. This happens if there is code outside the callback that relies on the code within the callback to run first. For example, consider the following code:
 
 ```JavaScript
 const fs = require('fs');
@@ -75,7 +55,7 @@ fs.readFile('/file.txt', (err, data) => {
 fs.unlinkSync('/file.txt');
 ```
 
-In the above example, `unlinkSync` function may run before the callback, which will delete the file before the desired actions on the file content is done. Such race conditions can also affect the security of your application. An example would be a scenario where authentication is performed in a callback and authenticated actions are run synchronously. In order to eliminate such race conditions, you can write all operations that rely on each other in a single non-blocking function. By doing so, you can guarantee that all operations are executed in the correct order. For example, above code example can be written in a non-blocking way as follows:
+In the above example, `unlinkSync` function may run before the callback, which will delete the file before the desired actions on the file content are done. Such race conditions can also affect the security of your application. An example would be a scenario where authentication is performed in a callback and authenticated actions are run synchronously. In order to eliminate such race conditions, you can write all operations that rely on each other in a single non-blocking function. By doing so, you can guarantee that all operations are executed in the correct order. For example, above code example can be written in a non-blocking way as follows:
 
 ```JavaScript
 const fs = require('fs');
@@ -94,7 +74,7 @@ In the above code, call to unlink the file and other file operations are within 
 Input validation is a crucial part of application security. Input validation failures can result in many types of application attacks. These include SQL Injection, Cross-Site Scripting, Command Injection, Local/Remote File Inclusion, Denial of Service, Directory Traversal, LDAP Injection and many other injection attacks. In order to avoid these attacks, input to your application should be sanitized first. The best input validation technique is to use a list of accepted inputs. However, if this is not possible, input should be first checked against expected input scheme and dangerous inputs should be escaped. In order to ease input validation in Node.js applications, there are some modules like [validator](https://www.npmjs.com/package/validator) and [express-mongo-sanitize](https://www.npmjs.com/package/express-mongo-sanitize).
 For detailed information on input validation, please refer to [Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
 
-JavaScript is a dynamic language and depending on how the framework parses a URL, the data seen by the application code can take many forms. Here are some examples after parsing a query string in express.js:
+The shape of `req.query.foo` depends on the query parser. These examples use the `extended` parser, the [default in Express 4](https://expressjs.com/en/4x/api/application/#application-settings). [Express 5](https://expressjs.com/en/5x/api/application/#application-settings) defaults to `simple`.
 
 | URL | Content of request.query.foo in code |
 | --- | --- |
@@ -105,9 +85,9 @@ JavaScript is a dynamic language and depending on how the framework parses a URL
 | `?foo[bar]=baz` | `{ bar : 'baz' }` (object with a key) |
 | `?foo[]baz=bar` | `['bar']` (array of string - postfix is lost) |
 | `?foo[][baz]=bar` | `[ { baz: 'bar' } ]` (array of object) |
-| `?foo[bar][baz]=bar` | `{ foo: { bar: { baz: 'bar' } } }` (object tree) |
+| `?foo[bar][baz]=bar` | `{ bar: { baz: 'bar' } }` (object tree) |
 | `?foo[10]=bar&foo[9]=baz` | `[ 'baz', 'bar' ]` (array of string - notice order) |
-| `?foo[toString]=bar` | `{}` (object where calling `toString()` will fail) |
+| `?foo[toString]=bar` | `{ toString: 'bar' }` (object where calling `toString()` will fail) |
 
 #### Perform output escaping
 
@@ -125,7 +105,7 @@ For comprehensive guidance on security event taxonomies, data sanitization, log 
 
 #### Monitor the event loop
 
-When your application server is under heavy network traffic, it may not be able to serve its users. This is essentially a type of [Denial of Service (DoS)](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html) attack. The [toobusy-js](https://www.npmjs.com/package/toobusy-js) module allows you to monitor the event loop. It keeps track of the response time, and when it goes beyond a certain threshold, this module can indicate your server is too busy. In that case, you can stop processing incoming requests and send them `503 Server Too Busy` message so that your application stay responsive. Example use of the [toobusy-js](https://www.npmjs.com/package/toobusy-js) module is shown here:
+When your application server is under heavy network traffic, it may not be able to serve its users. This is essentially a type of [Denial of Service (DoS)](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html) attack. The [toobusy-js](https://www.npmjs.com/package/toobusy-js) module allows you to monitor the event loop. It keeps track of the response time, and when it goes beyond a certain threshold, this module can indicate your server is too busy. In that case, you can stop processing incoming requests and send them `503 Server Too Busy` message so that your application stays responsive. Example use of the [toobusy-js](https://www.npmjs.com/package/toobusy-js) module is shown here:
 
 ```JavaScript
 const toobusy = require('toobusy-js');
@@ -186,29 +166,13 @@ exports.sanitizeUser = function(user) {
 };
 ```
 
-#### Use object property descriptors
-
-Object properties include three hidden attributes: `writable` (if false, property value cannot be changed), `enumerable` (if false, property cannot be used in for loops) and `configurable` (if false, property cannot be deleted). When defining an object property through assignment, these three hidden attributes are set to true by default. These properties can be set as follows:
-
-```JavaScript
-const o = {};
-Object.defineProperty(o, "a", {
-    writable: true,
-    enumerable: true,
-    configurable: true,
-    value: "A"
-});
-```
-
-Apart from these, there are some special functions for object attributes. `Object.preventExtensions()` prevents new properties from being added to the object.
-
 #### Use access control lists
 
 Authorization prevents users from acting outside of their intended permissions. In order to do so, users and their roles should be determined with consideration of the principle of least privilege. Each user role should only have access to the resources they must use. For your Node.js applications, you can use the [acl](https://www.npmjs.com/package/acl) module to provide ACL (access control list) implementation. With this module, you can create roles and assign users to these roles.
 
 ### Permissions
 
-Starting with Node.js v20, a Permission Model is available to restrict application privileges. As of Node.js v23.5.0, the model is considered stable and can be enabled using the `--permission` flag (earlier versions require `--experimental-permission`).
+Starting with Node.js v20, a Permission Model is available to restrict application privileges. As of Node.js v23.5.0 and v22.13.0, the model is considered stable and can be enabled using the `--permission` flag (earlier versions require `--experimental-permission`).
 
 #### Usage
 
@@ -224,7 +188,7 @@ Use only `--permission` to restrict all permissions by default:
 node --permission index.js
 ```
 
-Use `--allow‑fs‑read` to specify which files or directories Node.js is allowed to read. This is especially useful to prevent Local File Inclusion (LFI) vulnerabilities:
+Use `--allow-fs-read` to specify which files or directories Node.js is allowed to read. This is especially useful to prevent Local File Inclusion (LFI) vulnerabilities:
 
 ```bash
 node --permission --allow-fs-read=/uploads/ index.js
@@ -260,39 +224,15 @@ For more details refer to the [official documentation](https://nodejs.org/api/pe
 
 #### Handle uncaughtException
 
-Node.js behavior for uncaught exceptions is to print current stack trace and then terminate the thread. However, Node.js allows customization of this behavior. It provides a global object named process that is available to all Node.js applications. It is an EventEmitter object and in case of an uncaught exception, uncaughtException event is emitted and it is brought up to the main event loop. In order to provide a custom behavior for uncaught exceptions, you can bind to this event. However, resuming the application after such an uncaught exception can lead to further problems. Therefore, if you do not want to miss any uncaught exception, you should bind to uncaughtException event and cleanup any allocated resources like file descriptors, handles and similar before shutting down the process. Resuming the application is strongly discouraged as the application will be in an unknown state. It is important to note that when displaying error messages to the user in case of an uncaught exception, detailed information like stack traces should not be revealed to the user. Instead, custom error messages should be shown to the users in order not to cause any information leakage.
-
-```JavaScript
-process.on("uncaughtException", function(err) {
-    // clean up allocated resources
-    // log necessary error details to log files
-    process.exit(); // exit the process to avoid unknown state
-});
-```
+Use the [`uncaughtException` event](https://nodejs.org/api/process.html#event-uncaughtexception) only as a last resort. An uncaught exception leaves the application in an undefined state, so normal execution must not resume. If a handler is installed, perform only synchronous cleanup of allocated resources (such as file descriptors or handles) and synchronous crash reporting, then terminate the process with [`process.exit(1)`](https://nodejs.org/api/process.html#process_process_exit_code). Always pass a non-zero code: an `uncaughtException` handler overrides Node.js's default fatal-exception behavior, and `process.exit()` without a code can exit with status `0`. Setting `process.exitCode = 1` alone is not enough, because an open server or pending timer keeps the event loop running in the undefined state. `process.exit()` does not wait for pending asynchronous I/O, so write crash reports synchronously before calling it. Keep stack traces and internal error details in protected server-side logs rather than exposing them in user-facing responses.
 
 #### Listen to errors when using EventEmitter
 
-When using EventEmitter, errors can occur anywhere in the event chain. Normally, if an error occurs in an EventEmitter object, an error event that has an Error object as an argument is called. However, if there are no attached listeners to that error event, the Error object that is sent as an argument is thrown and becomes an uncaught exception. In short, if you do not handle errors within an EventEmitter object properly, these unhandled errors may crash your application. Therefore, you should always listen to error events when using EventEmitter objects.
-
-```JavaScript
-const events = require('events');
-const myEventEmitter = function(){
-    events.EventEmitter.call(this);
-}
-require('util').inherits(myEventEmitter, events.EventEmitter);
-myEventEmitter.prototype.someFunction = function(param1, param2) {
-    //in case of an error
-    this.emit('error', err);
-}
-const emitter = new myEventEmitter();
-emitter.on('error', function(err){
-    //Perform necessary error handling here
-});
-```
+In Node.js, an `EventEmitter` treats `'error'` events as a special case: if an `'error'` event is emitted when no listener is registered for `'error'`, Node.js throws the error, prints a stack trace, and terminates the process. Always register an `'error'` listener on emitters that may emit errors (such as streams, servers, or custom `EventEmitter` instances), and handle or report the error rather than silently ignoring it. See the [Node.js `EventEmitter` error events documentation](https://nodejs.org/api/events.html#error-events) for details.
 
 #### Handle errors in asynchronous calls
 
-Errors that occur within asynchronous callbacks are easy to miss. Therefore, as a general principle first argument to the asynchronous calls should be an Error object. Also, express routes handle errors itself, but it should be always remembered that errors occurred in asynchronous calls made within express routes are not handled, unless an Error object is sent as a first argument.
+Errors that occur within asynchronous callbacks are easy to miss. Therefore, as a general principle first argument to the asynchronous calls should be an Error object. Also, express routes handle errors themselves, but it should be always remembered that errors that occur in asynchronous calls made within express routes are not handled, unless an Error object is sent as a first argument.
 
 Errors in these callbacks can be propagated as many times as possible. Each callback that the error has been propagated to can ignore, handle or propagate the error.
 
@@ -300,7 +240,7 @@ Errors in these callbacks can be propagated as many times as possible. Each call
 
 #### Set cookie flags appropriately
 
-Generally, session information is sent using cookies in web applications. However, improper use of HTTP cookies can render an application to several session management vulnerabilities. Some flags can be set for each cookie to prevent these kinds of attacks. `httpOnly`, `Secure` and `SameSite` flags are very important for session cookies. `httpOnly` flag prevents the cookie from being accessed by client-side JavaScript. This is an effective counter-measure for XSS attacks. `Secure` flag lets the cookie to be sent only if the communication is over HTTPS. `SameSite` flag can prevent cookies from being sent in cross-site requests that helps protect against Cross-Site Request Forgery (CSRF) attacks. Apart from these, there are other flags like domain, path and expires. Setting these flags appropriately is encouraged, but they are mostly related to cookie scope not the cookie security. Sample usage of these flags is given in the following example:
+Generally, session information is sent using cookies in web applications. However, improper use of HTTP cookies can expose an application to several session management vulnerabilities. Some flags can be set for each cookie to prevent these kinds of attacks. `httpOnly`, `Secure` and `SameSite` flags are very important for session cookies. `httpOnly` flag prevents the cookie from being accessed by client-side JavaScript. This is an effective counter-measure for XSS attacks. `Secure` flag lets the cookie be sent only if the communication is over HTTPS. `SameSite` flag can prevent cookies from being sent in cross-site requests that helps protect against Cross-Site Request Forgery (CSRF) attacks. Apart from these, there are other flags like domain, path and expires. Setting these flags appropriately is encouraged, but they are mostly related to cookie scope not the cookie security. Sample usage of these flags is given in the following example:
 
 ```JavaScript
 const session = require('express-session');
@@ -313,105 +253,35 @@ app.use(session({
 
 #### Use appropriate security headers
 
-There are several [HTTP security headers](https://owasp.org/www-project-secure-headers/) that can help you prevent some common attack vectors.
-The [helmet](https://www.npmjs.com/package/helmet) package can help to set those headers:
+Node.js web applications should set defensive HTTP security headers to restrict browser features, control resource loading, and enforce transport security. Use maintained middleware such as [Helmet](https://github.com/helmetjs/helmet) for Express or [`@fastify/helmet`](https://github.com/fastify/fastify-helmet) for Fastify to manage security headers centrally:
 
-```Javascript
-const express = require("express");
-const helmet = require("helmet");
+```javascript
+const express = require('express');
+const helmet = require('helmet');
 
 const app = express();
 
-app.use(helmet()); // Add various HTTP headers
+app.use(helmet());
 ```
 
-The top-level `helmet` function is a wrapper around 14 smaller middlewares.
-Below is a list of HTTP security headers covered by `helmet` middlewares:
+For Fastify applications, select a `@fastify/helmet` version that matches the application's Fastify major version, as documented in the [`@fastify/helmet` compatibility table](https://github.com/fastify/fastify-helmet#compatibility).
 
-- **[Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security)**: [HTTP Strict Transport Security (HSTS)](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html) dictates browsers that the application can only be accessed via HTTPS connections. In order to use it in your application, add the following codes:
+By default, `helmet()` sets defensive defaults for common security headers (including `Content-Security-Policy`, `Strict-Transport-Security`, and `X-Content-Type-Options`) and removes identifying headers like `X-Powered-By`.
 
-```JavaScript
-app.use(helmet.hsts()); // default configuration
-app.use(
-  helmet.hsts({
-    maxAge: 123456,
-    includeSubDomains: false,
-  })
-); // custom configuration
-```
+When deploying security headers in production, consider the following controls:
 
-- **[X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Frame-Options):** determines if a page can be loaded via a `<frame>` or an `<iframe>` element. Allowing the page to be framed may result in [Clickjacking](https://owasp.org/www-community/attacks/Clickjacking) attacks.
+- **Review and customize Content Security Policy (CSP):** The default CSP directives may block external resources, inline scripts, or styles required by the application. Audit and configure directives to match expected application assets.
+- **Review HSTS before deploying Helmet's defaults:** Helmet enables HTTP Strict Transport Security (HSTS) by default with a one-year `max-age` and the `includeSubDomains` directive. Deploy this default only after HTTPS is correctly configured for the application host and all its subdomains. Otherwise, configure or disable `strictTransportSecurity` according to the deployment requirements.
+- **Understand legacy XSS filter handling:** Helmet sets `X-XSS-Protection: 0` by default to disable buggy or deprecated browser XSS auditors that can introduce client-side vulnerabilities. This setting disables the legacy filter rather than providing active protection; protect against XSS using context-appropriate output encoding alongside a robust Content Security Policy.
+- **Set caching headers yourself:** Helmet does not set `Cache-Control`. Send `Cache-Control: no-store` on responses that contain sensitive data (see [Cache-Control](HTTP_Headers_Cheat_Sheet.md#cache-control)).
 
-```JavaScript
-app.use(helmet.frameguard()); // default behavior (SAMEORIGIN)
-```
-
-- **[X-XSS-Protection](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-XSS-Protection):** stops pages from loading when they detect reflected cross-site scripting (XSS) attacks. This header has been deprecated by modern browsers and its use can introduce additional security issues on the client side. As such, it is recommended to set the header as **X-XSS-Protection: 0** in order to disable the XSS Auditor, and not allow it to take the default behavior of the browser handling the response.
-
-```JavaScript
-app.use(helmet.xssFilter()); // sets "X-XSS-Protection: 0"
-```
-
-For moderns browsers, it is recommended to implement a strong **Content-Security-Policy** policy, as detailed in the next section.
-
-- **[Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy):** Content Security Policy is developed to reduce the risk of attacks like [Cross-Site Scripting (XSS)](https://owasp.org/www-community/attacks/xss/) and [Clickjacking](https://owasp.org/www-community/attacks/Clickjacking). It allows content from a list that you decide. It has several directives each of which prohibits loading specific type of a content. You can refer to [Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html) for detailed explanation of each directive and how to use it. You can implement these settings in your application as follows:
-
-```JavaScript
-app.use(
-  helmet.contentSecurityPolicy({
-    // the following directives will be merged into the default helmet CSP policy
-    directives: {
-      defaultSrc: ["'self'"],  // default value for all directives that are absent
-      scriptSrc: ["'self'"],   // helps prevent XSS attacks
-      frameAncestors: ["'none'"],  // helps prevent Clickjacking attacks
-      imgSrc: ["'self'", "'http://imgexample.com'"],
-      styleSrc: ["'none'"]
-    }
-  })
-);
-```
-
-As this middleware performs very little validation, it is recommended to rely on CSP checkers like [CSP Evaluator](https://csp-evaluator.withgoogle.com/) instead.
-
-- **[X-Content-Type-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Content-Type-Options):** Even if the server sets a valid `Content-Type` header in the response, browsers may try to sniff the MIME type of the requested resource. This header is a way to stop this behavior and tell the browser not to change MIME types specified in `Content-Type` header. It can be configured in the following way:
-
-```JavaScript
-app.use(helmet.noSniff());
-```
-
-- **[Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control) and [Pragma](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Pragma):** Cache-Control header can be used to prevent browsers from caching the given responses. This should be done for pages that contain sensitive information about either the user or the application. However, disabling caching for pages that do not contain sensitive information may seriously affect the performance of the application. Therefore, caching should only be disabled for pages that return sensitive information. Appropriate caching controls and headers can be set easily using the [nocache](https://www.npmjs.com/package/nocache) package:
-
-```JavaScript
-const nocache = require("nocache");
-
-app.use(nocache());
-```
-
-The above code sets Cache-Control, Surrogate-Control, Pragma and Expires headers accordingly.
-
-- **X-Download-Options:** This header prevents Internet Explorer from executing downloaded files in the site's context. This is achieved with noopen directive. You can do so with the following piece of code:
-
-```JavaScript
-app.use(helmet.ieNoOpen());
-```
-
-- **X-Powered-By:** X-Powered-By header is used to inform what technology is used in the server side. This is an unnecessary header causing information leakage, so it should be removed from your application. To do so, you can use the `hidePoweredBy` as follows:
-
-```JavaScript
-app.use(helmet.hidePoweredBy());
-```
-
-Also, you can lie about the technologies used with this header. For example, even if your application does not use PHP, you can set X-Powered-By header to seem so.
-
-```JavaScript
-app.use(helmet.hidePoweredBy({ setTo: 'PHP 4.2.0' }));
-```
+For detailed explanations, browser support, and recommended directives for each header, see the [HTTP Security Response Headers Cheat Sheet](HTTP_Headers_Cheat_Sheet.md).
 
 ### Platform Security
 
 #### Keep your packages up-to-date
 
-Security of your application depends directly on how secure the third-party packages you use in your application are. Therefore, it is important to keep your packages up-to-date. It should be noted that [Using Components with Known Vulnerabilities](https://owasp.org/www-project-top-ten/OWASP_Top_Ten_2017/Top_10-2017_A9-Using_Components_with_Known_Vulnerabilities) is still in the OWASP Top 10. You can use [OWASP Dependency-Check](https://jeremylong.github.io/DependencyCheck/analyzers/nodejs.html) to see if any of the packages used in the project has a known vulnerability. Also, you can use [Retire.js](https://github.com/retirejs/retire.js/) to check JavaScript libraries with known vulnerabilities.
+Security of your application depends directly on how secure the third-party packages you use in your application are. Therefore, it is important to keep your packages up-to-date. Vulnerable dependencies are one of the risks covered by [OWASP Top 10:2025 A03 Software Supply Chain Failures](https://top10.owasp.org/2025/A03_2025-Software_Supply_Chain_Failures/). You can use [OWASP Dependency-Check](https://jeremylong.github.io/DependencyCheck/analyzers/nodejs.html) to see if any of the packages used in the project has a known vulnerability. Also, you can use [Retire.js](https://github.com/retirejs/retire.js/) to check JavaScript libraries with known vulnerabilities.
 
 Starting with version 6, `npm` introduced `audit`, which will warn about vulnerable packages:
 
@@ -433,24 +303,24 @@ There are some JavaScript functions that are dangerous and should only be used w
 
 In addition to these functions, some modules require special care when being used. As an example, `fs` module handles filesystem operations. However, if improperly sanitized user input is fed into this module, your application may become vulnerable to file inclusion and directory traversal vulnerabilities. The [`node:vm` module](https://nodejs.org/api/vm.html) compiles and runs code in V8 contexts, but it is not a security mechanism. Do not use it to execute untrusted code.
 
-It would not be fair to say that these functions and modules should not be used whatsoever, however, they should be used carefully especially when they use with user input. Also, there are [some other functions](https://github.com/wisec/domxsswiki/wiki/Direct-Execution-Sinks) that may render your application vulnerable.
+It would not be fair to say that these functions and modules should not be used whatsoever, however, they should be used carefully especially when they are used with user input. Also, there are [some other functions](https://github.com/wisec/domxsswiki/wiki/Direct-Execution-Sinks) that may render your application vulnerable.
 
 #### Stay away from evil regexes
 
-The Regular expression Denial of Service (ReDoS) is a Denial of Service attack, that exploits the fact that most Regular Expression implementations may reach extreme situations that cause them to work very slowly (exponentially related to input size). An attacker can then cause a program using a Regular Expression to enter these extreme situations and then hang for a very long time.
+The Regular expression Denial of Service (ReDoS) is a Denial of Service attack that exploits the fact that most Regular Expression implementations may reach extreme situations that cause them to work very slowly (exponentially related to input size). An attacker can then cause a program using a Regular Expression to enter these extreme situations and then hang for a very long time.
 
-[The Regular Expression Denial of Service (ReDoS)](https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS) is a type of Denial of Service attack that uses regular expressions. Some Regular Expression (Regex) implementations cause extreme situations that makes the application very slow. Attackers can use such regex implementations to cause application to get into these extreme situations and hang for a long time.  Such regexes are called evil if application can be stuck on crafted input.  Generally, these regexes are exploited by grouping with repetition and alternation with overlapping. For example, the following regular expression `^(([a-z])+.)+[A-Z]([a-z])+$` can be used to specify Java class names. However, a very long string (aaaa...aaaaAaaaaa...aaaa) can also match with this regular expression. There are some tools to check if a regex has a potential for causing denial of service. One example is [vuln-regex-detector](https://github.com/davisjam/vuln-regex-detector).
+[The Regular Expression Denial of Service (ReDoS)](https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS) is a type of Denial of Service attack that uses regular expressions. Some Regular Expression (Regex) implementations cause extreme situations that make the application very slow. Attackers can use such regex implementations to cause the application to get into these extreme situations and hang for a long time.  Such regexes are called evil if application can be stuck on crafted input.  Generally, these regexes are exploited by grouping with repetition and alternation with overlapping. For example, the following regular expression `^(([a-z])+.)+[A-Z]([a-z])+$` can be used to specify Java class names. However, a very long string (aaaa...aaaaAaaaaa...aaaa) can also match with this regular expression. There are some tools to check if a regex has a potential for causing denial of service. One example is [vuln-regex-detector](https://github.com/davisjam/vuln-regex-detector).
 
 #### Run security linters
 
-When developing code, keeping all security tips in mind can be really difficult. Also, keeping all team members obey these rules is nearly impossible. As JavaScript is a dynamic and loosely-typed language, linting tools are really essential in the software development life cycle. [ESLint](https://eslint.org/) and [JSHint](https://jshint.com/) are commonly used linters for JavaScript: they do not include security checks by default. They might catch some general problems which could actually be security issues. For this reason, enforcing strict linting rules is usually a good idea for security.
+When developing code, keeping all security tips in mind can be really difficult. Also, making all team members obey these rules is nearly impossible. As JavaScript is a dynamic and loosely-typed language, linting tools are really essential in the software development life cycle. [ESLint](https://eslint.org/) and [JSHint](https://jshint.com/) are commonly used linters for JavaScript: they do not include security checks by default. They might catch some general problems which could actually be security issues. For this reason, enforcing strict linting rules is usually a good idea for security.
 
 More importantly, some third-party rulesets can be used to flag dangerous patterns such as `eval()`, `child_process`:
 
 - [eslint-plugin-security](https://github.com/eslint-community/eslint-plugin-security);
-- [eslint-plugin-node-security](https://github.com/ofri-peretz/eslint/tree/main/packages/eslint-plugin-node-security)
+- [eslint-plugin-node-security](https://eslint.interlace.tools/docs/security/plugin-node-security)
 
-The linting rules should be reviewed periodically and the findings should be audited. Another advantage of these tools is the feature that you can add custom rules for patterns that you may see dangerous.
+The linting rules should be reviewed periodically and the findings should be audited. Another advantage of these tools is the feature that you can add custom rules for patterns that you may see as dangerous.
 
 Even with dedicated rulesets, linters are not a replacement for dedicated Static Analysis Security Testing (SAST) tools which typically include code flow tracking and can detect complex vulnerabilities.
 

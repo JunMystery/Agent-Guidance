@@ -183,65 +183,29 @@ if not document:
 ### 4. Cache & Session Isolation
 
 - Classify each cached value as global, tenant-scoped, or user-scoped.
-- Include the tenant identifier in every cache key whose value or authorization varies by tenant.
-- Give intentionally shared entries an explicit global namespace and document why they are safe to share.
+- Include the tenant identifier in every cache key whose value or authorization varies by tenant. Storing tenant-scoped data under a global or unpartitioned key risks cross-tenant leakage, especially when user identifiers collide across tenants.
+- Give intentionally shared entries an explicit global namespace and document why they are safe to share. Global caching is appropriate only when data is genuinely identical and safe to share across all tenants.
 - Include every other attribute that changes the result, such as user, locale, feature set, or permission version.
 - Authorize the request before reading a protected cached value; cache-key separation does not replace authorization.
 - Use separate cache instances for tenants that require stronger physical isolation.
 - Choose TTL and invalidation behavior from freshness and authorization risk. Immutable, versioned global entries may not require expiry.
 
 <details>
-<summary>Bad example: Tenant-scoped data stored under a shared key</summary>
+<summary>Illustrative example: Scoped cache keys and authorization</summary>
 
 ```python
-# Dangerous: user IDs are not guaranteed to be unique across tenants,
-# and the key incorrectly places tenant-scoped data in a global namespace.
-def get_user_preferences(user_id: str):
-    cache_key = f"global:user-preferences:{user_id}"
-    cached = redis.get(cache_key)
-    if cached:
-        return json.loads(cached)
-    # ...
-```
+# Authorize the request before reading protected cache entries;
+# cache-key separation does not replace authorization.
+tenant_id = require_authenticated_tenant()
+authorize_user_access(tenant_id, user_id)
 
-</details>
+# Tenant-scoped key includes tenant identity and user scope
+user_cache_key = f"tenant:{tenant_id}:user-preferences:{user_id}"
+user_preferences = cache.get(user_cache_key)
 
-<details>
-<summary>Good example: Explicit tenant and global cache scopes</summary>
-
-```python
-import json
-
-def tenant_cache_key(tenant_id: str, resource: str, item_id: str) -> str:
-    return f"tenant:{tenant_id}:{resource}:{item_id}"
-
-def global_cache_key(resource: str, version: str) -> str:
-    return f"global:{resource}:{version}"
-
-async def get_user_preferences(user_id: str):
-    # These application-specific helpers derive tenant context from the
-    # verified session and enforce access before the cache lookup.
-    tenant_id = require_authenticated_tenant()
-    await authorize_user_access(tenant_id, user_id)
-
-    # Preferences vary by tenant, so tenant_id is part of the key.
-    key = tenant_cache_key(tenant_id, "user-preferences", user_id)
-    if cached := redis.get(key):
-        return json.loads(cached)
-
-    preferences = await db.fetch_preferences(tenant_id, user_id)
-    redis.setex(key, 1800, json.dumps(preferences))
-    return preferences
-
-async def get_country_codes():
-    # This versioned reference data is identical and authorized for all tenants.
-    key = global_cache_key("country-codes", "v1")
-    if cached := redis.get(key):
-        return json.loads(cached)
-
-    country_codes = await db.fetch_public_country_codes()
-    redis.setex(key, 86400, json.dumps(country_codes))
-    return country_codes
+# Global keys are reserved for data genuinely identical and safe to share across all tenants
+global_cache_key = f"global:country-codes:{version}"
+country_codes = cache.get(global_cache_key)
 ```
 
 </details>
@@ -318,37 +282,20 @@ A shared backup can contain data from several tenants. For a single-tenant recov
 **Do:**
 
 - Derive tenant context from a server-verified identity and current membership or service authorization.
-- Use an enforceable isolation boundary appropriate to the data and threat model; database controls such as RLS or schema and credential separation can provide defense in depth.
-- Include tenant scope in queries, cache keys, and storage boundaries when the resource or result varies by tenant.
-- Include tenant identity in rate limits and quotas when tenants share capacity or have tenant-level entitlements; retain any needed global, endpoint, user, or IP limits.
-- Bound tenant consumption of other shared bottlenecks, such as queued work, concurrency, database connections, and compute, when those resources can create cross-tenant availability impact.
-- Carry verified tenant context through tenant-scoped asynchronous work and re-establish authorization at the consumer.
-- Log verified tenant context for tenant-scoped security and audit events.
+- Use an enforceable isolation boundary appropriate to the data and threat model for every tenant-scoped resource.
+- Include tenant scope in queries, cache keys, and storage boundaries whenever the data or authorization varies by tenant.
 - Enforce tenant ownership at a boundary traversed by every tenant-owned access path.
+- Restrict cross-tenant operations to explicitly authorized, least-privileged identities; audit each one.
 - Use separate encryption keys when the risk or compliance model requires cryptographic isolation.
-- Apply and verify the documented retention and deletion policy during offboarding.
-- Authorize and test tenant-scoped restores, especially when the source backup contains other tenants.
-- Monitor and alert on denied or unexpected cross-tenant access attempts.
-- For shared-table PostgreSQL RLS that uses a tenant setting, prefer transaction-local context and re-establish it for each transaction.
-- For shared-table PostgreSQL RLS, inventory classified tenant-owned tables and test cross-tenant denial for each one.
-- Verify that the ordinary tenant-request database role cannot bypass row security when RLS is the isolation boundary.
 
 **Don't:**
 
 - Treat tenant IDs from client headers or request parameters as authorization proof; they are selectors that require server-side verification.
-- Use a shared cache key for data or authorization that varies by tenant.
-- Rely on identifier complexity to prevent cross-tenant access.
+- Rely on identifier complexity or obscurity to prevent cross-tenant access; always enforce authorization explicitly.
 - Allow an ordinary tenant-owned request path to perform an unscoped query; make any cross-tenant administrative path explicit, separately authorized, and auditable.
-- Store tenant-owned data without an enforceable tenant association or isolation boundary; a literal `tenant_id` column is not required by every architecture.
+- Store tenant-owned data without an enforceable tenant association or isolation boundary.
+- Skip authorization because a service is internal or because a request arrives over a trusted network.
 - Give a tenant-scoped credential access to other tenants. Explicitly cross-tenant service credentials require their own least-privileged scope and controls.
-- Skip authorization merely because a service is internal.
-- Treat a tenant identifier in a queued message as authorization proof without authenticating the producer path and authorizing the consumer operation.
-- Allow one tenant unbounded consumption of a shared queue, worker pool, connection pool, or other resource that can degrade other tenants.
-- Retain tenant data beyond the documented retention policy without a contractual or legal basis and appropriate access restrictions.
-- Restore a shared snapshot over live data to recover only one tenant.
-- Log sensitive tenant data in plain text.
-- Serve ordinary tenant-scoped PostgreSQL RLS request paths with a superuser or `BYPASSRLS` role.
-- Use a session-scoped database tenant setting across pooled requests without reliable reset-on-checkout or equivalent isolation and connection-reuse tests; prefer transaction-local settings.
 
 ## References
 

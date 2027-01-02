@@ -254,10 +254,9 @@ X-CSRF-Token: RANDOM-TOKEN-VALUE
 
 Many popular frameworks use standardized header names for CSRF protection:
 
-- `X-CSRF-Token` - Ruby on Rails, Laravel, Django
-- `X-XSRF-Token` - AngularJS
-- `CSRF-Token` - Express.js (csurf middleware)
-- `X-CSRFToken` - Django
+- `X-CSRF-Token` - Ruby on Rails, [Laravel](https://laravel.com/docs/13.x/csrf)
+- `X-XSRF-Token` - [Angular](https://angular.dev/api/common/http/HttpClientXsrfModule), AngularJS, [Laravel](https://laravel.com/docs/13.x/csrf)
+- `X-CSRFToken` - [Django](https://docs.djangoproject.com/en/6.0/howto/csrf/)
 
 While any arbitrary header name will work, using one of these standard names can improve compatibility with existing tools and developer expectations.
 
@@ -270,7 +269,7 @@ This defense relies on the CORS preflight mechanism which sends an `OPTIONS` req
 
 #### Custom Headers and CORS
 
-Cookies are not set on cross-origin requests (CORS) by default. To enable cookies on an API, you will set `Access-Control-Allow-Credentials=true`. The browser will reject any response that includes `Access-Control-Allow-Origin=*` if credentials are allowed. To allow CORS requests, but protect against CSRF, you need to make sure the server only allows a few select origins that you definitively control via the `Access-Control-Allow-Origin` header. Any cross-origin request from an allowed domain will be able to set custom headers.
+Cookies are not set on cross-origin requests (CORS) by default. To enable cookies on an API, you will set `Access-Control-Allow-Credentials=true`. The browser will reject any response that includes `Access-Control-Allow-Origin=*` if credentials are allowed. To allow CORS requests, but protect against CSRF, you need to make sure the server only allows a few select origins that you definitively control via the `Access-Control-Allow-Origin` header. Any cross-origin request from an allowed domain will be able to set custom headers. The [CORS Security Cheat Sheet](CORS_Security_Cheat_Sheet.md) covers how to build the list of allowed origins and when to enable credentials.
 
 As an example, you might configure your backend to allow CORS with cookies from `http://www.yoursite.com` and `http://mobile.yoursite.com`, so that the only possible preflight responses are:
 
@@ -286,7 +285,7 @@ Access-Control-Allow-Origin=http://www.yoursite.com
 Access-Control-Allow-Credentials=true
 ```
 
-A less secure configuration would be to configure your backend server to allow CORS from all subdomains of your site using a regular expression. If an attacker is able to [take over a subdomain](https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/10-Test_for_Subdomain_Takeover) (not uncommon with cloud services) your CORS configuration would allow them to bypass the same origin policy and forge a request with your custom header.
+A less secure configuration would be to configure your backend server to allow CORS from all subdomains of your site using a regular expression. If an attacker is able to [take over a subdomain](https://wstg.owasp.org/latest/06-Configuration_and_Deployment_Management/08-Subdomain_Takeover/) (not uncommon with cloud services) your CORS configuration would allow them to bypass the same origin policy and forge a request with your custom header.
 
 ## Dealing with Client-Side CSRF Attacks (IMPORTANT)
 
@@ -462,7 +461,7 @@ In all other cases, using the `__Host-` prefix in addition to the `SameSite` att
 
 Cookie prefixes [are supported by all major browsers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie#Browser_compatibility).
 
-See the [Mozilla Developer Network](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie#Directives) and [IETF Draft](https://tools.ietf.org/html/draft-west-cookie-prefixes-05) for further information about cookie prefixes.
+See the [Mozilla Developer Network](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie#Directives) and [RFC 6265bis §4.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis#section-4.1.3) for further information about cookie prefixes.
 
 ### User Interaction-Based CSRF Defense
 

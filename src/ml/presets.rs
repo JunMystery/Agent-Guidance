@@ -94,7 +94,7 @@ const EMBEDDING_PRESETS: &[MlPresetSpec] = &[
         ram_score: 4.0,
         recommended: true,
         warning_level: "none",
-        tradeoff_note: "Recommended default. Matches built-in 623 skill vectors for instant startup and strong code search balance.",
+        tradeoff_note: "Recommended default. Matches built-in 632 skill vectors for instant startup and strong code search balance.",
     },
     MlPresetSpec {
         id: "jina-code-fp16",

@@ -1,7 +1,7 @@
 {
-  "catalog_fingerprint": 3014734837938234768,
-  "count": 623,
-  "created_at": 1798387028,
+  "catalog_fingerprint": 17262842058214777182,
+  "count": 632,
+  "created_at": 1798885234,
   "dimension": 768,
   "model": "jinaai/jina-embeddings-v2-base-code",
   "skills": [
@@ -355,21 +355,25 @@
         "endpoint",
         "optimize",
         "perf",
-        "security"
+        "security",
+        "test",
+        "testing"
       ],
       "applicable_phases": [
         "plan",
-        "review"
+        "review",
+        "test"
       ],
       "file_patterns": [
+        "*_test.*",
         "controllers/*",
-        "routes/*"
+        "routes/*",
+        "tests/*"
       ],
       "intent": "AI agents are autonomous systems powered by Large Language Models (LLMs) that can reason, plan, use tools, maintain memory, and take actions to accomplish goals",
       "micro_rules": [
-        "Treat all external data as untrusted (user messages, retrieved documents, API responses, emails).",
         "Implement input sanitization before including external content in agent context.",
-        "Use delimiters and clear boundaries between instructions and data."
+        "Apply content filtering for known injection patterns."
       ],
       "name": "ai-agent-security-cheat-sheet",
       "title": "AI Agent Security Cheat Sheet"
@@ -751,6 +755,27 @@
     },
     {
       "action_triggers": [
+        "audio",
+        "plugin",
+        "recall",
+        "state"
+      ],
+      "applicable_phases": [
+        "implement",
+        "refactor"
+      ],
+      "file_patterns": [],
+      "intent": "Use when building, changing or reviewing an audio plug-in (VST3, with JUCE, DPF or another kit) to make sure its knobs and its sound come back after a project is saved, closed and reopened",
+      "micro_rules": [
+        "**Reopen in a new process.** Loading the state into the instance that saved it proves little: the value may still sit in memory.",
+        "**Move the knobs first.** A plug-in that saves nothing passes every test done at default values.",
+        "**Compare the sound too.** A knob can show the right number while the DSP still uses the old one."
+      ],
+      "name": "audio-plugin-state-recall",
+      "title": "Audio Plug-in State Recall"
+    },
+    {
+      "action_triggers": [
         "audit",
         "auth",
         "authentication",
@@ -1119,11 +1144,9 @@
     {
       "action_triggers": [
         "api",
-        "audit",
+        "auth",
         "bean",
         "endpoint",
-        "optimize",
-        "perf",
         "security",
         "validation"
       ],
@@ -1132,12 +1155,15 @@
         "refactor"
       ],
       "file_patterns": [
+        "*.sql",
+        "*migration*",
+        "*repo*",
         "controllers/*",
         "routes/*"
       ],
-      "intent": "This article is focused on providing clear, simple, actionable guidance for providing Java Bean Validation security functionality in your applications",
+      "intent": "Jakarta Bean Validation lets you declare input constraints once on a Java model and apply them wherever that model is validated",
       "micro_rules": [
-        "This article is focused on providing clear, simple, actionable guidance for providing Java Bean Validation security functionality in your applications"
+        "Jakarta Bean Validation lets you declare input constraints once on a Java model and apply them wherever that model is validated"
       ],
       "name": "bean-validation-cheat-sheet",
       "title": "Bean Validation Cheat Sheet"
@@ -1810,33 +1836,23 @@
     {
       "action_triggers": [
         "api",
-        "cache",
-        "caching",
         "claude",
-        "endpoint",
-        "test",
-        "testing"
+        "endpoint"
       ],
       "applicable_phases": [
         "debug",
-        "implement",
-        "review",
-        "test"
+        "implement"
       ],
       "file_patterns": [
         "*.sql",
-        "*_test.*",
         "*migration*",
         "*repo*",
         "controllers/*",
-        "routes/*",
-        "tests/*"
+        "routes/*"
       ],
       "intent": "Reference for the Claude API / Anthropic SDK — model ids, pricing, params, streaming, tool use, MCP, agents, caching, token counting, model migration",
       "micro_rules": [
-        "User asks for \"latest\" or \"current\" information",
-        "Cached data seems incorrect",
-        "User asks about features not covered here"
+        "Reference for the Claude API / Anthropic SDK — model ids, pricing, params, streaming, tool use, MCP, agents, caching, token counting, model migration"
       ],
       "name": "claude-api",
       "title": "Building LLM-Powered Applications with Claude"
@@ -1907,6 +1923,37 @@
       ],
       "name": "clickjacking-defense-cheat-sheet",
       "title": "Clickjacking Defense Cheat Sheet"
+    },
+    {
+      "action_triggers": [
+        "api",
+        "audit",
+        "cloud",
+        "endpoint",
+        "log",
+        "management",
+        "secrets",
+        "security",
+        "telemetry",
+        "test",
+        "testing"
+      ],
+      "applicable_phases": [
+        "review",
+        "test"
+      ],
+      "file_patterns": [
+        "*_test.*",
+        "controllers/*",
+        "routes/*",
+        "tests/*"
+      ],
+      "intent": "Cloud providers offer managed secrets services, such as [AWS Secrets Manager](https://docs",
+      "micro_rules": [
+        "Cloud providers offer managed secrets services, such as [AWS Secrets Manager](https://docs"
+      ],
+      "name": "cloud-secrets-management-cheat-sheet",
+      "title": "Cloud Secrets Management Cheat Sheet"
     },
     {
       "action_triggers": [
@@ -2108,6 +2155,27 @@
       ],
       "name": "code-tour",
       "title": "Code Tour"
+    },
+    {
+      "action_triggers": [
+        "api",
+        "codeart2d",
+        "endpoint"
+      ],
+      "applicable_phases": [
+        "plan",
+        "review"
+      ],
+      "file_patterns": [
+        "controllers/*",
+        "routes/*"
+      ],
+      "intent": "Explicit-only last resort",
+      "micro_rules": [
+        "Fold empty FX tail frames before building clips; the builder refuses fully transparent frames."
+      ],
+      "name": "codeart2d",
+      "title": "Code Art 2D"
     },
     {
       "action_triggers": [
@@ -4202,13 +4270,17 @@
     },
     {
       "action_triggers": [
+        "api",
         "audit",
+        "database",
+        "endpoint",
         "error",
         "error-handling",
         "handling",
-        "query",
+        "log",
+        "migration",
         "security",
-        "sql",
+        "telemetry",
         "test",
         "testing"
       ],
@@ -4223,11 +4295,13 @@
         "*_test.*",
         "*migration*",
         "*repo*",
+        "controllers/*",
+        "routes/*",
         "tests/*"
       ],
-      "intent": "Error handling is a part of the overall security of an application",
+      "intent": "Error messages help attackers when they expose stack traces, file paths, software versions, or database queries",
       "micro_rules": [
-        "Error handling is a part of the overall security of an application"
+        "Error messages help attackers when they expose stack traces, file paths, software versions, or database queries"
       ],
       "name": "error-handling-cheat-sheet",
       "title": "Error Handling Cheat Sheet"
@@ -4889,6 +4963,74 @@
       ],
       "name": "gateway-workers",
       "title": "Gateway Workers"
+    },
+    {
+      "action_triggers": [
+        "api",
+        "endpoint",
+        "generate2dmap"
+      ],
+      "applicable_phases": [
+        "plan",
+        "review"
+      ],
+      "file_patterns": [
+        "controllers/*",
+        "routes/*"
+      ],
+      "intent": "Plan and build 2D game maps and scenes - top-down and side-scrolling levels, tilemaps, prop packs, parallax backgrounds, HD-2D plates; living maps from above with wind, water and lamps, side views with real depth and HD-2D battles on a lit stage (pictures, film, a page to play) - with collision and reachability checks, environment motion, a playable HTML preview and export to Tiled, Godot 4 or LDtk",
+      "micro_rules": [
+        "A playable map, level, room set, tilemap, terrain or prop kit, with collision and exits.",
+        "A parallax background, a battle, title or story backdrop, or an HD-2D plate with lights and motion."
+      ],
+      "name": "generate2dmap",
+      "title": "Generate 2D Map"
+    },
+    {
+      "action_triggers": [
+        "api",
+        "endpoint",
+        "generate2dmedia"
+      ],
+      "applicable_phases": [
+        "plan",
+        "review"
+      ],
+      "file_patterns": [
+        "controllers/*",
+        "routes/*"
+      ],
+      "intent": "The art-route layer of the Forge skills",
+      "micro_rules": [
+        "Any Forge skill (or its pipeline script) needs a generated image, reference edit or image-to-video clip.",
+        "Once per session, to see which routes work here (`forge_doctor.py`).",
+        "The user asks to configure an API key, to use a particular route, or about spend."
+      ],
+      "name": "generate2dmedia",
+      "title": "Generate 2D Media"
+    },
+    {
+      "action_triggers": [
+        "api",
+        "endpoint",
+        "generate2dsprite"
+      ],
+      "applicable_phases": [
+        "implement",
+        "refactor"
+      ],
+      "file_patterns": [
+        "controllers/*",
+        "routes/*"
+      ],
+      "intent": "Make game-ready 2D characters, creatures, bosses with parts that break off, props, icons and FX as master stills, sprite sheets or animation clips; things that turn and break; small figures in eight directions",
+      "micro_rules": [
+        "A character, creature, prop, item, icon or FX is needed as a master still, a sheet or clips.",
+        "Frames already exist (generated, painted, code-drawn) and need clips, palettes or an engine export.",
+        "Maps, tiles, terrain, parallax or scene plates: [generate2dmap](../generate2dmap/SKILL.md)."
+      ],
+      "name": "generate2dsprite",
+      "title": "Generate 2D Sprite"
     },
     {
       "action_triggers": [
@@ -5842,6 +5984,34 @@
     {
       "action_triggers": [
         "audit",
+        "cache",
+        "caching",
+        "http",
+        "optimize",
+        "perf",
+        "prevention",
+        "request",
+        "security",
+        "smuggling"
+      ],
+      "applicable_phases": [
+        "implement",
+        "refactor"
+      ],
+      "file_patterns": [
+        "controllers/*",
+        "routes/*"
+      ],
+      "intent": "Most applications sit behind at least one front-end component, such as a CDN, load balancer, reverse proxy, or web application firewall (WAF), that forwards requests to a back-end server over shared, reused connections",
+      "micro_rules": [
+        "Most applications sit behind at least one front-end component, such as a CDN, load balancer, reverse proxy, or web application firewall (WAF), that forwards requests to a back-end server over shared, reused connections"
+      ],
+      "name": "http-request-smuggling-prevention-cheat-sheet",
+      "title": "HTTP Request Smuggling Prevention Cheat Sheet"
+    },
+    {
+      "action_triggers": [
+        "audit",
         "http",
         "security",
         "strict",
@@ -5873,7 +6043,7 @@
         "Rewrite AI-sounding text so it reads like the writer without changing what it says"
       ],
       "name": "humanizer",
-      "title": "Humanizer: remove AI writing patterns"
+      "title": "Humanizer"
     },
     {
       "action_triggers": [
@@ -7653,6 +7823,30 @@
     },
     {
       "action_triggers": [
+        "api",
+        "endpoint",
+        "metric",
+        "reconciliation"
+      ],
+      "applicable_phases": [
+        "implement",
+        "refactor"
+      ],
+      "file_patterns": [
+        "controllers/*",
+        "routes/*"
+      ],
+      "intent": "Reconcile two reports that disagree on the same metric before anyone acts on either number",
+      "micro_rules": [
+        "Adjusting the smaller number to match the larger one without a bridge.",
+        "Treating the newer dashboard as the source of truth because it is newer.",
+        "Reconciling percentages: a 3 percent gap can be 61 orders; compare counts, then rates."
+      ],
+      "name": "metric-reconciliation",
+      "title": "Metric Reconciliation"
+    },
+    {
+      "action_triggers": [
         "audit",
         "auth",
         "frontend",
@@ -8511,6 +8705,41 @@
     },
     {
       "action_triggers": [
+        "audit",
+        "database",
+        "log",
+        "migration",
+        "observability",
+        "pipeline",
+        "security",
+        "telemetry",
+        "test",
+        "testing"
+      ],
+      "applicable_phases": [
+        "debug",
+        "implement",
+        "review",
+        "test"
+      ],
+      "file_patterns": [
+        "*.sql",
+        "*_test.*",
+        "*migration*",
+        "*repo*",
+        "controllers/*",
+        "routes/*",
+        "tests/*"
+      ],
+      "intent": "Most services now ship with tracing, metrics and profiling built-in: [OpenTelemetry](https://opentelemetry",
+      "micro_rules": [
+        "Most services now ship with tracing, metrics and profiling built-in: [OpenTelemetry](https://opentelemetry"
+      ],
+      "name": "observability-and-telemetry-pipeline-security-cheat-sheet",
+      "title": "Observability and Telemetry Pipeline Security Cheat Sheet"
+    },
+    {
+      "action_triggers": [
         "forge",
         "openclaw",
         "persona"
@@ -9047,9 +9276,9 @@
         "refactor"
       ],
       "file_patterns": [],
-      "intent": "The Pinning Cheat Sheet is a technical guide to implementing certificate and public key pinning as discussed by Jeffrey Walton at the Virginia chapter's presentation [Securing Wireless Channels in the Mobile Space](https://wiki",
+      "intent": "The Pinning Cheat Sheet is a technical guide to implementing public key pinning",
       "micro_rules": [
-        "The Pinning Cheat Sheet is a technical guide to implementing certificate and public key pinning as discussed by Jeffrey Walton at the Virginia chapter's presentation [Securing Wireless Channels in the Mobile Space](https://wiki"
+        "The Pinning Cheat Sheet is a technical guide to implementing public key pinning"
       ],
       "name": "pinning-cheat-sheet",
       "title": "Pinning Cheat Sheet"
@@ -9209,25 +9438,20 @@
       "action_triggers": [
         "cryptography",
         "post",
-        "quantum",
-        "test",
-        "testing"
+        "quantum"
       ],
       "applicable_phases": [
-        "plan",
-        "review",
-        "test"
+        "implement",
+        "refactor"
       ],
       "file_patterns": [
         "*.sql",
-        "*_test.*",
         "*migration*",
-        "*repo*",
-        "tests/*"
+        "*repo*"
       ],
-      "intent": "Post-quantum cryptography (PQC) uses algorithms designed to resist attacks from both classical and quantum computers",
+      "intent": "A sufficiently powerful quantum computer, called a cryptographically relevant quantum computer (CRQC), [could break](https://www",
       "micro_rules": [
-        "Post-quantum cryptography (PQC) uses algorithms designed to resist attacks from both classical and quantum computers"
+        "A sufficiently powerful quantum computer, called a cryptographically relevant quantum computer (CRQC), [could break](https://www"
       ],
       "name": "post-quantum-cryptography-cheat-sheet",
       "title": "Post-Quantum Cryptography Cheat Sheet"
@@ -10982,20 +11206,26 @@
     {
       "action_triggers": [
         "api",
+        "auth",
         "database",
         "endpoint",
         "management",
         "migration",
-        "secrets"
+        "secrets",
+        "security"
       ],
       "applicable_phases": [
+        "debug",
         "implement",
-        "refactor"
+        "plan",
+        "review"
       ],
       "file_patterns": [
         "*.sql",
         "*migration*",
         "*repo*",
+        "Dockerfile*",
+        "compose*.yml",
         "controllers/*",
         "routes/*"
       ],
@@ -11884,22 +12114,29 @@
     },
     {
       "action_triggers": [
-        "ecc",
-        "guide"
+        "audit",
+        "security",
+        "ssh",
+        "test",
+        "testing"
       ],
       "applicable_phases": [
-        "plan",
-        "review"
+        "review",
+        "test"
       ],
-      "file_patterns": [],
-      "intent": "Guide users through ECC's current agents, skills, commands, hooks, rules, install profiles, and project onboarding by reading the live repository surface before answering",
+      "file_patterns": [
+        "*.sql",
+        "*_test.*",
+        "*migration*",
+        "*repo*",
+        "tests/*"
+      ],
+      "intent": "Secure Shell (SSH) provides remote login and file transfer",
       "micro_rules": [
-        "asks what ECC includes",
-        "wants help finding a skill, command, agent, hook, rule, or install profile",
-        "is new to the repository and needs a guided path"
+        "Secure Shell (SSH) provides remote login and file transfer"
       ],
-      "name": "ecc-guide",
-      "title": "ECC Guide"
+      "name": "ssh-security-cheat-sheet",
+      "title": "SSH Security Cheat Sheet"
     },
     {
       "action_triggers": [
@@ -12596,26 +12833,6 @@
     },
     {
       "action_triggers": [
-        "audit",
-        "cost",
-        "ecc",
-        "tools"
-      ],
-      "applicable_phases": [
-        "implement",
-        "refactor"
-      ],
-      "file_patterns": [],
-      "intent": "Evidence-first ECC Tools burn and billing audit workflow",
-      "micro_rules": [
-        "user says ECC Tools burn rate, PR recursion, over-created PRs, usage-limit bypass, or premium-model leakage",
-        "a customer report says the app created too many PRs, billed incorrectly, or analyzed code without producing a usable result"
-      ],
-      "name": "ecc-tools-cost-audit",
-      "title": "ECC Tools Cost Audit"
-    },
-    {
-      "action_triggers": [
         "defense",
         "tower"
       ],
@@ -13219,7 +13436,7 @@
         "*_test.*",
         "tests/*"
       ],
-      "intent": "Run a six-phase verification of a Claude Code session's work — build, type check, lint, tests with coverage, security grep, and diff review — then produce a PASS/FAIL verification report",
+      "intent": "Verify coding changes with project-pinned build, type, lint, test, security, and diff checks",
       "micro_rules": [
         "After completing a feature or significant code change",
         "Before creating a PR",
@@ -13269,6 +13486,28 @@
       ],
       "name": "video-editing",
       "title": "Video Editing"
+    },
+    {
+      "action_triggers": [
+        "api",
+        "endpoint",
+        "video2dsprite"
+      ],
+      "applicable_phases": [
+        "implement",
+        "refactor"
+      ],
+      "file_patterns": [
+        "controllers/*",
+        "routes/*"
+      ],
+      "intent": "Turn one approved master still into a character's whole animated sprite set - one image-to-video clip per action (idle, walk, run, attack, jump, hurt, cast and so on), all from that still, generated through generate2dmedia route_media",
+      "micro_rules": [
+        "One clip, one action. The game owns translation, hit timing, damage and state changes.",
+        "All actions of one character share one body height, taken from the master's rest pose; never upscale a finished sprite."
+      ],
+      "name": "video2dsprite",
+      "title": "Video to 2D Animation"
     },
     {
       "action_triggers": [

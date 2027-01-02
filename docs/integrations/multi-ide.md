@@ -41,7 +41,7 @@ IDE 3 → agent-guidance (PROXY) ── stdin/stdout ──┘
 |---|---|---|
 | Embedding model | Shared (`RwLock<Arc<...>>`, hot-swappable) | `jinaai/jina-embeddings-v2-base-code` Int8 ONNX (~154 MB, 768-dim default); presets & custom models configurable in Dashboard `#settings` (legacy Arctic fallback if offline) |
 | Cross-encoder | Shared (`RwLock<Arc<...>>`, hot-swappable) | `Xenova/bge-reranker-base` Int8 ONNX (~266 MB default); configurable up to `bge-reranker-large` FP32 in `#settings` |
-| Passage embeddings (623 embedded skills) | Shared (`OnceLock<RwLock<...>>`) | Instant ~0.1ms load from embedded 768-dim precomputed binary (`1.91 MB`); local warmup persisted to `~/.agent-guidance/passage_vectors.bin` |
+| Passage embeddings (632 embedded skills) | Shared (`OnceLock<RwLock<...>>`) | Instant ~0.1ms load from embedded 768-dim precomputed binary; local warmup persisted to `~/.agent-guidance/passage_vectors.bin` |
 | ServerState (workflow stage, plan) | Per connection | Each IDE session has isolated state |
 | Usage telemetry | Centralized | `~/.agent-guidance/usage.db` (SQLite WAL + `busy_timeout`) |
 
@@ -54,7 +54,7 @@ Created when the daemon starts and cleaned up on shutdown. Parent directories ar
 
 ## Non-Blocking Auto-Warmup & Latency
 
-MCP `initialize` returns immediately (< 2ms) while models warm up on a background thread; precomputed vectors for all 623 skills load in ~0.1ms:
+MCP `initialize` returns immediately (< 2ms) while models warm up on a background thread; precomputed vectors for all 632 skills load in ~0.1ms:
 
 | Tool | First call latency | Subsequent |
 |---|---|---|

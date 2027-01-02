@@ -129,14 +129,14 @@ The following examples use the Devise gem.
 
 Install it using:
 
-```bash
-gem 'devise'
+```ruby
+gem 'devise'
 ```
 
 Then install it to the user model:
 
 ```bash
-rails generate devise:install
+rails generate devise:install
 ```
 
 Next, specify which resources (routes) require authenticated access in routes:
@@ -189,16 +189,16 @@ It supports multiple front end technologies, for example angular2-token.
 
 This gem is configured similar to the devise gem itself. It also requires omniauth as a dependency.
 
-```bash
-# token-based authentication
-gem 'devise_token_auth'
-gem 'omniauth'
+```ruby
+# token-based authentication
+gem 'devise_token_auth'
+gem 'omniauth'
 ```
 
 Then a route is defined:
 
 ```ruby
-mount_devise_token_auth_for 'User', at: 'auth'
+mount_devise_token_auth_for 'User', at: 'auth'
 ```
 
 And the User model is modified accordingly.
@@ -206,12 +206,12 @@ And the User model is modified accordingly.
 These actions can be done with one command:
 
 ```bash
-rails g devise_token_auth:install [USER_CLASS] [MOUNT_PATH]
+rails g devise_token_auth:install [USER_CLASS] [MOUNT_PATH]
 ```
 
 You may need to edit the generated migration to avoid unnecessary fields and/or field duplication depending on your use case.
 
-Note: when you use only token authentication, there is no more need in [CSRF](https://owasp.org/www-community/attacks/csrf) protection in controllers. If you use both ways: cookies and tokens, the paths where cookies are used for authentication still must be protected from forgery!
+Note: token authentication removes the need for CSRF checks only under the conditions in the [CSRF section](#csrf-cross-site-request-forgery).
 
 There is an [Authentication Cheat Sheet](Authentication_Cheat_Sheet.md).
 
@@ -225,25 +225,14 @@ More general information about this class of vulnerability is in [OWASP Top 10:2
 
 ### CSRF (Cross Site Request Forgery)
 
-Ruby on Rails has specific, built-in support for CSRF tokens. To enable it, or ensure that it is enabled, find the base `ApplicationController` and look for a directive such as the following:
+Rails has built-in [CSRF](https://owasp.org/www-community/attacks/csrf) protection. It checks requests that can change state, such as `POST`, `PUT`, `PATCH` and `DELETE`, and [new applications enable it by default](https://guides.rubyonrails.org/security.html#cross-site-request-forgery-csrf) for controllers based on `ActionController::Base`.
 
-``` ruby
-class ApplicationController < ActionController::Base
-  protect_from_forgery
-```
+- **Protect by default.** Keep the check in the base controller, so that new controllers inherit it. Applications upgraded from older Rails versions may not have [`default_protect_from_forgery`](https://guides.rubyonrails.org/configuring.html#config-action-controller-default-protect-from-forgery) enabled.
+- **Reject requests that fail the check.** The built-in default uses `:exception`. If you call the method yourself, put `protect_from_forgery with: :exception` in `ApplicationController`, before other callbacks. A call without a strategy [uses `:null_session`](https://api.rubyonrails.org/classes/ActionController/RequestForgeryProtection/ClassMethods.html), even when the default is enabled. That still runs the request, only with an empty session.
+- **Keep exceptions narrow.** Skip the check only for endpoints that require an authentication token the client adds to each request, for example in a header, and that do not accept credentials the browser sends by itself, such as cookies, HTTP authentication or client certificates. Keep the check on [login actions](Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.md#possible-csrf-vulnerabilities-in-login-forms).
+- **Do not change state in `GET` or `HEAD` requests.** Rails does not check them.
 
-Note that the syntax for this type of control includes a way to add exceptions. Exceptions may be useful for APIs or other reasons - but should be reviewed and consciously included. In the example below, the Rails ProjectController will not provide [CSRF](https://owasp.org/www-community/attacks/csrf) protection for the show method.
-
-``` ruby
-class ProjectController < ApplicationController
-  protect_from_forgery except: :show
-```
-
-Also note that by default Rails does not provide CSRF protection for any HTTP `GET` request.
-
-**Note:** if you use token authentication only, there is no need to protect from CSRF in controllers like this. If cookie-based authentication is used on some paths, then the protections is still required on them.
-
-There is a top level OWASP page for [Cross-Site Request Forgery (CSRF)](https://owasp.org/www-community/attacks/csrf).
+For the general background, see the [Cross-Site Request Forgery Prevention Cheat Sheet](Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.md).
 
 ### Redirects and Forwards
 
@@ -343,8 +332,8 @@ Allowlist in Rails:
 
 **Gemfile:**
 
-```bash
-gem 'rack-cors', :require => 'rack/cors'
+```ruby
+gem 'rack-cors', :require => 'rack/cors'
 ```
 
 **config/application.rb:**
@@ -369,7 +358,7 @@ end
 To set a header value, simply access the response.headers object as a hash inside your controller (often in a before/after_filter).
 
 ```ruby
-response.headers['X-header-name'] = 'value'
+response.headers['X-header-name'] = 'value'
 ```
 
 Rails provides the `default_headers` functionality that will automatically apply the values supplied. This works for most headers in almost all cases.
@@ -385,7 +374,7 @@ ActionDispatch::Response.default_headers = {
 [Strict transport security](https://owasp.org/www-project-secure-headers/#headers-link) is a special case, it is set in an environment file (e.g. `production.rb`)
 
 ```ruby
-config.force_ssl = true
+config.force_ssl = true
 ```
 
 For those not on the edge, there is a library ([secure_headers](https://github.com/twitter/secureheaders)) for the same behavior with content security policy abstraction provided. It will automatically apply logic based on the user agent to produce a concise set of headers.
@@ -401,8 +390,8 @@ Generally speaking, Rails avoids open redirect and path traversal types of vulne
 An example might be as follows:
 
 ```ruby
-# this is an example of what NOT to do
-match ':controller(/:action(/:id(.:format)))'
+# this is an example of what NOT to do
+match ':controller(/:action(/:id(.:format)))'
 ```
 
 In this case, this route allows any public method on any controller to be called as an action. As a developer, you want to make sure that users can only reach the controller methods intended and in the way intended.
@@ -412,11 +401,11 @@ In this case, this route allows any public method on any controller to be called
 Many Ruby on Rails apps are open source and hosted on publicly available source code repositories. Whether that is the case or the code is committed to a corporate source control system, there are certain files that should be either excluded or carefully managed.
 
 ```text
-/config/database.yml                 -  May contain production credentials.
+/config/database.yml                 -  May contain production credentials.
 /config/master.key                   -  Decrypts config/credentials.yml.enc, including secret_key_base.
 /config/credentials/*.key            -  Decrypt per-environment credentials files.
-/db/seeds.rb                         -  May contain seed data including bootstrap admin user.
-/db/development.sqlite3              -  May contain real data.
+/db/seeds.rb                         -  May contain seed data including bootstrap admin user.
+/db/development.sqlite3              -  May contain real data.
 ```
 
 The encrypted credentials files can be committed, but never commit the key files. Rails reads the key from `config/master.key` or the `RAILS_MASTER_KEY` environment variable, so supply it from your secrets store or deployment platform instead ([Rails security guide: custom credentials](https://guides.rubyonrails.org/security.html#custom-credentials)). Per-environment credentials have their own key files, such as `config/credentials/production.key` ([Rails credentials command usage](https://github.com/rails/rails/blob/main/railties/lib/rails/commands/credentials/USAGE)).

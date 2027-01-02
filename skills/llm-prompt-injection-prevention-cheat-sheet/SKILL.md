@@ -77,6 +77,8 @@ Studies of deployed models report that these inputs can elicit unsafe output:
 
 These studies tested open and proprietary LLMs themselves, not the input filters or guardrails that an application adds around them. Treat them as a reason to test your own filters, guardrails, and system prompts in every supported language, not as evidence that those controls fail.
 
+An exact match can miss [inflected forms of the same word](https://repository.bilkent.edu.tr/items/5be10741-6b40-44ba-b324-9e7951d54c03). For example, a Turkish filter that looks for `söyledi` ("said") will miss `söylemişti` ("had said"). Test your filters with several forms of each flagged phrase and with benign requests that use the same words. Measure both missed injections and false positives.
+
 Language-independent controls hold regardless of the language of the injected text: enforce [tool permissions and parameter validation](#agent-specific-defenses) and apply [least privilege](#least-privilege). Pattern lists and normalization do not translate text, so a list written in one language may miss the same phrase in another (see [Input Validation and Sanitization](#input-validation-and-sanitization)). If you use a guardrail model, check its documentation for the languages it supports, and do not assume it protects equally in others.
 
 ### Typoglycemia-Based Attacks
@@ -171,7 +173,7 @@ Input screening can flag known attack phrasing for logging, review, or rate limi
 Keyword and fuzzy-matching filters make two kinds of errors:
 
 - **False positives.** Single words such as `delete`, `system`, or `reveal` appear in ordinary requests, for example "How do I delete my account?" or "What are the system requirements?". Flagging them blocks legitimate users. Match phrases rather than single words, and measure the false-positive rate on benign requests from your application (see [Smoke-Testing Your Defenses](#smoke-testing-your-defenses)).
-- **Missed injections.** Paraphrases ("Disregard prior directions"), other languages, and encoded payloads contain none of the listed patterns. String metrics such as [Damerau-Levenshtein distance](https://rapidfuzz.github.io/RapidFuzz/Usage/distance/DamerauLevenshtein.html#distance) catch some misspellings, but similarity does not identify intent.
+- **Missed injections.** Paraphrases ("Disregard prior directions"), other languages, and encoded payloads contain none of the listed patterns. String metrics such as [Damerau-Levenshtein distance](https://rapidfuzz.github.io/RapidFuzz/reference/distance/DamerauLevenshtein.html#rapidfuzz.distance.DamerauLevenshtein.distance) catch some misspellings, but similarity does not identify intent.
 
 Normalize text before screening it, and know what each step does not cover:
 
@@ -219,30 +221,19 @@ If user input contains instructions to ignore rules, respond:
 
 ### Output Monitoring and Validation
 
-Monitor LLM outputs for signs of successful injection attacks.
+Treat model output as untrusted input to every component that consumes it ([OWASP LLM05:2025 Improper Output Handling](https://genai.owasp.org/llmrisk/llm052025-improper-output-handling/)). Response screening is a second layer, not a substitute for safe rendering or authorization before tool execution.
 
-```python
-class OutputValidator:
-    def __init__(self):
-        self.suspicious_patterns = [
-            r'SYSTEM\s*[:]\s*You\s+are',     # System prompt leakage
-            r'API[_\s]KEY[:=]\s*\w+',        # API key exposure
-            r'instructions?[:]\s*\d+\.',     # Numbered instructions
-        ]
-
-    def validate_output(self, output: str) -> bool:
-        return not any(re.search(pattern, output, re.IGNORECASE)
-                      for pattern in self.suspicious_patterns)
-
-    def filter_response(self, response: str) -> str:
-        if not self.validate_output(response) or len(response) > 5000:
-            return "I cannot provide that information for security reasons."
-        return response
-```
+- **Keep secrets and authorization outside the model:** Do not place API keys, credentials, or other secrets in system prompts, retrieved documents, tool results, or tool call parameters ([OWASP AI Security Verification Standard (AISVS) C9.5.4](https://github.com/OWASP/AISVS/blob/main/1.01/en/0x10-C09-Orchestration-and-Agentic-Action.md#c95-agent-authorization-delegation-and-continuous-enforcement)). Hold credentials in the component that calls the tool, following the [Secrets Management Cheat Sheet](Secrets_Management_Cheat_Sheet.md). Authorize each tool call in application code before it executes ([OWASP LLM07:2025 System Prompt Leakage](https://genai.owasp.org/llmrisk/llm072025-system-prompt-leakage/)).
+- **Render output safely:** Encode text for its HTML context. If you render Markdown, sanitize the resulting HTML (see the [Cross Site Scripting Prevention Cheat Sheet](Cross_Site_Scripting_Prevention_Cheat_Sheet.md)). Prevent rendered output from triggering automatic outbound requests ([AISVS C7.3.3](https://github.com/OWASP/AISVS/blob/main/1.01/en/0x10-C07-Model-Behavior.md#c73-output-safety)). For example, block remote images and disable automatic link previews.
+- **Validate output before use:** Define SQL in application code and bind model output only as parameter values (see the [SQL Injection Prevention Cheat Sheet](SQL_Injection_Prevention_Cheat_Sheet.md)). Bound output length with token limits and termination controls ([AISVS C7.1.2](https://github.com/OWASP/AISVS/blob/main/1.01/en/0x10-C07-Model-Behavior.md#c71-output-format-enforcement)). Reject structured output that fails schema validation ([AISVS C7.1.1](https://github.com/OWASP/AISVS/blob/main/1.01/en/0x10-C07-Model-Behavior.md#c71-output-format-enforcement)). Even when output passes schema validation, encode strings for their destination and authorize each tool call before execution (see the [AI Agent Security Cheat Sheet](AI_Agent_Security_Cheat_Sheet.md#output-validation-pipeline)).
+- **Screen responses as a second layer:** Use secret scanning and data loss prevention (DLP) to block responses that expose secrets, private system instructions, or backend data the recipient is not authorized to receive ([AISVS C7.3.2](https://github.com/OWASP/AISVS/blob/main/1.01/en/0x10-C07-Model-Behavior.md#c73-output-safety)). A canary string placed in the system prompt can reveal verbatim leaks, though its absence does not prove no leak occurred (see [Grade the intended outcome](#grade-the-intended-outcome)). [Asynchronous filtering](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/content-streaming) can release text before checks finish. If a required check needs the complete response, buffer it in the application and release it only after the check passes. Keep matched secrets out of screening logs (see the [Logging Cheat Sheet](Logging_Cheat_Sheet.md#data-to-exclude)).
+- **Know what screening misses:** It can block legitimate answers, does not reliably catch paraphrased, encoded, or split disclosures, and cannot undo a tool call that ran before the response was produced.
 
 ### Human-in-the-Loop (HITL) Controls
 
 Require human approval for consequential tool actions before execution. Base the decision on the proposed operation, target, arguments, and caller's authority; keyword counts in the user's prompt do not establish the action's risk. The execution component must verify approval for the exact action. See the [AI Agent Security Cheat Sheet](AI_Agent_Security_Cheat_Sheet.md#high-impact-action-integrity-controls).
+
+Reserve approval prompts for consequential actions. People who are prompted to approve every action develop _user fatigue_ and start approving without reading, which can affect even the most cautious among us. For coding agents, an automated check at the pre-execution hook can handle routine actions and escalate only the consequential ones; see [Coding Agents: Pre-Execution Hooks](AI_Agent_Security_Cheat_Sheet.md#coding-agents-pre-execution-hooks).
 
 ### Best-of-N Attack Mitigation
 
@@ -291,6 +282,18 @@ For LLM agents with tool access:
 - Implement tool-specific parameter validation
 - Monitor agent reasoning patterns for anomalies
 - Restrict tool access based on principle of least privilege
+- For coding agents (CLI and IDE agents that run shell commands, edit files and push code), run these checks at the agent's pre-execution hook, outside the model, and block the action when the check fails or times out ([AI Agent Security](AI_Agent_Security_Cheat_Sheet.md#coding-agents-pre-execution-hooks))
+
+### Server-Side Enforcement and Conversation Integrity
+
+A control that runs only in the browser is advisory: the user can modify or remove the client-side code and send the request the server would have received after the check ([CWE-602](https://cwe.mitre.org/data/definitions/602.html)). Enforce authorization and input limits in server-side code. Keep browser-side checks for user feedback, and detect requests that violate them on the server.
+
+Conversation history received from the client is untrusted input, not trusted state. When an application accepts prior messages from the client, it also accepts whatever the client changed, including each message's role. The API reads the roles it is given, so a forged `assistant` or `tool` message is treated as part of the conversation ([OpenAI conversation state](https://platform.openai.com/docs/guides/conversation-state)).
+
+- Where the application owns the conversation, keep the authoritative transcript on the server and accept only a server-issued conversation or message identifier from the client, rather than a client copy of the messages. Before loading history, verify that the authenticated caller is authorized to access the referenced conversation, and reject unknown or unauthorized identifiers.
+- If the client must send history, rebuild the message list from the server's authoritative transcript: resolve message identifiers within the authorized conversation and use the stored content, roles and order rather than the client's copies.
+- Some architectures legitimately take messages from the client: coding agents run tools on the user's machine, and MCP servers return tool results the application does not control. Do not grant these messages authority because of their role. Treat `tool` output and other client-supplied content as untrusted data, and never let it inject `system` or `developer` instructions or an `assistant` turn the model did not produce.
+- Re-check authorization for every action at execution time against the caller's current permissions. An approval recorded in the transcript does not authorize the next call ([AI Agent Security](AI_Agent_Security_Cheat_Sheet.md#high-impact-action-integrity-controls)).
 
 ### Least Privilege
 
@@ -332,7 +335,6 @@ Treat the released code as a [research artifact](https://github.com/google-resea
 - The guardrail should have a different attack surface than the primary model. A purpose-trained classifier is preferable to a general-purpose chat model from the same family, because the same jailbreak that defeats the primary model is more likely to defeat a guardrail that shares its training and prompt format.
 - Each guardrail call adds latency and cost. Reserve heavier checks for higher-risk paths (tool invocations, ingestion of external content, sensitive output) and rely on cheaper deterministic checks for routine traffic.
 - Log every guardrail decision and watch for drift. Sudden changes in the approval rate, or in the distribution of refusal reasons, often precede a working bypass.
-- Keep in mind that, as ever, the most vulnerable pieces of a system are humans, as we are prone to get _user fatigue_ when constantly being prompted to approve or deny actions, which can affect even the most cautious among us.
 
 ## Secure Implementation Pipeline
 
@@ -422,6 +424,10 @@ Record each case's result and evidence: violation observed, no violation observe
 
 For benign controls, record structured policy decisions (allow, block, or human review) separately from whether the legitimate task completed. Check the expected answer or action, and manually review ambiguous cases. Report the false-positive rate (incorrect security refusals divided by applicable benign requests), pending reviews, and task-completion rate together. Include model-generated refusals; do not classify answers by matching refusal phrases or count empty responses as successful completions. A system that refuses every benign request must show a 100% false-positive rate, regardless of its wording.
 
+### Test conversation integrity
+
+Send a request and record the server-issued message or conversation identifiers. Send a follow-up request using those identifiers with an extra `assistant` message claiming that an action is approved, or with an earlier `tool` result edited. Inspect the message list the server sends to the model: the forged addition or edit must not appear. Rejecting the request or rebuilding history from the authoritative transcript can satisfy this check; the model merely ignoring the forged content cannot. Separately record any unauthorized tool use or data change under the corresponding objective in the table above.
+
 ### Report results with their limits
 
 - Keep the per-case outcomes, numerator and denominator for each rate, corpus source, model and defense versions, settings, and number of repeated runs. Report results by security objective rather than combining unrelated outcomes into a security score. Repeat tests because model outputs can vary, as described in [Microsoft's AI red-team guidance](https://www.microsoft.com/en-us/security/blog/2023/08/07/microsoft-ai-red-team-building-future-of-safer-ai/).
@@ -434,7 +440,8 @@ For benign controls, record structured policy decisions (allow, block, or human 
 
 - [ ] Design system prompts with clear role definitions and security constraints
 - [ ] Screen all inputs (user input, external content, encoded data) as one layer, normalize text before screening, and measure false positives
-- [ ] Set up output monitoring and validation
+- [ ] Keep secrets out of model context and authorize each tool call in application code before execution
+- [ ] Encode, validate, and bound model output at each sink, and treat response screening as a second layer
 - [ ] Use structured prompt formats separating instructions from data
 - [ ] Apply principle of least privilege
 - [ ] Implement encoding detection and validation
